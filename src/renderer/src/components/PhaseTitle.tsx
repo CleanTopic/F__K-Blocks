@@ -1,6 +1,18 @@
+import { Hourglass, Search, ShieldAlert, ShieldCheck, ShieldOff } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ZapretPhase } from '../../../shared/contracts';
 import { strings } from '../strings';
+
+/** One icon per phase: the state is told by words and an icon, never by colour alone. */
+const PHASE_ICON: Record<ZapretPhase, LucideIcon> = {
+  off: ShieldOff,
+  checking: Search,
+  testing: Search,
+  on: ShieldCheck,
+  stopping: Hourglass,
+  error: ShieldAlert,
+};
 
 /** Duration of the leaving animation; must match `--dur-exit` in style.css. */
 const EXIT_MS = 150;
@@ -32,6 +44,7 @@ export function PhaseTitle({ phase }: { phase: ZapretPhase }) {
     return () => clearTimeout(timer);
   }, [leaving, phase]);
 
+  const Icon = PHASE_ICON[shown];
   const className = ['phase-title', leaving ? 'is-leaving' : '', shown === 'error' ? 'is-fade' : '']
     .filter(Boolean)
     .join(' ');
@@ -39,6 +52,7 @@ export function PhaseTitle({ phase }: { phase: ZapretPhase }) {
   return (
     <h2 id="status-title" role="status" aria-live="polite">
       <span key={shown} className={className}>
+        <Icon size={24} aria-hidden="true" />
         {strings.phase[shown]}
       </span>
     </h2>

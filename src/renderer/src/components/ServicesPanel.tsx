@@ -133,7 +133,7 @@ export function ServicesPanel({ settings, loading, error, onReload, save }: Serv
       <div className="svc-main">
         <div className="svc-title">
           <strong>{service.name}</strong>
-          <span className="badge">{t.builtinBadge}</span>
+          <span className="svc-meta">{t.builtinMeta}</span>
         </div>
         <DomainChips name={service.name} domains={service.domains} />
       </div>
@@ -212,12 +212,9 @@ export function ServicesPanel({ settings, loading, error, onReload, save }: Serv
 
       <section className="block" aria-labelledby="services-title">
         <div className="section-head">
-          <div>
-            <div className="eyebrow">{t.eyebrow}</div>
-            <h2 id="services-title" tabIndex={-1}>
-              {t.title}
-            </h2>
-          </div>
+          <h2 id="services-title" tabIndex={-1}>
+            {t.title}
+          </h2>
           <button
             type="button"
             id="add-service"
@@ -226,7 +223,7 @@ export function ServicesPanel({ settings, loading, error, onReload, save }: Serv
             title={limitReached ? t.limitReached : undefined}
             onClick={() => setEditing('new')}
           >
-            <Plus size={15} aria-hidden="true" /> {t.add}
+            <Plus size={16} aria-hidden="true" /> {t.add}
           </button>
         </div>
         <p className="section-hint">{t.hint}</p>
@@ -252,10 +249,7 @@ export function ServicesPanel({ settings, loading, error, onReload, save }: Serv
 
       <section className="block" aria-labelledby="exclusions-title">
         <div className="section-head">
-          <div>
-            <div className="eyebrow">{strings.exclusions.eyebrow}</div>
-            <h2 id="exclusions-title">{strings.exclusions.title}</h2>
-          </div>
+          <h2 id="exclusions-title">{strings.exclusions.title}</h2>
         </div>
         <p className="section-hint">{strings.exclusions.hint}</p>
         <ExclusionsEditor

@@ -12,9 +12,7 @@ export function StrategyProgress({ progress }: StrategyProgressProps) {
     <div className="progress-block">
       <div className="progress-caption">
         <span>{strings.progress.caption}</span>
-        <span>
-          {progress.current} / {progress.total}
-        </span>
+        <span>{strings.progress.of(progress.current, progress.total)}</span>
       </div>
       <div
         className="progress-track"

@@ -7,7 +7,6 @@ coverage
 build
 resources
 .claude
-.taste-skill
 
 # Lockfile is maintained by npm
 package-lock.json

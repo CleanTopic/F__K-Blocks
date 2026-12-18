@@ -1,19 +1,7 @@
 import { strings } from '../strings';
 import type { View } from './Sidebar';
 
+/** Page title for assistive technology. The sidebar already shows the current section, so it is not drawn. */
 export function PageHeading({ view }: { view: View }) {
-  const t = strings.heading[view];
-  return (
-    <div className="heading">
-      <div>
-        <div className="eyebrow">{t.eyebrow}</div>
-        <h1>{t.title}</h1>
-        <p>{t.subtitle}</p>
-      </div>
-      <div className="heading-mark">
-        {`${strings.heading.mark} `}
-        <span>{t.markIndex}</span>
-      </div>
-    </div>
-  );
+  return <h1 className="sr-only">{strings.heading[view]}</h1>;
 }

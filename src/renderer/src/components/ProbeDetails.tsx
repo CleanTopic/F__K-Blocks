@@ -8,7 +8,7 @@ export function ProbeDetails({ state }: { state: ZapretState }) {
   return (
     <details className="details">
       <summary>
-        {t.summary} <ChevronDown size={16} />
+        {t.summary} <ChevronDown size={16} aria-hidden="true" />
       </summary>
       <div className="detail-body">
         {state.results.length ? (
@@ -20,7 +20,7 @@ export function ProbeDetails({ state }: { state: ZapretState }) {
               <span>
                 {r.ok ? (
                   <>
-                    <Check size={14} /> {t.success}
+                    <Check size={14} aria-hidden="true" /> {t.success}
                     {r.latencyMs != null ? ` · ${t.latency(r.latencyMs)}` : ''}
                   </>
                 ) : (
