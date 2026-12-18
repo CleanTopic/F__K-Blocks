@@ -10,11 +10,19 @@ import {
   MAX_SERVICE_NAME_LENGTH,
   PROBE_TARGETS,
 } from './config';
-import type { BuiltinServiceId, CustomService, ReleaseInfo, SettingsIssue, UserSettings } from './contracts';
+import { findCandidate } from '../engine/blockcheck/allowlist';
+import type {
+  BuiltinServiceId,
+  CustomService,
+  GeneratedStrategy,
+  ReleaseInfo,
+  SettingsIssue,
+  UserSettings,
+} from './contracts';
 import { isSameOrSubdomain, normalizeDomain, normalizeProbeUrl } from './domains';
 import { normalizeRelease, parseVersion } from './updates';
 
-export const PREFERENCES_VERSION = 3;
+export const PREFERENCES_VERSION = 4;
 
 /** Bookkeeping of the update check; not editable by the user and never sent to the renderer as is. */
 export interface UpdatePreferences {
@@ -30,6 +38,8 @@ export interface UpdatePreferences {
 export interface Preferences {
   enabled: boolean;
   lastStrategy: string | null;
+  /** The strategy of the automatic search (v4); null when none was found or it was reset. */
+  generatedStrategy: GeneratedStrategy | null;
   settings: UserSettings;
   updates: UpdatePreferences;
 }
@@ -50,6 +60,7 @@ export const defaultSettings = (): UserSettings => ({
 export const defaultPreferences = (): Preferences => ({
   enabled: true,
   lastStrategy: null,
+  generatedStrategy: null,
   settings: defaultSettings(),
   updates: defaultUpdatePreferences(),
 });
@@ -234,10 +245,34 @@ export function parsePreferences(raw: unknown, idFactory: IdFactory = randomId):
   if (typeof raw.enabled === 'boolean') result.enabled = raw.enabled;
   if (typeof raw.lastStrategy === 'string' && STRATEGY_ID_PATTERN.test(raw.lastStrategy))
     result.lastStrategy = raw.lastStrategy;
+  // v1-v3 files have no `generatedStrategy`: it stays null.
+  result.generatedStrategy = parseGeneratedStrategy(raw.generatedStrategy);
   if (raw.settings !== undefined) result.settings = validateSettings(raw.settings, idFactory).settings;
   // v1/v2 files have no `updates`: they keep the defaults (checking on, never checked).
   if (isRecord(raw.updates)) result.updates = parseUpdatePreferences(raw.updates);
   return result;
+}
+
+const ZAPRET_VERSION_PATTERN = /^v\d{1,3}(?:\.\d{1,3}){1,3}$/;
+
+/**
+ * The preferences file is user-writable, so the arguments are accepted only if they are exactly a candidate of
+ * the blockcheck generator; the id and the name are taken from that candidate, never from the file.
+ */
+export function parseGeneratedStrategy(raw: unknown): GeneratedStrategy | null {
+  if (!isRecord(raw)) return null;
+  const candidate = findCandidate(raw.args);
+  if (!candidate) return null;
+  const created = typeof raw.createdAt === 'string' ? new Date(raw.createdAt) : null;
+  if (!created || Number.isNaN(created.getTime())) return null;
+  if (typeof raw.zapretVersion !== 'string' || !ZAPRET_VERSION_PATTERN.test(raw.zapretVersion)) return null;
+  return {
+    id: candidate.id,
+    name: candidate.name,
+    args: [...candidate.args],
+    createdAt: created.toISOString(),
+    zapretVersion: raw.zapretVersion,
+  };
 }
 
 function parseUpdatePreferences(raw: Record<string, unknown>): UpdatePreferences {

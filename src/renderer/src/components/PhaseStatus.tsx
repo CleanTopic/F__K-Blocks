@@ -17,7 +17,12 @@ export function PhaseStatus({ state, commandError }: PhaseStatusProps) {
     <div className="control-copy">
       <PhaseTitle phase={state.phase} />
       <p>{commandError || state.detail || fallback}</p>
-      {state.progress && <StrategyProgress progress={state.progress} />}
+      {state.progress && (
+        <StrategyProgress
+          progress={state.progress}
+          caption={state.phase === 'generating' ? strings.progress.autoCaption : strings.progress.caption}
+        />
+      )}
       {state.strategy && (
         <div className="strategy">
           <span>{t.strategyLabel}</span>

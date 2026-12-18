@@ -53,6 +53,9 @@ const flow = `(async () => {
   power().click();
   out.testingShown = await waitFor(() => text().includes('Подбираем стратегию') && /1\\s+из\\s+2/.test(text()));
   out.progressbar = document.querySelector('[role=progressbar]')?.getAttribute('aria-valuenow') === '1';
+  // The ready-made strategies fail: the automatic search shows its own phase and "variant N of M".
+  out.generatingShown = await waitFor(() => text().includes('Автоподбор') && /вариант\\s+1\\s+из\\s+3/.test(text()) && /1\\s+из\\s+3/.test(text()));
+  out.generatingCancellable = power()?.getAttribute('aria-label') === 'Остановить проверку';
   out.enabled = await waitFor(() => text().includes('Включено'));
   out.powerLabelOff = power()?.getAttribute('aria-label') === 'Выключить';
   out.servicesAvailable = rows().length === 2 && rows().every((row) => row.includes('Доступен'));
@@ -145,6 +148,13 @@ const flow = `(async () => {
   button('Проверить сейчас').click();
   out.checkLatest = await waitFor(() => text().includes('Установлена последняя версия.'));
 
+  // --- Found strategy: details of the automatic search result, then the reset button ---
+  out.generatedSection = text().includes('Найденная стратегия') && text().includes('multisplit, позиция midsld') && text().includes('v1.0.4');
+  out.generatedArgs = text().includes('--lua-desync=multisplit:pos=midsld');
+  button('Сбросить найденную стратегию multisplit, позиция midsld').click();
+  out.generatedReset = await waitFor(() => text().includes('Автоподбор не понадобился') && !button('Сбросить'));
+  out.noRestartForReset = !banner();
+
   // Back to the status screen: the disabled services are shown as not checked.
   button('Состояние').click();
   out.statusScreen = await waitFor(() => document.querySelector('h1')?.innerText === 'Состояние' && !!power());
@@ -189,6 +199,7 @@ app
       'checkForUpdates',
       'dismissUpdate',
       'checkForUpdates',
+      'resetGeneratedStrategy',
       'setEnabled:false',
     ];
     const payloadsOk = (payloads) =>

@@ -10,6 +10,15 @@ vi.mock('../engine/strategies', () => ({
     { id: 'mock-a', name: 'Mock A', args: [...luaArgs, '--mock=a'] },
     { id: 'mock-b', name: 'Mock B', args: [...luaArgs, '--mock=b'] },
   ],
+  buildGeneratedStrategy: (
+    _root: string,
+    luaArgs: string[],
+    _hostlists: unknown,
+    generated: { id: string; name: string; args: string[] },
+  ) => {
+    if (generated.args.includes('--rejected')) throw new TypeError('not allowed');
+    return { id: generated.id, name: generated.name, args: [...luaArgs, ...generated.args] };
+  },
 }));
 
 import { createEngineProcessWith, NOT_ELEVATED_MESSAGE } from './engine-process';
@@ -81,6 +90,29 @@ describe('engine process lifecycle', () => {
     children[0].exit(7);
     expect(exited).toHaveBeenCalledWith(7);
     expect(engine.isRunning()).toBe(false);
+    await engine.dispose();
+  });
+  it('starts a strategy of the automatic search with its validated arguments and refuses a rejected one', async () => {
+    const root = await fixture();
+    const { engine, children, spawn } = harness(root);
+    const controller = new AbortController();
+    const pending = engine.start('auto-12345678', controller.signal, {
+      name: 'Found',
+      args: ['--lua-desync=multisplit:pos=midsld'],
+    });
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce());
+    children[0].spawn();
+    await pending;
+    expect(spawn).toHaveBeenCalledWith(
+      path.join(root, 'winws2.exe'),
+      ['--lua-init=@fixture.lua', '--lua-desync=multisplit:pos=midsld'],
+      expect.objectContaining({ shell: false }),
+    );
+    children[0].exit(0);
+    await expect(
+      engine.start('auto-12345678', controller.signal, { name: 'Bad', args: ['--rejected'] }),
+    ).rejects.toThrow('не прошли проверку');
+    expect(spawn).toHaveBeenCalledOnce();
     await engine.dispose();
   });
   it('rejects unknown IDs and concurrent starts without spawning arbitrary commands', async () => {

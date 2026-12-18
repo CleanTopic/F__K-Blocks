@@ -1,6 +1,15 @@
+import type { AutoCandidate } from '../engine/blockcheck';
 import type { Strategy } from '../engine/strategies';
-import { ENGINE_LOG_TAIL_LINES, PROBE_CONCURRENCY, PROBE_TIMEOUT_MS, SELECTION_TIMEOUT_MS } from '../shared/config';
-import type { InspectionReport, ProbeReport, ZapretState } from '../shared/contracts';
+import {
+  AUTO_STRATEGY_SETTLE_MS,
+  AUTO_STRATEGY_TIMEOUT_MS,
+  ENGINE_LOG_TAIL_LINES,
+  PROBE_CONCURRENCY,
+  PROBE_TIMEOUT_MS,
+  SELECTION_TIMEOUT_MS,
+  ZAPRET2_VERSION,
+} from '../shared/config';
+import type { GeneratedStrategy, InspectionReport, ProbeReport, ZapretState } from '../shared/contracts';
 import type { ServicePlan } from '../shared/service-plan';
 
 export const NO_SERVICES_MESSAGE =
@@ -12,8 +21,18 @@ export function customProbeBudgetMs(plan: Pick<ServicePlan, 'targets'>, strategy
   return Math.ceil(custom / PROBE_CONCURRENCY) * PROBE_TIMEOUT_MS * strategyCount;
 }
 
+/** Desync chain of an automatically found strategy; the engine re-validates it before building the command line. */
+export interface GeneratedLaunch {
+  name: string;
+  args: readonly string[];
+}
+
+const AUTO_ADVICE =
+  'Что можно сделать: отключите другой VPN или антивирус, перехватывающий трафик, попробуйте другое подключение (например, раздачу с телефона) и запустите подбор снова.';
+
 export interface EngineController {
-  start(id: string, signal: AbortSignal): Promise<void>;
+  /** `generated` is set for strategies of the automatic search; `id` then is their candidate id. */
+  start(id: string, signal: AbortSignal, generated?: GeneratedLaunch): Promise<void>;
   stop(): Promise<void>;
   dispose(): Promise<void>;
   isRunning(): boolean;
@@ -31,12 +50,31 @@ export interface OrchestratorDependencies {
   strategies(report: InspectionReport): Strategy[];
   probe(signal: AbortSignal, plan: ServicePlan): Promise<ProbeReport>;
   engine: EngineController;
-  readPreferences(): Promise<{ enabled: boolean; lastStrategy: string | null }>;
-  writePreferences(value: { enabled: boolean; lastStrategy: string | null }): Promise<void>;
+  readPreferences(): Promise<StoredPreferences>;
+  writePreferences(value: StoredPreferences): Promise<void>;
   onState?(state: ZapretState): void;
   timeoutMs?: number;
+  /**
+   * Candidates of the automatic search, in the order they are tried. Without it the search is off and a failure
+   * of the ready-made strategies is final.
+   */
+  autoCandidates?(): AutoCandidate[];
+  /** Time budget of the automatic search; defaults to AUTO_STRATEGY_TIMEOUT_MS. */
+  autoTimeoutMs?: number;
+  /** Pause before probing a generated candidate; defaults to AUTO_STRATEGY_SETTLE_MS. */
+  autoSettleMs?: number;
+  /** zapret2 version recorded with a found strategy; defaults to ZAPRET2_VERSION. */
+  zapretVersion?: string;
+  now?(): Date;
   /** Diagnostic sink; defaults to console.warn. */
   log?(message: string): void;
+}
+
+/** What the orchestrator persists; `generatedStrategy` may be missing in older callers and means "none". */
+export interface StoredPreferences {
+  enabled: boolean;
+  lastStrategy: string | null;
+  generatedStrategy?: GeneratedStrategy | null;
 }
 
 const initialState = (): ZapretState => ({
@@ -47,6 +85,7 @@ const initialState = (): ZapretState => ({
   progress: null,
   report: null,
   results: [],
+  generatedStrategy: null,
 });
 const abortError = () => Object.assign(new Error('Операция отменена.'), { name: 'AbortError' });
 
@@ -63,6 +102,8 @@ export class ZapretOrchestrator {
   /** The user's latest wish, so an enable request made while stopping is not lost. */
   private wantEnabled = true;
   private preferences = { enabled: true, lastStrategy: null as string | null };
+  /** The strategy of the automatic search; part of the persisted preferences. */
+  private generated: GeneratedStrategy | null = null;
   private readonly removeExitListener: () => void;
   constructor(private readonly deps: OrchestratorDependencies) {
     this.removeExitListener = deps.engine.onExit((code) => {
@@ -98,7 +139,11 @@ export class ZapretOrchestrator {
     this.deps.onState?.(this.getState());
   }
   async initialize(): Promise<ZapretState> {
-    this.preferences = await this.deps.readPreferences().catch(() => ({ enabled: true, lastStrategy: null }));
+    const stored = await this.deps
+      .readPreferences()
+      .catch(() => ({ enabled: true, lastStrategy: null }) as StoredPreferences);
+    this.preferences = { enabled: stored.enabled, lastStrategy: stored.lastStrategy };
+    this.generated = stored.generatedStrategy ?? null;
     const report = await this.deps.inspect().catch(() => null);
     if (!report || report.status === 'failed' || report.status === 'not-found') {
       this.publish({
@@ -107,6 +152,7 @@ export class ZapretOrchestrator {
         enabled: false,
         detail: 'Встроенный комплект не прошёл локальную проверку. Переустановите приложение.',
         report,
+        generatedStrategy: this.generated,
       });
       return this.getState();
     }
@@ -115,6 +161,7 @@ export class ZapretOrchestrator {
       phase: 'checking',
       detail: 'Локальная проверка завершена. Проверяется доступность сервисов.',
       report,
+      generatedStrategy: this.generated,
     });
     if (this.preferences.enabled) return this.enable();
     this.publish({
@@ -163,6 +210,8 @@ export class ZapretOrchestrator {
       }, ms);
     let timer = startTimer(baseTimeout);
     let active = false;
+    let autoChecked = 0;
+    let autoTotal = 0;
     try {
       const report = await this.deps.inspect();
       if (report.status === 'failed' || report.status === 'not-found' || report.luaInitArgs.length < 2)
@@ -181,28 +230,20 @@ export class ZapretOrchestrator {
       if (!strategies.length) throw new Error('Для встроенного комплекта нет доступных стратегий.');
       clearTimeout(timer);
       timer = startTimer(baseTimeout + customProbeBudgetMs(plan, strategies.length));
-      const ordered = [...strategies];
-      if (this.preferences.lastStrategy)
-        ordered.sort(
-          (a, b) => Number(b.id === this.preferences.lastStrategy) - Number(a.id === this.preferences.lastStrategy),
-        );
+      const entries = this.orderEntries(strategies);
       let lastReport: ProbeReport | null = null;
-      for (let index = 0; index < ordered.length; index++) {
-        if (controller.signal.aborted) throw abortError();
-        const strategy = ordered[index];
-        this.publish({
-          ...this.state,
-          phase: 'testing',
-          enabled: false,
-          strategy: strategy.name,
-          progress: { current: index + 1, total: ordered.length },
-          detail: `Проверяем стратегию ${index + 1} из ${ordered.length}.`,
-          results: [],
-        });
+
+      /** Starts one strategy and probes it. True: it works, the state is "on" and the engine keeps running. */
+      const attempt = async (
+        strategy: Strategy,
+        launch: GeneratedLaunch | undefined,
+        discovered: AutoCandidate | null,
+      ): Promise<boolean> => {
         try {
-          await this.deps.engine.start(strategy.id, controller.signal);
+          await this.deps.engine.start(strategy.id, controller.signal, launch);
           active = true;
           if (!this.deps.engine.isRunning()) throw new Error('Процесс движка завершился до проверки.');
+          if (launch) await this.settle(controller.signal);
           lastReport = await this.deps.probe(controller.signal, plan);
           this.publish({ ...this.state, results: lastReport.results });
           if (controller.signal.aborted) throw abortError();
@@ -212,11 +253,17 @@ export class ZapretOrchestrator {
             );
             this.logEngineTail();
           } else {
+            if (discovered)
+              this.generated = {
+                id: discovered.id,
+                name: discovered.name,
+                args: [...discovered.args],
+                createdAt: (this.deps.now?.() ?? new Date()).toISOString(),
+                zapretVersion: this.deps.zapretVersion ?? ZAPRET2_VERSION,
+              };
             this.preferences = { enabled: true, lastStrategy: strategy.id };
             // Remembering the strategy is best-effort: a write failure must not discard a working strategy.
-            await this.deps.writePreferences(this.preferences).catch((error: unknown) => {
-              this.log(`Не удалось сохранить настройки: ${error instanceof Error ? error.message : String(error)}`);
-            });
+            await this.savePreferences();
             this.publish({
               ...this.state,
               phase: 'on',
@@ -225,8 +272,9 @@ export class ZapretOrchestrator {
               strategy: strategy.name,
               progress: null,
               results: lastReport.results,
+              generatedStrategy: this.generated,
             });
-            return this.getState();
+            return true;
           }
         } catch (error) {
           if (controller.signal.aborted || (error as Error)?.name === 'AbortError') throw abortError();
@@ -240,11 +288,60 @@ export class ZapretOrchestrator {
           await this.deps.engine.stop();
           active = false;
         }
+        return false;
+      };
+
+      for (let index = 0; index < entries.length; index++) {
+        if (controller.signal.aborted) throw abortError();
+        const { strategy, launch } = entries[index];
+        this.publish({
+          ...this.state,
+          phase: 'testing',
+          enabled: false,
+          strategy: strategy.name,
+          progress: { current: index + 1, total: entries.length },
+          detail: `Проверяем стратегию ${index + 1} из ${entries.length}.`,
+          results: [],
+        });
+        if (await attempt(strategy, launch, null)) return this.getState();
+      }
+
+      // Every ready-made strategy failed. The search makes sense only if the network itself works:
+      // an engine that cannot start or a missing connection would fail every candidate the same way.
+      const probeReport = lastReport as ProbeReport | null;
+      if (this.deps.autoCandidates && probeReport && !probeReport.offline && !controller.signal.aborted) {
+        const tried = new Set(entries.filter((entry) => entry.launch).map((entry) => entry.strategy.id));
+        const candidates = this.deps.autoCandidates().filter((candidate) => !tried.has(candidate.id));
+        if (candidates.length) {
+          autoTotal = candidates.length;
+          // The search has its own budget: it starts counting when the ready-made strategies are done.
+          clearTimeout(timer);
+          timer = startTimer(this.deps.autoTimeoutMs ?? AUTO_STRATEGY_TIMEOUT_MS);
+          this.log(`Готовые стратегии не подошли. Автоподбор: ${autoTotal} вариантов.`);
+          for (const candidate of candidates) {
+            if (controller.signal.aborted) throw abortError();
+            autoChecked++;
+            this.publish({
+              ...this.state,
+              phase: 'generating',
+              enabled: false,
+              strategy: candidate.name,
+              progress: { current: autoChecked, total: autoTotal },
+              detail: `Готовые стратегии не подошли. Автоподбор: вариант ${autoChecked} из ${autoTotal}.`,
+              results: [],
+            });
+            const launch = { name: candidate.name, args: candidate.args };
+            if (await attempt({ id: candidate.id, name: candidate.name, args: [] }, launch, candidate))
+              return this.getState();
+          }
+        }
       }
       throw new Error(
-        lastReport?.offline
+        probeReport?.offline
           ? 'Сеть недоступна: ни один сервис не подтвердил соединение.'
-          : `Доступность сервисов (${checkedNames}) не подтверждена ни одной стратегией.`,
+          : autoChecked
+            ? `Готовые стратегии и автоподбор (проверено вариантов: ${autoChecked}) не подтвердили доступность: ${checkedNames}. ${AUTO_ADVICE}`
+            : `Доступность сервисов (${checkedNames}) не подтверждена ни одной стратегией.`,
       );
     } catch (error) {
       if (active || this.deps.engine.isRunning()) await this.deps.engine.stop().catch(() => undefined);
@@ -261,7 +358,9 @@ export class ZapretOrchestrator {
         detail: cancelled
           ? 'Подбор отменён. Движок остановлен.'
           : timedOut
-            ? `Не удалось подобрать стратегию за ${Math.round(Number(timedOutAfterMs) / 1000)} с. Движок остановлен.`
+            ? autoTotal
+              ? `Автоподбор не уложился в ${Math.round(Number(timedOutAfterMs) / 60000)} мин (проверено ${autoChecked} из ${autoTotal} вариантов). Движок остановлен. ${AUTO_ADVICE}`
+              : `Не удалось подобрать стратегию за ${Math.round(Number(timedOutAfterMs) / 1000)} с. Движок остановлен.`
             : error instanceof Error
               ? error.message
               : 'Не удалось включить защиту.',
@@ -272,6 +371,58 @@ export class ZapretOrchestrator {
       clearTimeout(timer);
       if (this.controller === controller) this.controller = null;
     }
+  }
+  /** Order of the ready-made strategies: the last working one first, the generated one right after it. */
+  private orderEntries(strategies: Strategy[]): Array<{ strategy: Strategy; launch?: GeneratedLaunch }> {
+    const last = this.preferences.lastStrategy;
+    const builtins = [...strategies].sort((a, b) => Number(b.id === last) - Number(a.id === last));
+    const entries: Array<{ strategy: Strategy; launch?: GeneratedLaunch }> = builtins.map((strategy) => ({ strategy }));
+    const generated = this.generated;
+    if (!generated) return entries;
+    const entry = {
+      strategy: { id: generated.id, name: generated.name, args: [] },
+      launch: { name: generated.name, args: generated.args },
+    };
+    // After the last working strategy (built-in); first when that was the generated one or there is none.
+    entries.splice(builtins[0]?.id === last && last !== generated.id ? 1 : 0, 0, entry);
+    return entries;
+  }
+  private settle(signal: AbortSignal): Promise<void> {
+    const ms = this.deps.autoSettleMs ?? AUTO_STRATEGY_SETTLE_MS;
+    if (ms <= 0) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const done = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        done();
+        reject(abortError());
+      };
+      const timer = setTimeout(() => {
+        done();
+        resolve();
+      }, ms);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+  private async savePreferences(): Promise<void> {
+    await this.deps
+      .writePreferences({ ...this.preferences, generatedStrategy: this.generated })
+      .catch((error: unknown) => {
+        this.log(`Не удалось сохранить настройки: ${error instanceof Error ? error.message : String(error)}`);
+      });
+  }
+  /** Forgets the strategy found by the automatic search; a new selection starts if it was the one in use. */
+  async resetGeneratedStrategy(): Promise<ZapretState> {
+    const generated = this.generated;
+    if (!generated) return this.getState();
+    const inUse = this.state.phase === 'on' && this.preferences.lastStrategy === generated.id;
+    this.generated = null;
+    if (this.preferences.lastStrategy === generated.id) this.preferences = { ...this.preferences, lastStrategy: null };
+    await this.savePreferences();
+    this.publish({ ...this.state, generatedStrategy: null });
+    return inUse ? this.restart() : this.getState();
   }
   private disable(persist: boolean): Promise<ZapretState> {
     if (this.action) {
@@ -304,9 +455,7 @@ export class ZapretOrchestrator {
   }
   private async persistDisabled(): Promise<void> {
     this.preferences = { ...this.preferences, enabled: false };
-    await this.deps.writePreferences(this.preferences).catch((error: unknown) => {
-      this.log(`Не удалось сохранить настройки: ${error instanceof Error ? error.message : String(error)}`);
-    });
+    await this.savePreferences();
   }
   private async stopEngine(persist: boolean): Promise<ZapretState> {
     this.shuttingDown = true;

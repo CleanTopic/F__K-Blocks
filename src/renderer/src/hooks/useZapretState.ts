@@ -10,6 +10,7 @@ export const INITIAL_STATE: ZapretState = {
   progress: null,
   report: null,
   results: [],
+  generatedStrategy: null,
 };
 
 const UNAVAILABLE_STATE: ZapretState = { ...INITIAL_STATE, phase: 'error', detail: strings.errors.apiUnavailable };

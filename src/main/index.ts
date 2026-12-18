@@ -5,6 +5,7 @@ import { runDiagnostics } from '../diagnostics/index';
 import { probeServices } from '../diagnostics/probes';
 import { inspectBundledInstallation } from '../engine/index';
 import { writeHostlists, type HostlistFiles } from '../engine/hostlists';
+import { generateCandidates } from '../engine/blockcheck';
 import { buildStrategies } from '../engine/strategies';
 import type {
   InspectionReport,
@@ -27,6 +28,7 @@ const Channel = {
   getState: 'zapret:get-state',
   setEnabled: 'zapret:set-enabled',
   restart: 'zapret:restart',
+  resetGenerated: 'zapret:reset-generated-strategy',
   getSettings: 'zapret:get-settings',
   updateSettings: 'zapret:update-settings',
   state: 'zapret:state',
@@ -148,12 +150,13 @@ function createOrchestrator(): ZapretOrchestrator {
       report.installation.root ? buildStrategies(report.installation.root, report.luaInitArgs, currentHostlists()) : [],
     probe: (signal, plan) => probeServices(signal, plan),
     engine,
+    autoCandidates: () => generateCandidates(),
     readPreferences: async () => {
-      const { enabled, lastStrategy } = await store!.read();
-      return { enabled, lastStrategy };
+      const { enabled, lastStrategy, generatedStrategy } = await store!.read();
+      return { enabled, lastStrategy, generatedStrategy };
     },
-    writePreferences: async ({ enabled, lastStrategy }) => {
-      await store!.update({ enabled, lastStrategy });
+    writePreferences: async ({ enabled, lastStrategy, generatedStrategy }) => {
+      await store!.update({ enabled, lastStrategy, generatedStrategy: generatedStrategy ?? null });
     },
     onState: broadcast,
   });
@@ -174,7 +177,7 @@ function createEngineProcessLazy(): EngineProcess {
   const logListeners = new Set<(line: string) => void>();
   const unsubscribers: Array<() => void> = [];
   return {
-    async start(id, signal) {
+    async start(id, signal, generated) {
       if (disposed) throw new Error('Управление движком уже завершено.');
       if (!inner) {
         const report = await inspectBundled();
@@ -184,7 +187,7 @@ function createEngineProcessLazy(): EngineProcess {
         for (const listener of exits) unsubscribers.push(inner.onExit(listener));
         for (const listener of logListeners) unsubscribers.push(inner.onLog(listener));
       }
-      await inner.start(id, signal);
+      await inner.start(id, signal, generated);
     },
     async stop() {
       await inner?.stop();
@@ -227,6 +230,7 @@ function registerIpc(): void {
     return orchestrator!.setEnabled(enabled);
   });
   handle(Channel.restart, () => orchestrator!.restart());
+  handle(Channel.resetGenerated, () => orchestrator!.resetGeneratedStrategy());
   handle(Channel.getSettings, async (): Promise<UserSettings> => (await store!.read()).settings);
   handle(Channel.updateSettings, (_event, settings) => updateSettings(settings));
   handle(Channel.getUpdateState, () => updates!.getState());

@@ -33,6 +33,7 @@ export const strings = {
     off: 'Выключено',
     checking: 'Подготовка',
     testing: 'Подбираем стратегию',
+    generating: 'Автоподбор',
     on: 'Включено',
     stopping: 'Останавливаем',
     error: 'Не удалось включить',
@@ -46,6 +47,7 @@ export const strings = {
 
   progress: {
     caption: 'Проверка стратегий',
+    autoCaption: 'Автоподбор: варианты',
     of: (current: number, total: number) => `${current}\u00a0из\u00a0${total}`,
   },
 
@@ -63,6 +65,23 @@ export const strings = {
     available: 'Доступен',
     hasErrors: 'Есть ошибки',
     notChecked: 'Не проверяется',
+  },
+
+  generated: {
+    title: 'Найденная стратегия',
+    hint: 'Если готовые стратегии не подошли, приложение само собирает варианты по алгоритму blockcheck2 из zapret2 и оставляет первый, который открывает выбранные сервисы. В следующий раз он проверяется сразу после последней рабочей стратегии.',
+    none: 'Автоподбор не понадобился: пока что подошла одна из готовых стратегий.',
+    nameLabel: 'Стратегия',
+    foundLabel: 'Найдена',
+    versionLabel: 'Версия zapret2',
+    argsLabel: 'Параметры',
+    reset: 'Сбросить',
+    resetAria: (name: string) => `Сбросить найденную стратегию ${name}`,
+    resetting: 'Сбрасываем…',
+    resetHint: 'После сброса подбор начнётся заново, если защита сейчас включена с этой стратегией.',
+    failed: 'Не удалось сбросить стратегию. Попробуйте ещё раз.',
+    date: (iso: string) =>
+      new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }),
   },
 
   restart: {

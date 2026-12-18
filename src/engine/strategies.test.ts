@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { HostlistFiles } from './hostlists';
-import { buildStrategies } from './strategies';
+import { allCandidateList } from './blockcheck';
+import { buildGeneratedStrategy, buildStrategies } from './strategies';
 
 const root = path.resolve('resources', 'zapret2');
 const hostlists: HostlistFiles = {
@@ -86,5 +87,35 @@ describe('buildStrategies', () => {
 
   it('requires an absolute zapret2 resource root', () => {
     expect(() => buildStrategies('relative/zapret2', luaArgs, hostlists)).toThrow(TypeError);
+  });
+});
+
+describe('buildGeneratedStrategy', () => {
+  const candidate = allCandidateList().find((c) => c.family === 'split')!;
+  const generated = { id: candidate.id, name: candidate.name, args: candidate.args };
+
+  it('replaces only the TLS desync chain of the first built-in profile', () => {
+    const [balanced] = buildStrategies(root, luaArgs, hostlists);
+    const strategy = buildGeneratedStrategy(root, luaArgs, hostlists, generated);
+    expect(strategy).toMatchObject({ id: candidate.id, name: candidate.name });
+    const tlsStart = strategy.args.indexOf('--payload=tls_client_hello') + 1;
+    const tlsEnd = strategy.args.indexOf('--new', tlsStart);
+    expect(strategy.args.slice(tlsStart, tlsEnd)).toEqual(candidate.args);
+    // Everything else, including QUIC, Discord voice, hostlists and ports, is the built-in profile.
+    const strip = (args: string[]) => {
+      const start = args.indexOf('--payload=tls_client_hello') + 1;
+      return [...args.slice(0, start), ...args.slice(args.indexOf('--new', start))];
+    };
+    expect(strip(strategy.args)).toEqual(strip(balanced.args));
+  });
+
+  it('refuses arguments that are not an allowlisted candidate', () => {
+    for (const args of [['--lua-desync=exec:cmd=calc'], [...candidate.args, '--debug'], []]) {
+      expect(() => buildGeneratedStrategy(root, luaArgs, hostlists, { ...generated, args })).toThrow(TypeError);
+    }
+  });
+
+  it('keeps the checks of the built-in builder', () => {
+    expect(() => buildGeneratedStrategy('relative', luaArgs, hostlists, generated)).toThrow(TypeError);
   });
 });

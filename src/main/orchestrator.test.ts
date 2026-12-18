@@ -87,7 +87,7 @@ describe('strategy selection with user services', () => {
     expect(started).toEqual(['s1', 's2']);
     expect(state.phase).toBe('on');
     expect(state.strategy).toBe('Two');
-    expect(writes).toEqual([{ enabled: true, lastStrategy: 's2' }]);
+    expect(writes).toEqual([{ enabled: true, lastStrategy: 's2', generatedStrategy: null }]);
   });
 
   it('ignores a failing service that is switched off', async () => {

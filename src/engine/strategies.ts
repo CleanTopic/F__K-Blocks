@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { DISCORD_VOICE_PORTS, QUIC_PORTS, TCP_PORTS, UDP_PORTS } from '../shared/config';
+import { isAllowedDesyncArgs } from './blockcheck/allowlist';
 import type { HostlistFiles } from './hostlists';
 
 export interface Strategy {
@@ -46,50 +47,85 @@ const variants: ProfileVariant[] = [
   },
 ];
 
-/**
- * Creates fixed Windows profiles for the built-in and user services.
- * The supplied Lua arguments come from the bundled-installation engine. Domains never appear
- * in the arguments: they live in generated hostlist files, referenced by absolute path only.
- */
-export function buildStrategies(root: string, luaArgs: string[], hostlists: HostlistFiles): Strategy[] {
+function checkInputs(root: string, hostlists: HostlistFiles): void {
   if (!path.isAbsolute(root)) {
     throw new TypeError('zapret2 root must be an absolute path');
   }
   for (const file of [hostlists.tls, hostlists.quic, hostlists.exclude]) {
     if (file !== null && !path.isAbsolute(file)) throw new TypeError('hostlist files must be absolute paths');
   }
+}
+
+/** The three profiles (TLS, QUIC, Discord voice) around one TLS desync chain. */
+function buildArgs(
+  root: string,
+  luaArgs: string[],
+  hostlists: HostlistFiles,
+  variant: Pick<ProfileVariant, 'tls' | 'quicRepeats' | 'discordVoice'>,
+): string[] {
   const exclude = hostlists.exclude ? [`--hostlist-exclude=${hostlists.exclude}`] : [];
-
   const resolvedRoot = path.resolve(root);
-  const commonArgs = [`--chdir=${resolvedRoot}`, `--wf-tcp-out=${TCP_PORTS}`, `--wf-udp-out=${UDP_PORTS}`, ...luaArgs];
+  return [
+    `--chdir=${resolvedRoot}`,
+    `--wf-tcp-out=${TCP_PORTS}`,
+    `--wf-udp-out=${UDP_PORTS}`,
+    ...luaArgs,
+    '--new',
+    '--name=services-tls',
+    `--filter-tcp=${TCP_PORTS}`,
+    '--filter-l7=tls',
+    `--hostlist=${hostlists.tls}`,
+    ...exclude,
+    '--payload=tls_client_hello',
+    ...variant.tls,
+    '--new',
+    '--name=services-quic',
+    `--filter-udp=${QUIC_PORTS}`,
+    '--filter-l7=quic',
+    `--hostlist=${hostlists.quic}`,
+    ...exclude,
+    '--payload=quic_initial',
+    `--lua-desync=fake:blob=fake_default_quic:repeats=${variant.quicRepeats}`,
+    '--new',
+    '--name=discord-voice',
+    `--filter-udp=${DISCORD_VOICE_PORTS}`,
+    '--filter-l7=discord,stun',
+    '--payload=discord_ip_discovery,stun',
+    ...variant.discordVoice,
+  ];
+}
 
+/**
+ * Creates fixed Windows profiles for the built-in and user services.
+ * The supplied Lua arguments come from the bundled-installation engine. Domains never appear
+ * in the arguments: they live in generated hostlist files, referenced by absolute path only.
+ */
+export function buildStrategies(root: string, luaArgs: string[], hostlists: HostlistFiles): Strategy[] {
+  checkInputs(root, hostlists);
   return variants.map((variant) => ({
     id: variant.id,
     name: variant.name,
-    args: [
-      ...commonArgs,
-      '--new',
-      '--name=services-tls',
-      `--filter-tcp=${TCP_PORTS}`,
-      '--filter-l7=tls',
-      `--hostlist=${hostlists.tls}`,
-      ...exclude,
-      '--payload=tls_client_hello',
-      ...variant.tls,
-      '--new',
-      '--name=services-quic',
-      `--filter-udp=${QUIC_PORTS}`,
-      '--filter-l7=quic',
-      `--hostlist=${hostlists.quic}`,
-      ...exclude,
-      '--payload=quic_initial',
-      `--lua-desync=fake:blob=fake_default_quic:repeats=${variant.quicRepeats}`,
-      '--new',
-      '--name=discord-voice',
-      `--filter-udp=${DISCORD_VOICE_PORTS}`,
-      '--filter-l7=discord,stun',
-      '--payload=discord_ip_discovery,stun',
-      ...variant.discordVoice,
-    ],
+    args: buildArgs(root, luaArgs, hostlists, variant),
   }));
+}
+
+/**
+ * Profile of an automatically found strategy: the QUIC and Discord voice profiles of the first built-in
+ * variant, and the TLS desync chain `desync`. Throws unless `desync` is exactly a candidate of the blockcheck
+ * generator (src/engine/blockcheck): the chain may come from the preferences file, which is not trusted.
+ */
+export function buildGeneratedStrategy(
+  root: string,
+  luaArgs: string[],
+  hostlists: HostlistFiles,
+  generated: { id: string; name: string; args: readonly string[] },
+): Strategy {
+  checkInputs(root, hostlists);
+  if (!isAllowedDesyncArgs(generated.args)) throw new TypeError('desync arguments are not in the allowlist');
+  const base = variants[0];
+  return {
+    id: generated.id,
+    name: generated.name,
+    args: buildArgs(root, luaArgs, hostlists, { ...base, tls: [...generated.args] }),
+  };
 }
