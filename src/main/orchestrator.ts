@@ -59,6 +59,7 @@ export class ZapretOrchestrator {
   private closed = false;
   /** In-flight engine stop; concurrent disable requests share it. */
   private stopping: Promise<ZapretState> | null = null;
+  private stopPersists = false;
   /** The user's latest wish, so an enable request made while stopping is not lost. */
   private wantEnabled = true;
   private preferences = { enabled: true, lastStrategy: null as string | null };
@@ -133,7 +134,8 @@ export class ZapretOrchestrator {
   async restart(): Promise<ZapretState> {
     this.wantEnabled = true;
     await this.disable(false);
-    return this.enable();
+    // The user may have switched protection off while the restart was stopping the engine.
+    return this.wantEnabled ? this.enable() : this.getState();
   }
   private enable(): Promise<ZapretState> {
     if (this.action) return this.action;
@@ -279,11 +281,17 @@ export class ZapretOrchestrator {
     return this.finishDisable(persist);
   }
   private async finishDisable(persist: boolean): Promise<ZapretState> {
-    if (this.stopping) return this.stopping;
+    if (this.stopping) {
+      if (!persist || this.stopPersists) return this.stopping;
+      // Joined a stop that does not persist (restart): the user's "off" still has to be saved.
+      return this.stopping.then(async () => {
+        await this.persistDisabled();
+        return this.getState();
+      });
+    }
     if (this.state.phase === 'off' && !this.deps.engine.isRunning()) {
       if (persist) {
-        this.preferences = { ...this.preferences, enabled: false };
-        await this.deps.writePreferences(this.preferences).catch(() => undefined);
+        await this.persistDisabled();
       }
       return this.getState();
     }
@@ -291,7 +299,14 @@ export class ZapretOrchestrator {
       if (this.stopping === stop) this.stopping = null;
     });
     this.stopping = stop;
+    this.stopPersists = persist;
     return stop;
+  }
+  private async persistDisabled(): Promise<void> {
+    this.preferences = { ...this.preferences, enabled: false };
+    await this.deps.writePreferences(this.preferences).catch((error: unknown) => {
+      this.log(`Не удалось сохранить настройки: ${error instanceof Error ? error.message : String(error)}`);
+    });
   }
   private async stopEngine(persist: boolean): Promise<ZapretState> {
     this.shuttingDown = true;
@@ -301,8 +316,7 @@ export class ZapretOrchestrator {
       await this.deps.engine.stop();
     } finally {
       if (persist) {
-        this.preferences = { ...this.preferences, enabled: false };
-        await this.deps.writePreferences(this.preferences).catch(() => undefined);
+        await this.persistDisabled();
       }
       this.shuttingDown = false;
       this.publish({ ...this.state, phase: 'off', enabled: false, progress: null, detail: 'Защита выключена.' });

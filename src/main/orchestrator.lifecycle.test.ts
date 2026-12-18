@@ -615,6 +615,18 @@ describe('ZapretOrchestrator — serialization', () => {
     expect(h.engine.stopCalls).toBe(1);
   });
 
+  it('persists "off" when the user disables while a restart is stopping the engine', async () => {
+    const h = harness();
+    await h.orchestrator.initialize();
+    const restarting = h.orchestrator.restart();
+    const disabling = h.orchestrator.setEnabled(false);
+    await Promise.all([restarting, disabling]);
+    expect(h.orchestrator.getState().phase).toBe('off');
+    expect(h.prefs().enabled).toBe(false);
+    expect(h.engine.startCalls).toEqual(['a']);
+    expect(h.engine.stopCalls).toBe(1);
+  });
+
   it('a user cancellation during selection stays "off", not an error', async () => {
     const h = harness();
     h.deps.probe.mockImplementation(hangingProbe);
