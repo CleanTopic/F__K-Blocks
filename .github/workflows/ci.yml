@@ -2,8 +2,7 @@
 #
 # Jobs:
 #   check            ubuntu-latest. npm ci, then typecheck, test, build.
-#                    lint and format:check run too but do not fail the job yet
-#                    (continue-on-error) until the code base is lint-clean and formatted.
+#                    lint and format:check run too and block the job on failure.
 #   package-windows  windows-latest. Portable Windows x64 build via scripts/package-windows.ps1.
 #                    Runs only on workflow_dispatch or on tags v*, after check passes.
 
@@ -56,15 +55,11 @@ jobs:
       - name: Build
         run: npm run build
 
-      # TODO: remove continue-on-error once `npm run lint` passes on main.
       - name: Lint
         run: npm run lint
-        continue-on-error: true
 
-      # TODO: remove continue-on-error once the sources are formatted with `npm run format`.
       - name: Format check
         run: npm run format:check
-        continue-on-error: true
 
   package-windows:
     name: package-windows
