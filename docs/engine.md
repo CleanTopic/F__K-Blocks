@@ -25,3 +25,11 @@
 - [Руководство zapret2, параметры и Lua](https://github.com/bol-van/zapret2/blob/master/docs/manual.md#вызов-lua-кода)
 - [README zapret2, пример запуска для Windows](https://github.com/bol-van/zapret2#с-чего-начать)
 - [Инструкция по сборке для Windows](https://github.com/bol-van/zapret2/blob/master/docs/compile/build_howto_windows.txt)
+
+## Права администратора и журнал движка
+
+`winws2.exe` с WinDivert требует прав администратора. Портативный `F__K Blocks.exe` при упаковке (`scripts/package-windows.ps1` → `scripts/set-admin-manifest.ps1`) получает во встроенном манифесте `requestedExecutionLevel="requireAdministrator"`: Windows показывает UAC при запуске приложения, а дочерний `winws2.exe` наследует повышенный токен. Отдельного привилегированного помощника нет, поэтому нет и дополнительного канала, через который можно было бы запустить произвольный путь. Запуск по-прежнему идёт только из каталога комплекта: `realpath`-проверка, `shell: false`, фиксированный `cwd`, стратегия выбирается по allowlist-идентификатору.
+
+Перед запуском на Windows `src/main/elevation.ts` проверяет уровень целостности токена (`whoami.exe /groups`, SID `S-1-16-12288` или `S-1-16-16384`). Членство в группе «Администраторы» для этого не годится: у обычного токена администратора она присутствует в режиме deny-only. Без повышения `start()` завершается понятной ошибкой и `winws2.exe` не запускается (например, при `npm run dev` без консоли администратора).
+
+stdout и stderr движка собираются в кольцевой буфер (`src/main/log-buffer.ts`, по умолчанию 500 строк по 2000 символов). `EngineProcess.getLog()` возвращает его снимок, `onLog()` подписывает на новые строки. IPC-контракт не менялся.

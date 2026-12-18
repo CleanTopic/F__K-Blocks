@@ -1,9 +1,9 @@
 import { spawn as defaultSpawn, type ChildProcess } from 'node:child_process';
-import { access, constants, realpath } from 'node:fs/promises';
+import { access, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { buildStrategies } from '../engine/strategies';
-import { app } from 'electron';
-import { createElevatedEngine } from './elevated-engine';
+import { isProcessElevated } from './elevation';
+import { LogBuffer } from './log-buffer';
 
 export interface EngineProcess {
   start(id: string, signal: AbortSignal): Promise<void>;
@@ -11,29 +11,33 @@ export interface EngineProcess {
   dispose(): Promise<void>;
   isRunning(): boolean;
   onExit(listener: (code: number | null) => void): () => void;
+  /** Recent winws2 stdout/stderr lines (bounded ring buffer) for diagnostics. */
+  getLog(): string[];
+  /** Subscribes to new log lines; returns an unsubscribe function. */
+  onLog(listener: (line: string) => void): () => void;
 }
 
-/** Owns exactly one bundled winws2 child. It never searches for or terminates other processes. */
+export const NOT_ELEVATED_MESSAGE = 'Для работы движка нужны права администратора. Запустите F__K Blocks от имени администратора.';
+
+/**
+ * Owns exactly one bundled winws2 child. It never searches for or terminates other processes.
+ * The packaged exe carries a requireAdministrator manifest (scripts/set-admin-manifest.ps1), so the
+ * child inherits an elevated token; on Windows start() still fails closed with a clear message if not elevated.
+ */
 export function createEngineProcess(root: string, luaArgs: string[]): EngineProcess {
-  if (process.platform === 'win32' && app.isPackaged && !isAdministrator()) return createElevatedEngine(root, luaArgs);
-  return createEngineProcessWith(root, luaArgs, defaultSpawn);
+  const ensureElevated = process.platform === 'win32' ? () => isProcessElevated() : undefined;
+  return createEngineProcessWith(root, luaArgs, defaultSpawn, { ensureElevated });
 }
 
-let adminCheck: boolean | undefined;
-function isAdministrator(): boolean {
-  if (adminCheck !== undefined) return adminCheck;
-  try {
-    // Built-in Windows API check; does not spawn a shell or prompt for elevation.
-    const shell = require('node:child_process') as typeof import('node:child_process');
-    const result = shell.execFileSync('whoami.exe', ['/groups'], { windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    adminCheck = /S-1-5-32-544\s/.test(result);
-  } catch { adminCheck = false; }
-  return adminCheck;
+export interface EngineProcessOptions {
+  /** Resolves false when the engine cannot run because the app lacks administrator rights. */
+  ensureElevated?: () => Promise<boolean>;
+  logLines?: number;
 }
 
 type SpawnFn = typeof defaultSpawn;
 /** Injectable process factory for lifecycle tests; production uses createEngineProcess. */
-export function createEngineProcessWith(root: string, luaArgs: string[], spawnProcess: SpawnFn): EngineProcess {
+export function createEngineProcessWith(root: string, luaArgs: string[], spawnProcess: SpawnFn, options: EngineProcessOptions = {}): EngineProcess {
   if (!path.isAbsolute(root)) throw new Error('Путь к встроенному движку должен быть абсолютным.');
   const engineRoot = path.resolve(root);
   const executable = path.join(engineRoot, 'winws2.exe');
@@ -44,6 +48,7 @@ export function createEngineProcessWith(root: string, luaArgs: string[], spawnPr
   let starting = false;
   let stopping: Promise<void> | null = null;
   const exits = new Set<(code: number | null) => void>();
+  const log = new LogBuffer({ maxLines: options.logLines });
   const stopped = (): Error => new Error('Запуск движка отменён.');
 
   async function stop(): Promise<void> {
@@ -79,6 +84,8 @@ export function createEngineProcessWith(root: string, luaArgs: string[], spawnPr
       const canonicalExe = await realpath(executable).catch(() => { throw new Error('Не найден встроенный исполняемый файл winws2.exe.'); });
       if (path.dirname(canonicalExe) !== canonicalRoot) throw new Error('Исполняемый файл движка находится вне комплекта.');
       await access(canonicalExe).catch(() => { throw new Error('Нет доступа к встроенному winws2.exe.'); });
+      if (options.ensureElevated && !(await options.ensureElevated())) throw new Error(NOT_ELEVATED_MESSAGE);
+      if (signal.aborted) throw stopped();
       const current = ++generation;
       await new Promise<void>((resolve, reject) => {
         let settled = false;
@@ -86,17 +93,22 @@ export function createEngineProcessWith(root: string, luaArgs: string[], spawnPr
         const abort = () => { void stop().finally(() => finish(stopped())); };
         signal.addEventListener('abort', abort, { once: true });
         try {
-          const process = spawnProcess(canonicalExe, strategy.args, { cwd: canonicalRoot, shell: false, windowsHide: true, stdio: 'ignore' });
+          const process = spawnProcess(canonicalExe, strategy.args, { cwd: canonicalRoot, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+          log.note(`--- запуск стратегии ${id} ---`);
+          process.stdout?.on('data', (chunk: Buffer | string) => log.write('stdout', chunk));
+          process.stderr?.on('data', (chunk: Buffer | string) => log.write('stderr', chunk));
           child = process; activeId = id;
           process.once('error', () => { if (child === process) { child = null; activeId = null; } finish(new Error('Не удалось запустить встроенный движок Windows.')); });
           process.once('spawn', () => {
             if (current !== generation || signal.aborted) { void stop().finally(() => finish(stopped())); return; }
             finish();
           });
+          process.once('close', () => log.flush());
           process.once('exit', code => {
             if (child === process) { child = null; activeId = null; }
+            log.flush(); log.note(`--- движок завершился, код ${code === null ? 'нет' : code} ---`);
             for (const listener of exits) { try { listener(code); } catch { /* listener errors must not affect process cleanup */ } }
-            if (!settled) finish(new Error('Движок завершился до подтверждения запуска.'));
+            if (!settled) finish(signal.aborted ? stopped() : new Error('Движок завершился до подтверждения запуска.'));
           });
         } catch { finish(new Error('Не удалось создать процесс встроенного движка.')); }
       });
@@ -106,5 +118,7 @@ export function createEngineProcessWith(root: string, luaArgs: string[], spawnPr
     async dispose() { disposed = true; generation++; await stop(); exits.clear(); },
     isRunning() { return child !== null && child.exitCode === null && child.signalCode === null; },
     onExit(listener) { exits.add(listener); return () => exits.delete(listener); },
+    getLog() { return log.snapshot(); },
+    onLog(listener) { return log.onLine(listener); },
   };
 }

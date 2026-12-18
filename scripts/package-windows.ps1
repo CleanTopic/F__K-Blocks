@@ -12,10 +12,11 @@ $zapret = Join-Path $root 'resources\zapret2'
 $icon = Join-Path $root 'build\icon.ico'
 $brandIcon = Join-Path $root 'scripts\brand-windows.ps1'
 $brandVersion = Join-Path $root 'scripts\brand-version.ps1'
+$adminManifest = Join-Path $root 'scripts\set-admin-manifest.ps1'
 $fontDir = Join-Path $root 'src\renderer\src\fonts'
 
 # Validate the complete input set before creating or replacing any release files.
-foreach ($required in @((Join-Path $electron 'electron.exe'), (Join-Path $appOut 'main\index.js'), (Join-Path $appOut 'preload\index.cjs'), (Join-Path $appOut 'renderer\index.html'), $zapret, (Join-Path $zapret 'winws2.exe'), (Join-Path $zapret 'LICENSE.txt'), (Join-Path $zapret 'LICENSE-WINDIVERT.txt'), (Join-Path $zapret 'LICENSE-LUAJIT.txt'), (Join-Path $zapret 'THIRD_PARTY_NOTICES.txt'), (Join-Path $zapret 'provenance.json'), (Join-Path $fontDir 'Manrope.ttf'), (Join-Path $fontDir 'OFL.txt'), $icon, $brandIcon, $brandVersion)) {
+foreach ($required in @((Join-Path $electron 'electron.exe'), (Join-Path $appOut 'main\index.js'), (Join-Path $appOut 'preload\index.cjs'), (Join-Path $appOut 'renderer\index.html'), $zapret, (Join-Path $zapret 'winws2.exe'), (Join-Path $zapret 'LICENSE.txt'), (Join-Path $zapret 'LICENSE-WINDIVERT.txt'), (Join-Path $zapret 'LICENSE-LUAJIT.txt'), (Join-Path $zapret 'THIRD_PARTY_NOTICES.txt'), (Join-Path $zapret 'provenance.json'), (Join-Path $fontDir 'Manrope.ttf'), (Join-Path $fontDir 'OFL.txt'), $icon, $brandIcon, $brandVersion, $adminManifest)) {
     if (-not (Test-Path -LiteralPath $required)) { throw "Required packaging input is missing: $required" }
 }
 if (Test-Path -LiteralPath $destination) { throw "Release destination already exists; refusing to overwrite: $destination" }
@@ -54,6 +55,8 @@ try {
     if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw 'Icon branding failed.' }
     & (Join-Path $root 'scripts\brand-version.ps1') -ExePath $exe -Version $version
     if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw 'Version branding failed.' }
+    & (Join-Path $root 'scripts\set-admin-manifest.ps1') -ExePath $exe
+    if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw 'Administrator manifest update failed.' }
     foreach ($required in @($exe, (Join-Path $appRoot 'package.json'), (Join-Path $appRoot 'out\main\index.js'), (Join-Path $appRoot 'out\preload\index.cjs'), (Join-Path $appRoot 'out\renderer\index.html'), (Join-Path $appResources 'icon.ico'), (Join-Path $appResources 'zapret2\LICENSE.txt'), (Join-Path $appResources 'zapret2\LICENSE-WINDIVERT.txt'), (Join-Path $appResources 'zapret2\LICENSE-LUAJIT.txt'), (Join-Path $appResources 'zapret2\THIRD_PARTY_NOTICES.txt'), (Join-Path $appResources 'fonts\Manrope.ttf'), (Join-Path $appResources 'fonts\OFL.txt'))) {
         if (-not (Test-Path -LiteralPath $required)) { throw "Release verification failed: $required" }
     }
