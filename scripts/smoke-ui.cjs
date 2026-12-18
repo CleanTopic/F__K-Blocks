@@ -27,6 +27,7 @@ const flow = `(async () => {
   const svcRows = () => [...document.querySelectorAll('.svc-row')];
   const button = (label) => [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === label || b.getAttribute('aria-label') === label);
   const banner = () => document.querySelector('.notice-restart');
+  const updateBanner = () => document.querySelector('.notice-update');
   // React controlled inputs need the native setter plus an input event.
   const fill = (el, value) => {
     const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -37,6 +38,13 @@ const flow = `(async () => {
   const input = (label) => document.getElementById(field(label)?.htmlFor);
   const sw = (name) => document.querySelector('[role=switch][aria-label="Проверять при подборе: ' + name + '"]');
   const out = {};
+
+  // --- Update banner: a newer release is announced; only the link to its page is offered ---
+  out.updateBanner = await waitFor(() => updateBanner()?.getAttribute('role') === 'status' && updateBanner().innerText.includes('Доступна версия 9.9.9'));
+  out.updateNotes = !!updateBanner()?.querySelector('details pre')?.textContent.includes('Исправления');
+  out.updateButtonsLabelled = !!button('Открыть страницу релиза версии 9.9.9') && !!button('Скрыть версию 9.9.9');
+  button('Открыть страницу релиза версии 9.9.9').click();
+  out.updateStillShown = !!updateBanner();
 
   out.initialOff = await waitFor(() => text().includes('Выключено'));
   out.powerLabelOn = power()?.getAttribute('aria-label') === 'Включить';
@@ -68,6 +76,7 @@ const flow = `(async () => {
   out.builtinSwitchesOn = sw('Discord')?.getAttribute('aria-checked') === 'true' && sw('YouTube')?.getAttribute('aria-checked') === 'true';
   out.exclusionsEmpty = text().includes('Исключений пока нет');
   out.noBannerYet = !banner();
+  out.updateBannerOnServices = !!updateBanner();
 
   // Validation: an empty name and a bad URL are reported next to the fields, focus goes to the first one.
   button('Добавить сервис').click();
@@ -121,6 +130,21 @@ const flow = `(async () => {
   button('Позже').click();
   out.bannerDismissed = await waitFor(() => !banner());
 
+  // --- Updates: switch, manual check, hiding the announced version ---
+  const updatesSwitch = () => document.querySelector('[role=switch][aria-label="Проверять обновления при запуске"]');
+  out.updatesSwitchOn = updatesSwitch()?.getAttribute('aria-checked') === 'true';
+  updatesSwitch().click();
+  out.updatesSwitchOff = await waitFor(() => updatesSwitch()?.getAttribute('aria-checked') === 'false');
+  updatesSwitch().click();
+  out.updatesSwitchOnAgain = await waitFor(() => updatesSwitch()?.getAttribute('aria-checked') === 'true');
+  out.noRestartForUpdateSwitch = !banner();
+  button('Проверить сейчас').click();
+  out.checkFound = await waitFor(() => text().includes('Найдена версия 9.9.9'));
+  button('Скрыть версию 9.9.9').click();
+  out.updateHidden = await waitFor(() => !updateBanner());
+  button('Проверить сейчас').click();
+  out.checkLatest = await waitFor(() => text().includes('Установлена последняя версия.'));
+
   // Back to the status screen: the disabled services are shown as not checked.
   button('Состояние').click();
   out.statusScreen = await waitFor(() => document.querySelector('h1')?.innerText === 'Состояние' && !!power());
@@ -145,6 +169,8 @@ app
     const update = 'updateSettings';
     const expectedCalls = [
       'getSettings',
+      'getUpdateState',
+      'openReleasePage',
       'setEnabled:true',
       'minimize',
       'toggleMaximize',
@@ -158,17 +184,25 @@ app
       update, // Steam on
       'restartSelection',
       update, // Steam removed
+      update, // update check off
+      update, // update check on
+      'checkForUpdates',
+      'dismissUpdate',
+      'checkForUpdates',
       'setEnabled:false',
     ];
     const payloadsOk = (payloads) =>
-      payloads.length === 8 &&
+      payloads.length === 10 &&
       payloads[0].services[0].name === '' &&
       payloads[0].services[0].domains.join() === 'steampowered.com,steamcommunity.com' &&
       payloads[1].services[0].name === 'Steam' &&
       payloads[2].exclusions.join() === 'GosUslugi.ru,sberbank.ru' &&
       payloads[3].builtin.youtube === false &&
       payloads[7].services.length === 0 &&
-      payloads[7].exclusions.length === 2;
+      payloads[7].exclusions.length === 2 &&
+      payloads[0].checkUpdates === true &&
+      payloads[8].checkUpdates === false &&
+      payloads[9].checkUpdates === true;
 
     // Without the preload API the renderer must show an error instead of crashing.
     const bare = await openWindow({ contextIsolation: true, sandbox: true }, errors);

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import type { ZapretApi, ZapretState } from '../shared/contracts';
+import type { UpdateState, ZapretApi, ZapretState } from '../shared/contracts';
 
 /** IPC channel names; must stay in sync with src/main/index.ts. */
 const Channel = {
@@ -10,6 +10,11 @@ const Channel = {
   getSettings: 'zapret:get-settings',
   updateSettings: 'zapret:update-settings',
   state: 'zapret:state',
+  getUpdateState: 'zapret:get-update-state',
+  checkForUpdates: 'zapret:check-for-updates',
+  openReleasePage: 'zapret:open-release-page',
+  dismissUpdate: 'zapret:dismiss-update',
+  updateState: 'zapret:update-state',
   minimize: 'zapret:window-minimize',
   toggleMaximize: 'zapret:window-toggle-maximize',
   close: 'zapret:window-close',
@@ -27,6 +32,18 @@ const api: ZapretApi = {
     ipcRenderer.on(Channel.state, wrapped);
     return () => {
       ipcRenderer.removeListener(Channel.state, wrapped);
+    };
+  },
+  getUpdateState: () => ipcRenderer.invoke(Channel.getUpdateState),
+  checkForUpdates: () => ipcRenderer.invoke(Channel.checkForUpdates),
+  // No arguments: the main process opens only the release it found itself.
+  openReleasePage: () => ipcRenderer.invoke(Channel.openReleasePage),
+  dismissUpdate: () => ipcRenderer.invoke(Channel.dismissUpdate),
+  onUpdateState(listener) {
+    const wrapped = (_event: IpcRendererEvent, state: UpdateState) => listener(state);
+    ipcRenderer.on(Channel.updateState, wrapped);
+    return () => {
+      ipcRenderer.removeListener(Channel.updateState, wrapped);
     };
   },
   minimize: () => ipcRenderer.invoke(Channel.minimize),

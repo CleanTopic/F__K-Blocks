@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { defaultSettings } from '../shared/settings';
+import { defaultSettings, defaultUpdatePreferences } from '../shared/settings';
 import { PreferencesStore } from './preferences-store';
 
 const dirs: string[] = [];
@@ -28,6 +28,7 @@ describe('PreferencesStore', () => {
       enabled: true,
       lastStrategy: null,
       settings: defaultSettings(),
+      updates: defaultUpdatePreferences(),
     });
   });
 
@@ -38,10 +39,15 @@ describe('PreferencesStore', () => {
   it('migrates the old format on read and writes the new one on the next update', async () => {
     const target = await file(JSON.stringify({ enabled: false, lastStrategy: 'tls-split' }));
     const store = new PreferencesStore(target);
-    expect(await store.read()).toEqual({ enabled: false, lastStrategy: 'tls-split', settings: defaultSettings() });
+    expect(await store.read()).toEqual({
+      enabled: false,
+      lastStrategy: 'tls-split',
+      settings: defaultSettings(),
+      updates: defaultUpdatePreferences(),
+    });
     await store.update({ lastStrategy: 'balanced-fake' });
     expect(await saved(target)).toMatchObject({
-      version: 2,
+      version: 3,
       enabled: false,
       lastStrategy: 'balanced-fake',
       settings: defaultSettings(),
@@ -55,7 +61,7 @@ describe('PreferencesStore', () => {
     await store.update({ settings: { ...defaultSettings(), services: [custom], exclusions: ['gosuslugi.ru'] } });
     await store.update({ enabled: false, lastStrategy: 'tls-hostfake' });
     const data = await saved(target);
-    expect(data).toMatchObject({ version: 2, enabled: false, lastStrategy: 'tls-hostfake' });
+    expect(data).toMatchObject({ version: 3, enabled: false, lastStrategy: 'tls-hostfake' });
     expect(data.settings).toMatchObject({ services: [custom], exclusions: ['gosuslugi.ru'] });
     // A fresh store sees the same thing.
     expect((await new PreferencesStore(target).read()).settings.exclusions).toEqual(['gosuslugi.ru']);

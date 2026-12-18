@@ -10,28 +10,48 @@ import {
   MAX_SERVICE_NAME_LENGTH,
   PROBE_TARGETS,
 } from './config';
-import type { BuiltinServiceId, CustomService, SettingsIssue, UserSettings } from './contracts';
+import type { BuiltinServiceId, CustomService, ReleaseInfo, SettingsIssue, UserSettings } from './contracts';
 import { isSameOrSubdomain, normalizeDomain, normalizeProbeUrl } from './domains';
+import { normalizeRelease, parseVersion } from './updates';
 
-export const PREFERENCES_VERSION = 2;
+export const PREFERENCES_VERSION = 3;
+
+/** Bookkeeping of the update check; not editable by the user and never sent to the renderer as is. */
+export interface UpdatePreferences {
+  /** Epoch milliseconds of the last answer received from GitHub; null when never checked. */
+  lastCheckedAt: number | null;
+  /** Version the user chose to hide ("1.2.3"); a newer one is announced again. */
+  dismissedVersion: string | null;
+  /** The newest release seen, kept so that a restart within the throttle period still shows it. */
+  latest: ReleaseInfo | null;
+}
 
 /** Everything stored in userData/preferences.json. */
 export interface Preferences {
   enabled: boolean;
   lastStrategy: string | null;
   settings: UserSettings;
+  updates: UpdatePreferences;
 }
+
+export const defaultUpdatePreferences = (): UpdatePreferences => ({
+  lastCheckedAt: null,
+  dismissedVersion: null,
+  latest: null,
+});
 
 export const defaultSettings = (): UserSettings => ({
   builtin: { discord: true, youtube: true },
   services: [],
   exclusions: [],
+  checkUpdates: true,
 });
 
 export const defaultPreferences = (): Preferences => ({
   enabled: true,
   lastStrategy: null,
   settings: defaultSettings(),
+  updates: defaultUpdatePreferences(),
 });
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -159,6 +179,10 @@ export function validateSettings(
     });
   });
 
+  // Update check switch.
+  if (typeof input.checkUpdates === 'boolean') settings.checkUpdates = input.checkUpdates;
+  else if (input.checkUpdates !== undefined) issue('checkUpdates', 'Значение должно быть «включено» или «выключено».');
+
   // Exclusions.
   const rawExclusions = input.exclusions;
   if (rawExclusions !== undefined && !Array.isArray(rawExclusions))
@@ -211,6 +235,19 @@ export function parsePreferences(raw: unknown, idFactory: IdFactory = randomId):
   if (typeof raw.lastStrategy === 'string' && STRATEGY_ID_PATTERN.test(raw.lastStrategy))
     result.lastStrategy = raw.lastStrategy;
   if (raw.settings !== undefined) result.settings = validateSettings(raw.settings, idFactory).settings;
+  // v1/v2 files have no `updates`: they keep the defaults (checking on, never checked).
+  if (isRecord(raw.updates)) result.updates = parseUpdatePreferences(raw.updates);
+  return result;
+}
+
+function parseUpdatePreferences(raw: Record<string, unknown>): UpdatePreferences {
+  const result = defaultUpdatePreferences();
+  if (typeof raw.lastCheckedAt === 'number' && Number.isSafeInteger(raw.lastCheckedAt) && raw.lastCheckedAt >= 0)
+    result.lastCheckedAt = raw.lastCheckedAt;
+  const dismissed = parseVersion(raw.dismissedVersion);
+  if (dismissed && dismissed.prerelease === null)
+    result.dismissedVersion = `${dismissed.major}.${dismissed.minor}.${dismissed.patch}`;
+  result.latest = normalizeRelease(raw.latest);
   return result;
 }
 

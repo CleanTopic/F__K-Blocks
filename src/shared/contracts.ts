@@ -85,6 +85,8 @@ export interface UserSettings {
   services: CustomService[];
   /** Domains (with subdomains) that must never be bypassed, e.g. banks and government portals. */
   exclusions: string[];
+  /** Ask api.github.com once a day (shortly after start) whether a newer release exists. */
+  checkUpdates: boolean;
 }
 
 export interface SettingsIssue {
@@ -94,6 +96,18 @@ export interface SettingsIssue {
 }
 
 export type SettingsUpdateResult = { ok: true; settings: UserSettings } | { ok: false; issues: SettingsIssue[] };
+
+/** A published GitHub release newer than the running app. `url` is always a releases page of this project. */
+export interface ReleaseInfo {
+  /** Normalised version without a leading "v", e.g. "1.2.3". */
+  version: string;
+  url: string;
+  /** Release notes as plain text (trimmed to a safe length). */
+  notes?: string;
+}
+
+/** `error` is only ever the result of a manual check; automatic checks fail silently. */
+export type UpdateState = { status: 'none' } | ({ status: 'available' } & ReleaseInfo) | { status: 'error' };
 
 export interface ZapretApi {
   inspect(): Promise<InspectionReport>;
@@ -105,6 +119,14 @@ export interface ZapretApi {
   /** The main process validates and normalises `settings`; invalid input is reported, never stored. */
   updateSettings(settings: UserSettings): Promise<SettingsUpdateResult>;
   onState(listener: (state: ZapretState) => void): () => void;
+  getUpdateState(): Promise<UpdateState>;
+  /** Manual check: ignores the 24 h throttle and the "enabled" switch, never installs anything. */
+  checkForUpdates(): Promise<UpdateState>;
+  /** Opens the page of the release the main process knows about; the renderer cannot pass a URL. */
+  openReleasePage(): Promise<boolean>;
+  /** Remembers the current version as skipped; a newer one is announced again. */
+  dismissUpdate(): Promise<UpdateState>;
+  onUpdateState(listener: (state: UpdateState) => void): () => void;
   minimize(): Promise<void>;
   toggleMaximize(): Promise<boolean>;
   close(): Promise<void>;

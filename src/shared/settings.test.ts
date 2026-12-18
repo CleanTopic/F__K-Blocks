@@ -1,12 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_CUSTOM_SERVICES, MAX_DOMAINS_PER_SERVICE, MAX_EXCLUSIONS } from './config';
-import { defaultSettings, parsePreferences, serializePreferences, validateSettings } from './settings';
+import {
+  defaultSettings,
+  defaultUpdatePreferences,
+  parsePreferences,
+  serializePreferences,
+  validateSettings,
+} from './settings';
 
 let counter = 0;
 const ids = () => `svc-test${++counter}`;
 const steam = { name: 'Steam', domains: ['steampowered.com', 'steamcommunity.com'], url: null, enabled: true };
 
 describe('validateSettings', () => {
+  it('reads the update check switch and rejects a non-boolean one', () => {
+    expect(validateSettings({ checkUpdates: false }, ids).settings.checkUpdates).toBe(false);
+    expect(validateSettings({}, ids).settings.checkUpdates).toBe(true);
+    const bad = validateSettings({ checkUpdates: 'no' }, ids);
+    expect(bad.settings.checkUpdates).toBe(true);
+    expect(bad.issues.map((item) => item.path)).toEqual(['checkUpdates']);
+  });
+
   it('accepts the defaults', () => {
     expect(validateSettings(defaultSettings(), ids)).toEqual({ settings: defaultSettings(), issues: [] });
   });
@@ -179,7 +193,7 @@ describe('validateSettings', () => {
     const input = JSON.parse('{"__proto__": {"polluted": true}, "services": [], "constructor": {"x": 1}}');
     const { settings } = validateSettings(input, ids);
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
-    expect(Object.keys(settings).sort()).toEqual(['builtin', 'exclusions', 'services']);
+    expect(Object.keys(settings).sort()).toEqual(['builtin', 'checkUpdates', 'exclusions', 'services']);
   });
 
   it('does not modify its input', () => {
@@ -196,11 +210,17 @@ describe('parsePreferences (migration)', () => {
       enabled: false,
       lastStrategy: 'tls-split',
       settings: defaultSettings(),
+      updates: defaultUpdatePreferences(),
     });
   });
 
   it.each([null, undefined, 'x', 5, [], {}, { enabled: 'yes', lastStrategy: 7 }])('returns defaults for %j', (raw) => {
-    expect(parsePreferences(raw, ids)).toEqual({ enabled: true, lastStrategy: null, settings: defaultSettings() });
+    expect(parsePreferences(raw, ids)).toEqual({
+      enabled: true,
+      lastStrategy: null,
+      settings: defaultSettings(),
+      updates: defaultUpdatePreferences(),
+    });
   });
 
   it('drops a strategy id that is not a plain identifier', () => {
@@ -223,10 +243,20 @@ describe('parsePreferences (migration)', () => {
           },
         ],
         exclusions: ['gosuslugi.ru'],
+        checkUpdates: false,
+      },
+      updates: {
+        lastCheckedAt: 1_700_000_000_000,
+        dismissedVersion: '1.2.0',
+        latest: {
+          version: '1.3.0',
+          url: 'https://github.com/CleanTopic/F__K-BLOCKS/releases/tag/v1.3.0',
+          notes: 'Fixes',
+        },
       },
     };
     const text = serializePreferences(preferences);
-    expect(JSON.parse(text).version).toBe(2);
+    expect(JSON.parse(text).version).toBe(3);
     expect(parsePreferences(JSON.parse(text), ids)).toEqual(preferences);
   });
 
@@ -249,6 +279,36 @@ describe('parsePreferences (migration)', () => {
     expect(parsed.settings.builtin.discord).toBe(false);
     expect(parsed.settings.services.map((service) => service.name)).toEqual(['Steam']);
     expect(parsed.settings.exclusions).toEqual(['ok.com']);
+  });
+
+  it('migrates a v2 file: checking is on, nothing was checked yet', () => {
+    const parsed = parsePreferences(
+      {
+        version: 2,
+        enabled: true,
+        lastStrategy: null,
+        settings: { builtin: { discord: true, youtube: true }, services: [], exclusions: ['a.com'] },
+      },
+      ids,
+    );
+    expect(parsed.settings.checkUpdates).toBe(true);
+    expect(parsed.settings.exclusions).toEqual(['a.com']);
+    expect(parsed.updates).toEqual(defaultUpdatePreferences());
+  });
+
+  it('sanitises stored update bookkeeping', () => {
+    const parsed = parsePreferences(
+      {
+        updates: {
+          lastCheckedAt: -5,
+          dismissedVersion: 'v2.0.0-beta',
+          latest: { version: '1.0.0', url: 'https://evil.example/releases/' },
+        },
+      },
+      ids,
+    );
+    expect(parsed.updates).toEqual(defaultUpdatePreferences());
+    expect(parsePreferences({ updates: { dismissedVersion: 'v1.4.2' } }, ids).updates.dismissedVersion).toBe('1.4.2');
   });
 
   it('accepts files written by a newer version without throwing', () => {
