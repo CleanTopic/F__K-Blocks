@@ -1,20 +1,26 @@
 import { app, BrowserWindow, ipcMain, session, type IpcMainInvokeEvent } from 'electron';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runDiagnostics } from '../diagnostics/index';
 import { probeServices } from '../diagnostics/probes';
 import { inspectBundledInstallation } from '../engine/index';
+import { writeHostlists, type HostlistFiles } from '../engine/hostlists';
 import { buildStrategies } from '../engine/strategies';
-import type { InspectionReport, ZapretState } from '../shared/contracts';
+import type { InspectionReport, SettingsUpdateResult, UserSettings, ZapretState } from '../shared/contracts';
+import { buildServicePlan, type ServicePlan } from '../shared/service-plan';
+import { validateSettings } from '../shared/settings';
 import { createEngineProcess, type EngineProcess } from './engine-process';
 import { ZapretOrchestrator } from './orchestrator';
+import { PreferencesStore } from './preferences-store';
 
 /** IPC channel names; must stay in sync with src/preload/index.ts. */
 const Channel = {
   inspect: 'zapret:inspect',
   getState: 'zapret:get-state',
   setEnabled: 'zapret:set-enabled',
+  restart: 'zapret:restart',
+  getSettings: 'zapret:get-settings',
+  updateSettings: 'zapret:update-settings',
   state: 'zapret:state',
   minimize: 'zapret:window-minimize',
   toggleMaximize: 'zapret:window-toggle-maximize',
@@ -31,28 +37,30 @@ const devServerUrl = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER
 const resourcesDirectory = (): string => (app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'resources'));
 const iconPath = (): string => path.join(resourcesDirectory(), 'icon.ico');
 
-type Preferences = { enabled: boolean; lastStrategy: string | null };
 const preferencesFile = (): string => path.join(app.getPath('userData'), 'preferences.json');
+/** Generated hostlists live in userData, never in the (possibly read-only) install directory. */
+const hostlistsDirectory = (): string => path.join(app.getPath('userData'), 'hostlists');
 
-async function readPreferences(): Promise<Preferences> {
-  try {
-    const raw: unknown = JSON.parse(await readFile(preferencesFile(), 'utf8'));
-    const value = (raw ?? {}) as Partial<Preferences>;
-    return {
-      enabled: typeof value.enabled === 'boolean' ? value.enabled : true,
-      lastStrategy: typeof value.lastStrategy === 'string' ? value.lastStrategy : null,
-    };
-  } catch {
-    return { enabled: true, lastStrategy: null };
-  }
+let store: PreferencesStore | null = null;
+/** Hostlists of the current run; written by loadPlan() right before the engine is started. */
+let activeHostlists: HostlistFiles | null = null;
+const currentHostlists = (): HostlistFiles => {
+  if (!activeHostlists) throw new Error('Списки доменов для движка не подготовлены.');
+  return activeHostlists;
+};
+
+async function loadPlan(): Promise<ServicePlan> {
+  const plan = buildServicePlan((await store!.read()).settings);
+  activeHostlists = await writeHostlists(hostlistsDirectory(), plan);
+  return plan;
 }
 
-async function writePreferences(value: Preferences): Promise<void> {
-  const file = preferencesFile();
-  await mkdir(path.dirname(file), { recursive: true });
-  const temporary = `${file}.tmp`;
-  await writeFile(temporary, JSON.stringify(value), 'utf8');
-  await rename(temporary, file);
+async function updateSettings(input: unknown): Promise<SettingsUpdateResult> {
+  // The renderer is not trusted: everything is re-validated and normalised here.
+  const { settings, issues } = validateSettings(input);
+  if (issues.length) return { ok: false, issues };
+  await store!.update({ settings });
+  return { ok: true, settings };
 }
 
 let mainWindow: BrowserWindow | null = null;
@@ -83,11 +91,15 @@ function createOrchestrator(): ZapretOrchestrator {
   engine = createEngineProcessLazy();
   return new ZapretOrchestrator({
     inspect: inspectBundled,
-    strategies: report => (report.installation.root ? buildStrategies(report.installation.root, report.luaInitArgs) : []),
-    probe: signal => probeServices(signal),
+    loadPlan,
+    strategies: report => (report.installation.root ? buildStrategies(report.installation.root, report.luaInitArgs, currentHostlists()) : []),
+    probe: (signal, plan) => probeServices(signal, plan),
     engine,
-    readPreferences,
-    writePreferences,
+    readPreferences: async () => {
+      const { enabled, lastStrategy } = await store!.read();
+      return { enabled, lastStrategy };
+    },
+    writePreferences: async ({ enabled, lastStrategy }) => { await store!.update({ enabled, lastStrategy }); },
     onState: broadcast,
   });
 }
@@ -112,7 +124,7 @@ function createEngineProcessLazy(): EngineProcess {
       if (!inner) {
         const report = await inspectBundled();
         if (!report.installation.root || report.luaInitArgs.length < 2) throw new Error('Встроенный комплект не прошёл локальную проверку.');
-        inner = createEngineProcess(report.installation.root, report.luaInitArgs);
+        inner = createEngineProcess(report.installation.root, report.luaInitArgs, currentHostlists);
         for (const listener of exits) unsubscribers.push(inner.onExit(listener));
         for (const listener of logListeners) unsubscribers.push(inner.onLog(listener));
       }
@@ -148,6 +160,9 @@ function registerIpc(): void {
     if (typeof enabled !== 'boolean') throw new TypeError('Некорректное значение параметра enabled.');
     return orchestrator!.setEnabled(enabled);
   });
+  handle(Channel.restart, () => orchestrator!.restart());
+  handle(Channel.getSettings, async (): Promise<UserSettings> => (await store!.read()).settings);
+  handle(Channel.updateSettings, (_event, settings) => updateSettings(settings));
   handle(Channel.minimize, () => { mainWindow?.minimize(); });
   handle(Channel.toggleMaximize, () => {
     if (!mainWindow) return false;
@@ -244,6 +259,7 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(() => {
     hardenSession();
+    store = new PreferencesStore(preferencesFile());
     orchestrator = createOrchestrator();
     registerIpc();
     mainWindow = createWindow();

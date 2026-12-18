@@ -33,7 +33,12 @@ export interface InspectionReport {
 export type ZapretPhase = 'off' | 'checking' | 'testing' | 'on' | 'stopping' | 'error';
 
 export interface ProbeResult {
+  /** Stable id of the service this probe belongs to ("discord", "youtube", a custom id or "control"). */
+  serviceId: string;
+  /** Display name of the service. */
   service: string;
+  /** True when this result decides whether its service counts as available. */
+  decisive: boolean;
   target: string;
   protocol: string;
   ok: boolean;
@@ -59,10 +64,46 @@ export interface ZapretState {
   results: ProbeResult[];
 }
 
+export type BuiltinServiceId = 'discord' | 'youtube';
+
+/** A service added by the user: its domains are both probed and bypassed. */
+export interface CustomService {
+  id: string;
+  name: string;
+  /** Normalised (punycode, lower-case) domains; subdomains are covered automatically. */
+  domains: string[];
+  /** Optional http(s) URL on one of the domains used for the availability probe. */
+  url: string | null;
+  /** Whether the service takes part in strategy selection (its domains are bypassed either way). */
+  enabled: boolean;
+}
+
+/** User-editable settings stored in userData/preferences.json. */
+export interface UserSettings {
+  /** Per-built-in "check during strategy selection" switches. Built-ins cannot be removed. */
+  builtin: Record<BuiltinServiceId, boolean>;
+  services: CustomService[];
+  /** Domains (with subdomains) that must never be bypassed, e.g. banks and government portals. */
+  exclusions: string[];
+}
+
+export interface SettingsIssue {
+  /** Dotted path of the offending field, e.g. "services.0.domains.1" or "exclusions.2". */
+  path: string;
+  message: string;
+}
+
+export type SettingsUpdateResult = { ok: true; settings: UserSettings } | { ok: false; issues: SettingsIssue[] };
+
 export interface ZapretApi {
   inspect(): Promise<InspectionReport>;
   getState(): Promise<ZapretState>;
   setEnabled(enabled: boolean): Promise<ZapretState>;
+  /** Stops the engine (if running) and starts a fresh strategy selection with the saved settings. */
+  restartSelection(): Promise<ZapretState>;
+  getSettings(): Promise<UserSettings>;
+  /** The main process validates and normalises `settings`; invalid input is reported, never stored. */
+  updateSettings(settings: UserSettings): Promise<SettingsUpdateResult>;
   onState(listener: (state: ZapretState) => void): () => void;
   minimize(): Promise<void>;
   toggleMaximize(): Promise<boolean>;

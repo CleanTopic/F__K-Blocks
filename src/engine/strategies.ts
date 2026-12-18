@@ -1,12 +1,6 @@
 import path from "node:path";
-import {
-  DISCORD_VOICE_PORTS,
-  QUIC_PORTS,
-  TCP_PORTS,
-  TLS_DOMAINS,
-  UDP_PORTS,
-  YOUTUBE_DOMAINS,
-} from "../shared/config";
+import { DISCORD_VOICE_PORTS, QUIC_PORTS, TCP_PORTS, UDP_PORTS } from "../shared/config";
+import type { HostlistFiles } from "./hostlists";
 
 export interface Strategy {
   id: string;
@@ -56,13 +50,18 @@ const variants: ProfileVariant[] = [
 ];
 
 /**
- * Creates fixed Windows profiles for YouTube and Discord.
- * The supplied Lua arguments come from the bundled-installation engine.
+ * Creates fixed Windows profiles for the built-in and user services.
+ * The supplied Lua arguments come from the bundled-installation engine. Domains never appear
+ * in the arguments: they live in generated hostlist files, referenced by absolute path only.
  */
-export function buildStrategies(root: string, luaArgs: string[]): Strategy[] {
+export function buildStrategies(root: string, luaArgs: string[], hostlists: HostlistFiles): Strategy[] {
   if (!path.isAbsolute(root)) {
     throw new TypeError("zapret2 root must be an absolute path");
   }
+  for (const file of [hostlists.tls, hostlists.quic, hostlists.exclude]) {
+    if (file !== null && !path.isAbsolute(file)) throw new TypeError("hostlist files must be absolute paths");
+  }
+  const exclude = hostlists.exclude ? [`--hostlist-exclude=${hostlists.exclude}`] : [];
 
   const resolvedRoot = path.resolve(root);
   const commonArgs = [
@@ -78,17 +77,19 @@ export function buildStrategies(root: string, luaArgs: string[]): Strategy[] {
     args: [
       ...commonArgs,
       "--new",
-      "--name=youtube-discord-tls",
+      "--name=services-tls",
       `--filter-tcp=${TCP_PORTS}`,
       "--filter-l7=tls",
-      `--hostlist-domains=${TLS_DOMAINS}`,
+      `--hostlist=${hostlists.tls}`,
+      ...exclude,
       "--payload=tls_client_hello",
       ...variant.tls,
       "--new",
-      "--name=youtube-quic",
+      "--name=services-quic",
       `--filter-udp=${QUIC_PORTS}`,
       "--filter-l7=quic",
-      `--hostlist-domains=${YOUTUBE_DOMAINS}`,
+      `--hostlist=${hostlists.quic}`,
+      ...exclude,
       "--payload=quic_initial",
       `--lua-desync=fake:blob=fake_default_quic:repeats=${variant.quicRepeats}`,
       "--new",

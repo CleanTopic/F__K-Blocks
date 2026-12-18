@@ -34,7 +34,7 @@ async function fixture() {
 function harness(root: string, options: Parameters<typeof createEngineProcessWith>[3] = {}) {
   const children: FakeChild[] = [];
   const spawn = vi.fn(() => { const child = new FakeChild(); children.push(child); return child as never; });
-  return { engine: createEngineProcessWith(root, ['--lua-init=@fixture.lua'], spawn as never, options), children, spawn };
+  return { engine: createEngineProcessWith(root, ['--lua-init=@fixture.lua'], spawn as never, { hostlists: () => ({ tls: path.resolve('tls.txt'), quic: path.resolve('quic.txt'), exclude: null }), ...options }), children, spawn };
 }
 
 describe('engine process lifecycle', () => {

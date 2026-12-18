@@ -18,38 +18,60 @@ export const PROBE_MAX_BODY_BYTES = 64 * 1024;
 /** Timeout for one filesystem operation of the local bundle diagnostics. */
 export const DIAGNOSTIC_TIMEOUT_MS = 2500;
 
+/** Service id shared by the control targets (offline detection, never decisive). */
+export const CONTROL_SERVICE_ID = 'control';
+
 export interface ProbeTarget {
+  /** Id of the owning service: "discord", "youtube", a custom service id or "control". */
+  serviceId: string;
   service: string;
   hostname: string;
   /** Signature expected in the page title, used to reject captive-portal responses. */
   primary?: RegExp;
   pingOnly?: boolean;
+  /** The HTTP/1.1 result of this target decides whether its service counts as available. */
+  decisive?: boolean;
+  /** Custom services: any HTTP answer proves that the connection passes; only one HTTP probe is made. */
+  reachOnly?: boolean;
+  /** Custom services: scheme and request path of the probe (ports are always 80/443). */
+  scheme?: 'http' | 'https';
+  path?: string;
 }
 
 /** Subset of the Flowseal standard target list, with no redirects or user input. */
 export const PROBE_TARGETS: readonly ProbeTarget[] = [
-  { service: 'Discord', hostname: 'discord.com', primary: /<title[^>]*>\s*discord\b/i },
-  { service: 'Discord Gateway', hostname: 'gateway.discord.gg' },
-  { service: 'Discord CDN', hostname: 'cdn.discordapp.com' },
-  { service: 'Discord Updates', hostname: 'updates.discord.com' },
-  { service: 'YouTube', hostname: 'www.youtube.com', primary: /<title[^>]*>\s*youtube\b/i },
-  { service: 'YouTube Short', hostname: 'youtu.be' },
-  { service: 'YouTube Image', hostname: 'i.ytimg.com' },
-  { service: 'YouTube Video Redirect', hostname: 'redirector.googlevideo.com' },
-  { service: 'Контроль Google', hostname: 'www.google.com' },
-  { service: 'Контроль Cloudflare', hostname: 'www.cloudflare.com' },
-  { service: 'Контроль DNS Cloudflare', hostname: '1.1.1.1', pingOnly: true },
-  { service: 'Контроль DNS Google', hostname: '8.8.8.8', pingOnly: true },
+  { serviceId: 'discord', service: 'Discord', hostname: 'discord.com', primary: /<title[^>]*>\s*discord\b/i, decisive: true },
+  { serviceId: 'discord', service: 'Discord Gateway', hostname: 'gateway.discord.gg' },
+  { serviceId: 'discord', service: 'Discord CDN', hostname: 'cdn.discordapp.com' },
+  { serviceId: 'discord', service: 'Discord Updates', hostname: 'updates.discord.com' },
+  { serviceId: 'youtube', service: 'YouTube', hostname: 'www.youtube.com', primary: /<title[^>]*>\s*youtube\b/i, decisive: true },
+  { serviceId: 'youtube', service: 'YouTube Short', hostname: 'youtu.be' },
+  { serviceId: 'youtube', service: 'YouTube Image', hostname: 'i.ytimg.com' },
+  { serviceId: 'youtube', service: 'YouTube Video Redirect', hostname: 'redirector.googlevideo.com' },
+  { serviceId: CONTROL_SERVICE_ID, service: 'Контроль Google', hostname: 'www.google.com' },
+  { serviceId: CONTROL_SERVICE_ID, service: 'Контроль Cloudflare', hostname: 'www.cloudflare.com' },
+  { serviceId: CONTROL_SERVICE_ID, service: 'Контроль DNS Cloudflare', hostname: '1.1.1.1', pingOnly: true },
+  { serviceId: CONTROL_SERVICE_ID, service: 'Контроль DNS Google', hostname: '8.8.8.8', pingOnly: true },
 ];
-
-/** Service names whose HTTP/1.1 probe decides whether a strategy counts as working. */
-export const PRIMARY_SERVICES = { discord: 'Discord', youtube: 'YouTube' } as const;
 
 /** Ports and domains used when building winws2 strategy arguments. */
 export const TCP_PORTS = '443,2053,2083,2087,2096,8443';
 export const QUIC_PORTS = '443';
 export const DISCORD_VOICE_PORTS = '19294-19344,50000-50100';
 export const UDP_PORTS = `${QUIC_PORTS},${DISCORD_VOICE_PORTS}`;
-export const YOUTUBE_DOMAINS = 'youtube.com,youtube-nocookie.com,youtu.be,googlevideo.com';
-export const DISCORD_DOMAINS = 'discord.com,discord.gg,discordapp.com,discordapp.net,discord.media';
-export const TLS_DOMAINS = `${YOUTUBE_DOMAINS},${DISCORD_DOMAINS}`;
+export const YOUTUBE_DOMAIN_LIST: readonly string[] = ['youtube.com', 'youtube-nocookie.com', 'youtu.be', 'googlevideo.com'];
+export const DISCORD_DOMAIN_LIST: readonly string[] = ['discord.com', 'discord.gg', 'discordapp.com', 'discordapp.net', 'discord.media'];
+
+/** Built-in services: bypassed always, checked unless the user switches the check off. */
+export const BUILTIN_SERVICES = [
+  { id: 'discord', name: 'Discord', domains: DISCORD_DOMAIN_LIST },
+  { id: 'youtube', name: 'YouTube', domains: YOUTUBE_DOMAIN_LIST },
+] as const;
+
+/** Limits for user-supplied settings (enforced by the main process). */
+export const MAX_CUSTOM_SERVICES = 20;
+export const MAX_DOMAINS_PER_SERVICE = 20;
+export const MAX_EXCLUSIONS = 100;
+export const MAX_SERVICE_NAME_LENGTH = 40;
+/** Domains of one custom service that are actually probed (all of them are still bypassed). */
+export const MAX_PROBED_DOMAINS_PER_SERVICE = 3;
