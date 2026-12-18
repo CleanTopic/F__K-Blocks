@@ -10,6 +10,7 @@
     "build": "electron-vite build",
     "package:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1",
     "preview": "electron-vite preview",
+    "screenshots": "npm run build && electron scripts/screenshots.cjs",
     "smoke:ui": "npm run build && electron scripts/smoke-ui.cjs",
     "test": "vitest run",
     "test:watch": "vitest",
