@@ -27,6 +27,7 @@ describe('PreferencesStore', () => {
     expect(await new PreferencesStore(await file()).read()).toEqual({
       enabled: true,
       lastStrategy: null,
+      generatedStrategy: null,
       settings: defaultSettings(),
       updates: defaultUpdatePreferences(),
     });
@@ -42,12 +43,13 @@ describe('PreferencesStore', () => {
     expect(await store.read()).toEqual({
       enabled: false,
       lastStrategy: 'tls-split',
+      generatedStrategy: null,
       settings: defaultSettings(),
       updates: defaultUpdatePreferences(),
     });
     await store.update({ lastStrategy: 'balanced-fake' });
     expect(await saved(target)).toMatchObject({
-      version: 3,
+      version: 4,
       enabled: false,
       lastStrategy: 'balanced-fake',
       settings: defaultSettings(),
@@ -61,7 +63,7 @@ describe('PreferencesStore', () => {
     await store.update({ settings: { ...defaultSettings(), services: [custom], exclusions: ['gosuslugi.ru'] } });
     await store.update({ enabled: false, lastStrategy: 'tls-hostfake' });
     const data = await saved(target);
-    expect(data).toMatchObject({ version: 3, enabled: false, lastStrategy: 'tls-hostfake' });
+    expect(data).toMatchObject({ version: 4, enabled: false, lastStrategy: 'tls-hostfake' });
     expect(data.settings).toMatchObject({ services: [custom], exclusions: ['gosuslugi.ru'] });
     // A fresh store sees the same thing.
     expect((await new PreferencesStore(target).read()).settings.exclusions).toEqual(['gosuslugi.ru']);

@@ -30,7 +30,22 @@ export interface InspectionReport {
   checkedAt: string;
 }
 
-export type ZapretPhase = 'off' | 'checking' | 'testing' | 'on' | 'stopping' | 'error';
+/** `generating`: the ready-made strategies failed and the automatic search (blockcheck2 algorithm) is running. */
+export type ZapretPhase = 'off' | 'checking' | 'testing' | 'generating' | 'on' | 'stopping' | 'error';
+
+/** A strategy found by the automatic search and remembered in the preferences. */
+export interface GeneratedStrategy {
+  /** `auto-` + 8 hex digits; derived from `args`. */
+  id: string;
+  /** Short Russian label of the candidate. */
+  name: string;
+  /** Desync arguments of the TLS profile (an allowlisted candidate of src/engine/blockcheck). */
+  args: string[];
+  /** ISO 8601 date of the search that found it. */
+  createdAt: string;
+  /** zapret2 version it was found with, e.g. "v1.0.4". */
+  zapretVersion: string;
+}
 
 export interface ProbeResult {
   /** Stable id of the service this probe belongs to ("discord", "youtube", a custom id or "control"). */
@@ -62,6 +77,8 @@ export interface ZapretState {
   progress: { current: number; total: number } | null;
   report: InspectionReport | null;
   results: ProbeResult[];
+  /** The strategy found by the automatic search, if any; tried right after the last working one. */
+  generatedStrategy: GeneratedStrategy | null;
 }
 
 export type BuiltinServiceId = 'discord' | 'youtube';
@@ -115,6 +132,8 @@ export interface ZapretApi {
   setEnabled(enabled: boolean): Promise<ZapretState>;
   /** Stops the engine (if running) and starts a fresh strategy selection with the saved settings. */
   restartSelection(): Promise<ZapretState>;
+  /** Forgets the automatically found strategy; when it is the active one a new selection starts. */
+  resetGeneratedStrategy(): Promise<ZapretState>;
   getSettings(): Promise<UserSettings>;
   /** The main process validates and normalises `settings`; invalid input is reported, never stored. */
   updateSettings(settings: UserSettings): Promise<SettingsUpdateResult>;

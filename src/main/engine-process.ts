@@ -2,12 +2,16 @@ import { spawn as defaultSpawn, type ChildProcess } from 'node:child_process';
 import { access, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { HostlistFiles } from '../engine/hostlists';
-import { buildStrategies } from '../engine/strategies';
+import { buildGeneratedStrategy, buildStrategies } from '../engine/strategies';
 import { isProcessElevated } from './elevation';
 import { LogBuffer } from './log-buffer';
 
 export interface EngineProcess {
-  start(id: string, signal: AbortSignal): Promise<void>;
+  /**
+   * `generated` selects a strategy of the automatic search instead of a built-in one by `id`; its arguments
+   * must be an allowlisted candidate (src/engine/blockcheck), otherwise start() fails before any process is spawned.
+   */
+  start(id: string, signal: AbortSignal, generated?: { name: string; args: readonly string[] }): Promise<void>;
   stop(): Promise<void>;
   dispose(): Promise<void>;
   isRunning(): boolean;
@@ -89,7 +93,7 @@ export function createEngineProcessWith(
   }
 
   return {
-    async start(id, signal) {
+    async start(id, signal, generated) {
       if (disposed) throw new Error('Управление движком уже завершено.');
       if (signal.aborted) throw stopped();
       if (child || starting)
@@ -97,9 +101,18 @@ export function createEngineProcessWith(
       starting = true;
       try {
         if (!options.hostlists) throw new Error('Списки доменов для движка не подготовлены.');
-        const strategies = buildStrategies(engineRoot, luaArgs, options.hostlists());
-        const strategy = strategies.find((item) => item.id === id);
-        if (!strategy) throw new Error('Неизвестная стратегия запуска.');
+        const hostlists = options.hostlists();
+        let strategy;
+        if (generated) {
+          try {
+            strategy = buildGeneratedStrategy(engineRoot, luaArgs, hostlists, { id, ...generated });
+          } catch {
+            throw new Error('Параметры найденной стратегии не прошли проверку.');
+          }
+        } else {
+          strategy = buildStrategies(engineRoot, luaArgs, hostlists).find((item) => item.id === id);
+          if (!strategy) throw new Error('Неизвестная стратегия запуска.');
+        }
         const canonicalRoot = await realpath(engineRoot);
         const canonicalExe = await realpath(executable).catch(() => {
           throw new Error('Не найден встроенный исполняемый файл winws2.exe.');

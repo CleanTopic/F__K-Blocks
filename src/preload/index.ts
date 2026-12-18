@@ -7,6 +7,7 @@ const Channel = {
   getState: 'zapret:get-state',
   setEnabled: 'zapret:set-enabled',
   restart: 'zapret:restart',
+  resetGenerated: 'zapret:reset-generated-strategy',
   getSettings: 'zapret:get-settings',
   updateSettings: 'zapret:update-settings',
   state: 'zapret:state',
@@ -25,6 +26,7 @@ const api: ZapretApi = {
   getState: () => ipcRenderer.invoke(Channel.getState),
   setEnabled: (enabled) => ipcRenderer.invoke(Channel.setEnabled, enabled === true),
   restartSelection: () => ipcRenderer.invoke(Channel.restart),
+  resetGeneratedStrategy: () => ipcRenderer.invoke(Channel.resetGenerated),
   getSettings: () => ipcRenderer.invoke(Channel.getSettings),
   updateSettings: (settings) => ipcRenderer.invoke(Channel.updateSettings, settings),
   onState(listener) {

@@ -6,6 +6,7 @@ import type { SettingsInput } from '../hooks/useSettings';
 import { useUpdates } from '../hooks/useUpdates';
 import { useZapretState } from '../hooks/useZapretState';
 import { strings } from '../strings';
+import { GeneratedStrategySection } from './GeneratedStrategySection';
 import { PageHeading } from './PageHeading';
 import { PhaseStatus } from './PhaseStatus';
 import { PowerButton } from './PowerButton';
@@ -35,14 +36,16 @@ export function App() {
   const [commandError, setCommandError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [maximized, setMaximized] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
 
-  const checking = state.phase === 'checking' || state.phase === 'testing';
+  const checking = state.phase === 'checking' || state.phase === 'testing' || state.phase === 'generating';
   const canCancel = checking || state.phase === 'on' || state.enabled;
   const stopping = state.phase === 'stopping';
   const p = strings.power;
   const action = stopping ? p.stopping : checking ? p.cancelCheck : state.phase === 'on' ? p.turnOff : p.turnOn;
 
-  const protectionActive = state.phase === 'on' || state.phase === 'checking' || state.phase === 'testing';
+  const protectionActive = state.phase === 'on' || checking;
   // The restart offer only makes sense while protection runs; drop it otherwise (derived state).
   if (settingsChanged && !protectionActive) setSettingsChanged(false);
 
@@ -89,6 +92,24 @@ export function App() {
     setSettingsChanged(false);
     setRestartError(null);
     main.current?.focus();
+  };
+
+  const resetGenerated = async () => {
+    const api = window.zapret;
+    if (resetBusy) return;
+    if (!api?.resetGeneratedStrategy) {
+      setResetError(strings.errors.apiUnavailable);
+      return;
+    }
+    setResetBusy(true);
+    setResetError(null);
+    try {
+      applyState(await api.resetGeneratedStrategy());
+    } catch {
+      setResetError(strings.generated.failed);
+    } finally {
+      setResetBusy(false);
+    }
   };
 
   const hideUpdate = async () => {
@@ -169,14 +190,22 @@ export function App() {
                 onReload={settingsHandle.reload}
                 save={saveSettings}
                 renderExtra={(loaded) => (
-                  <UpdatesSection
-                    settings={loaded}
-                    checking={updates.checking}
-                    outcome={updates.outcome}
-                    announced={updates.update.status === 'available' ? updates.update.version : null}
-                    onCheck={() => void updates.checkNow()}
-                    save={settingsHandle.save}
-                  />
+                  <>
+                    <GeneratedStrategySection
+                      strategy={state.generatedStrategy}
+                      busy={resetBusy}
+                      error={resetError}
+                      onReset={() => void resetGenerated()}
+                    />
+                    <UpdatesSection
+                      settings={loaded}
+                      checking={updates.checking}
+                      outcome={updates.outcome}
+                      announced={updates.update.status === 'available' ? updates.update.version : null}
+                      onCheck={() => void updates.checkNow()}
+                      save={settingsHandle.save}
+                    />
+                  </>
                 )}
               />
             )}

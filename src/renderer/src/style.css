@@ -416,7 +416,8 @@ h2[tabindex='-1']:focus:not(:focus-visible),
     transform var(--dur-press) var(--ease-out-quint);
 }
 .checking .power-button,
-.testing .power-button {
+.testing .power-button,
+.generating .power-button {
   border-color: var(--line-strong);
   color: var(--ink);
 }
@@ -599,6 +600,25 @@ h2[tabindex='-1']:focus:not(:focus-visible),
 }
 .updates-result.is-error {
   color: var(--err);
+}
+.generated-info {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--s-1) var(--s-5);
+  margin: 0 0 var(--s-4);
+  font-size: var(--fs-base);
+}
+.generated-info dt {
+  color: var(--ink-3);
+}
+.generated-info dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.generated-args {
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: var(--fs-sm);
 }
 .notice-warning {
   background: color-mix(in srgb, var(--warn) 12%, var(--surface));

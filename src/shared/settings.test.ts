@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { allCandidateList } from '../engine/blockcheck';
 import { MAX_CUSTOM_SERVICES, MAX_DOMAINS_PER_SERVICE, MAX_EXCLUSIONS } from './config';
 import {
   defaultSettings,
@@ -204,11 +205,68 @@ describe('validateSettings', () => {
   });
 });
 
+describe('parsePreferences: generatedStrategy (v4)', () => {
+  const candidate = allCandidateList()[10];
+  const file = (generatedStrategy: unknown) => ({
+    version: 4,
+    enabled: true,
+    lastStrategy: candidate.id,
+    generatedStrategy,
+  });
+  const valid = { args: candidate.args, createdAt: '2026-12-01T10:00:00.000Z', zapretVersion: 'v1.0.4' };
+
+  it('keeps a valid strategy and takes the id and the name from the generator, not from the file', () => {
+    const parsed = parsePreferences(file({ ...valid, id: 'auto-00000000', name: 'Evil <b>name</b>' }), ids);
+    expect(parsed.generatedStrategy).toEqual({
+      id: candidate.id,
+      name: candidate.name,
+      args: candidate.args,
+      createdAt: '2026-12-01T10:00:00.000Z',
+      zapretVersion: 'v1.0.4',
+    });
+  });
+
+  it('migrates v1-v3 files that have no generatedStrategy', () => {
+    for (const version of [undefined, 2, 3]) {
+      const parsed = parsePreferences({ version, enabled: true, lastStrategy: 'tls-split' }, ids);
+      expect(parsed.generatedStrategy).toBeNull();
+      expect(parsed.lastStrategy).toBe('tls-split');
+    }
+  });
+
+  it('roundtrips a found strategy through serialize and parse', () => {
+    const preferences = {
+      ...parsePreferences({}, ids),
+      lastStrategy: candidate.id,
+      generatedStrategy: parsePreferences(file(valid), ids).generatedStrategy,
+    };
+    expect(preferences.generatedStrategy).not.toBeNull();
+    expect(parsePreferences(JSON.parse(serializePreferences(preferences)), ids)).toEqual(preferences);
+  });
+
+  it.each([
+    ['arguments that are not a generated candidate', { ...valid, args: ['--lua-desync=multisplit:pos=7'] }],
+    ['an injected flag', { ...valid, args: [...candidate.args, '--debug'] }],
+    ['a command in a value', { ...valid, args: ['--lua-desync=fake --lua-init=@evil.lua'] }],
+    ['a broken date', { ...valid, createdAt: 'yesterday' }],
+    ['a missing date', { args: valid.args, zapretVersion: 'v1.0.4' }],
+    ['a weird version', { ...valid, zapretVersion: '1.0.4; rm -rf' }],
+    ['not an object', 'auto-12345678'],
+    ['null', null],
+  ])('drops %s', (_name, value) => {
+    const parsed = parsePreferences(file(value), ids);
+    expect(parsed.generatedStrategy).toBeNull();
+    // The rest of the file survives.
+    expect(parsed.enabled).toBe(true);
+  });
+});
+
 describe('parsePreferences (migration)', () => {
   it('migrates the old two-field format by adding default settings', () => {
     expect(parsePreferences({ enabled: false, lastStrategy: 'tls-split' }, ids)).toEqual({
       enabled: false,
       lastStrategy: 'tls-split',
+      generatedStrategy: null,
       settings: defaultSettings(),
       updates: defaultUpdatePreferences(),
     });
@@ -218,6 +276,7 @@ describe('parsePreferences (migration)', () => {
     expect(parsePreferences(raw, ids)).toEqual({
       enabled: true,
       lastStrategy: null,
+      generatedStrategy: null,
       settings: defaultSettings(),
       updates: defaultUpdatePreferences(),
     });
@@ -231,6 +290,7 @@ describe('parsePreferences (migration)', () => {
     const preferences = {
       enabled: true,
       lastStrategy: 'balanced-fake',
+      generatedStrategy: null,
       settings: {
         builtin: { discord: true, youtube: false },
         services: [
@@ -256,7 +316,7 @@ describe('parsePreferences (migration)', () => {
       },
     };
     const text = serializePreferences(preferences);
-    expect(JSON.parse(text).version).toBe(3);
+    expect(JSON.parse(text).version).toBe(4);
     expect(parsePreferences(JSON.parse(text), ids)).toEqual(preferences);
   });
 

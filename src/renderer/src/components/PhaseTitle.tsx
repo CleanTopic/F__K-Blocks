@@ -1,4 +1,4 @@
-import { Hourglass, Search, ShieldAlert, ShieldCheck, ShieldOff } from 'lucide-react';
+import { Hourglass, Search, ShieldAlert, ShieldCheck, ShieldOff, Sparkles } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ZapretPhase } from '../../../shared/contracts';
@@ -9,6 +9,7 @@ const PHASE_ICON: Record<ZapretPhase, LucideIcon> = {
   off: ShieldOff,
   checking: Search,
   testing: Search,
+  generating: Sparkles,
   on: ShieldCheck,
   stopping: Hourglass,
   error: ShieldAlert,

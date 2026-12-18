@@ -202,7 +202,7 @@ describe('ZapretOrchestrator — enabling', () => {
     expect(h.engine.startCalls).toEqual(['a']);
     expect(h.engine.stopCalls).toBe(0);
     expect(h.engine.isRunning()).toBe(true);
-    expect(h.prefs()).toEqual({ enabled: true, lastStrategy: 'a' });
+    expect(h.prefs()).toEqual({ enabled: true, lastStrategy: 'a', generatedStrategy: null });
   });
 
   it('reports progress for each tried strategy and moves on after an unconfirmed one', async () => {
@@ -233,7 +233,11 @@ describe('ZapretOrchestrator — enabling', () => {
     const h = harness({ prefs: { enabled: true, lastStrategy: 'c' } });
     h.deps.probe.mockResolvedValueOnce(probeFail()).mockResolvedValueOnce(probeOk());
     await h.orchestrator.initialize();
-    expect(h.deps.writePreferences).toHaveBeenLastCalledWith({ enabled: true, lastStrategy: 'a' });
+    expect(h.deps.writePreferences).toHaveBeenLastCalledWith({
+      enabled: true,
+      lastStrategy: 'a',
+      generatedStrategy: null,
+    });
   });
 
   it('ignores an unknown lastStrategy', async () => {
@@ -491,7 +495,7 @@ describe('ZapretOrchestrator — disabling', () => {
     expect(h.phases()).toEqual(['checking', 'testing', 'on', 'stopping', 'off']);
     expect(state).toMatchObject({ phase: 'off', enabled: false, progress: null, detail: 'Защита выключена.' });
     expect(h.engine.stopCalls).toBe(1);
-    expect(h.prefs()).toEqual({ enabled: false, lastStrategy: 'a' });
+    expect(h.prefs()).toEqual({ enabled: false, lastStrategy: 'a', generatedStrategy: null });
   });
 
   it('is a no-op for the engine when already off, but still persists the choice', async () => {
@@ -502,7 +506,11 @@ describe('ZapretOrchestrator — disabling', () => {
     expect(state.phase).toBe('off');
     expect(h.engine.stopCalls).toBe(0);
     expect(h.states.length).toBe(before);
-    expect(h.deps.writePreferences).toHaveBeenCalledWith({ enabled: false, lastStrategy: 'b' });
+    expect(h.deps.writePreferences).toHaveBeenCalledWith({
+      enabled: false,
+      lastStrategy: 'b',
+      generatedStrategy: null,
+    });
   });
 
   it('survives a failing preferences write while disabling', async () => {

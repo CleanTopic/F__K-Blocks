@@ -28,6 +28,16 @@ const demoProbes = [
   probe('svc-steam', 'Steam', 'store.steampowered.com', true),
 ];
 
+// A strategy found by the automatic search (blockcheck2 algorithm); the smoke scenario "finds" it on the first start.
+const foundStrategy = {
+  id: 'auto-1cf8dd97',
+  name: 'multisplit, позиция midsld',
+  args: ['--lua-desync=multisplit:pos=midsld'],
+  createdAt: '2026-12-18T10:00:00.000Z',
+  zapretVersion: 'v1.0.4',
+};
+let generated = demo ? foundStrategy : null;
+
 const offState = {
   phase: 'off',
   enabled: false,
@@ -36,6 +46,7 @@ const offState = {
   progress: null,
   report: { status: 'ready' },
   results: [],
+  generatedStrategy: null,
 };
 const testingState = {
   ...offState,
@@ -44,14 +55,23 @@ const testingState = {
   strategy: 'smoke-1',
   progress: { current: 1, total: 2 },
 };
+const generatingState = {
+  ...offState,
+  phase: 'generating',
+  detail: 'Готовые стратегии не подошли. Автоподбор: вариант 1 из 3.',
+  strategy: 'Начало пакета ×1, 0,1',
+  progress: { current: 1, total: 3 },
+};
 const onState = {
   ...offState,
   phase: 'on',
   enabled: true,
   detail: 'Обход работает',
-  strategy: demo ? 'multisplit-split-pos' : 'smoke-1',
+  strategy: demo ? foundStrategy.name : 'smoke-1',
   results: demo ? demoProbes : smokeProbes,
 };
+// Every state carries the strategy the search found so far (null until the smoke flow "finds" one).
+const withGenerated = (next) => ({ ...next, generatedStrategy: generated });
 
 let settings = demo
   ? {
@@ -87,7 +107,7 @@ const release = {
 let update = demo ? { status: 'none' } : release;
 const updateListeners = new Set();
 
-let state = demo ? onState : offState;
+let state = withGenerated(demo ? onState : offState);
 let nextId = 1;
 const listeners = new Set();
 const calls = [];
@@ -147,19 +167,29 @@ contextBridge.exposeInMainWorld('zapret', {
   setEnabled: async (enabled) => {
     calls.push(`setEnabled:${enabled}`);
     if (enabled) {
-      emit(testingState);
-      await sleep(600);
-      emit(onState);
+      emit(withGenerated(testingState));
+      await sleep(300);
+      // The ready-made strategies fail in the smoke scenario: the automatic search runs and finds one.
+      emit(withGenerated(generatingState));
+      await sleep(500);
+      generated ??= foundStrategy;
+      emit(withGenerated({ ...onState, strategy: generated.name }));
     } else {
-      emit(offState);
+      emit(withGenerated(offState));
     }
     return state;
   },
   restartSelection: async () => {
     calls.push('restartSelection');
-    emit(testingState);
+    emit(withGenerated(testingState));
     await sleep(300);
-    emit(onState);
+    emit(withGenerated(onState));
+    return state;
+  },
+  resetGeneratedStrategy: async () => {
+    calls.push('resetGeneratedStrategy');
+    generated = null;
+    emit(withGenerated(state));
     return state;
   },
   getSettings: async () => {

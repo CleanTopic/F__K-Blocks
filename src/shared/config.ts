@@ -5,6 +5,20 @@
 
 /** Overall budget for one strategy-selection run (all strategies together). */
 export const SELECTION_TIMEOUT_MS = 90_000;
+/** Version of the bundled zapret2 (resources/zapret2/provenance.json; a test keeps the two in sync). */
+export const ZAPRET2_VERSION = 'v1.0.4';
+
+/**
+ * Automatic strategy search (a port of the blockcheck2 algorithm, see docs/auto-strategy.md).
+ * It starts only after every ready-made strategy failed and has its own budget, on top of SELECTION_TIMEOUT_MS.
+ */
+/** Upper bound of candidates tried by one search (the generator yields about 110 in total). */
+export const AUTO_STRATEGY_MAX_CANDIDATES = 120;
+/** Overall time budget of one search; at about 4-6 s per candidate the whole list takes 8-10 minutes. */
+export const AUTO_STRATEGY_TIMEOUT_MS = 600_000;
+/** Pause between starting the engine and probing a generated candidate, so winws2 can set its filter up. */
+export const AUTO_STRATEGY_SETTLE_MS = 400;
+
 /** Number of trailing engine log lines included in failure logs. */
 export const ENGINE_LOG_TAIL_LINES = 20;
 

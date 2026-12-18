@@ -96,6 +96,18 @@ const base = {
   progress: null,
   report,
   results: [],
+  generatedStrategy: null,
+};
+// Made-up result of the automatic search, shown on the services screen and in the "found" state.
+const found = {
+  id: 'auto-1cf8dd97',
+  name: 'fake + multisplit, автоTTL −2',
+  args: [
+    '--lua-desync=fake:blob=fake_default_tls:ip_autottl=-2,3-20:ip6_autottl=-2,3-20:repeats=1',
+    '--lua-desync=multisplit:pos=midsld',
+  ],
+  createdAt: '2026-12-18T10:00:00.000Z',
+  zapretVersion: 'v1.0.4',
 };
 
 /**
@@ -115,6 +127,17 @@ const shots = [
       strategy: 'TLS fake + multisplit',
       progress: { current: 2, total: 3 },
       results: [], // the orchestrator clears the results when it starts the next strategy
+    },
+  },
+  {
+    file: 'auto.png',
+    state: {
+      ...base,
+      phase: 'generating',
+      detail: 'Готовые стратегии не подошли. Автоподбор: вариант 14 из 111.',
+      strategy: 'fake, TTL 4',
+      progress: { current: 14, total: 111 },
+      results: [],
     },
   },
   {
@@ -143,7 +166,14 @@ const shots = [
     file: 'services.png',
     view: 'services',
     fit: true,
-    state: { ...base, phase: 'on', enabled: true, strategy: 'TLS fake + multisplit', results: probes },
+    state: {
+      ...base,
+      phase: 'on',
+      enabled: true,
+      strategy: found.name,
+      results: probes,
+      generatedStrategy: found,
+    },
   },
   {
     file: 'update.png',
@@ -182,6 +212,7 @@ contextBridge.exposeInMainWorld('zapret', {
   getState: async () => state,
   setEnabled: async () => state,
   restartSelection: async () => state,
+  resetGeneratedStrategy: async () => state,
   getSettings: async () => settings,
   updateSettings: async (next) => ({ ok: true, settings: next }),
   onState: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
