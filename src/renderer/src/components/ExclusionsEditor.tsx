@@ -103,7 +103,7 @@ export function ExclusionsEditor({ exclusions, onAdd, onRemove }: ExclusionsEdit
                 aria-label={t.remove(domain)}
                 onClick={() => void remove(domain)}
               >
-                <X size={13} aria-hidden="true" />
+                <X size={16} aria-hidden="true" />
               </button>
             </li>
           ))}

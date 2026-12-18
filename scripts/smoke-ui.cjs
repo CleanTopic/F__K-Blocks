@@ -43,7 +43,7 @@ const flow = `(async () => {
   out.servicesWaiting = rows().length === 2 && rows().every((row) => row.includes('Ожидает проверки'));
 
   power().click();
-  out.testingShown = await waitFor(() => text().includes('Подбираем стратегию') && text().includes('1 / 2'));
+  out.testingShown = await waitFor(() => text().includes('Подбираем стратегию') && /1\\s+из\\s+2/.test(text()));
   out.progressbar = document.querySelector('[role=progressbar]')?.getAttribute('aria-valuenow') === '1';
   out.enabled = await waitFor(() => text().includes('Включено'));
   out.powerLabelOff = power()?.getAttribute('aria-label') === 'Выключить';
@@ -61,7 +61,7 @@ const flow = `(async () => {
   button('Сервисы и исключения').click();
   out.servicesScreen = await waitFor(() => document.querySelector('h1')?.innerText === 'Сервисы и исключения');
   out.navServicesCurrent = document.querySelector('.nav-item[aria-current=page]')?.innerText.trim() === 'Сервисы и исключения';
-  out.titleBarSection = document.querySelector('.titlebar-title')?.innerText.includes('Сервисы и исключения');
+  out.titleBarSection = document.querySelector('.brand')?.innerText.includes('F__K');
   out.documentTitle = document.title === 'F__K Blocks · Сервисы и исключения';
   out.builtinRows = svcRows().length === 2 && svcRows()[0].innerText.includes('Discord') && svcRows()[1].innerText.includes('YouTube');
   out.builtinNotRemovable = svcRows().every((row) => !row.querySelector('button[aria-label^="Удалить"]') && !row.querySelector('button[aria-label^="Изменить"]'));
@@ -89,7 +89,7 @@ const flow = `(async () => {
   out.customDomains = svcRows()[2]?.innerText.includes('steamcommunity.com');
   out.customUrl = svcRows()[2]?.innerText.includes('https://store.steampowered.com/');
   out.customActionsLabelled = !!button('Изменить сервис Steam') && !!button('Удалить сервис Steam');
-  out.restartBanner = await waitFor(() => banner()?.getAttribute('role') === 'status' && banner().innerText.includes('Настройки изменены'));
+  out.restartBanner = await waitFor(() => banner()?.getAttribute('role') === 'status' && banner().innerText.includes('Новые настройки применятся'));
 
   // Exclusions: several domains at once; subdomain handling is done by the main process.
   fill(input('Домен'), 'GosUslugi.ru, sberbank.ru');
@@ -102,9 +102,9 @@ const flow = `(async () => {
   out.youtubeOff = await waitFor(() => sw('YouTube')?.getAttribute('aria-checked') === 'false');
   sw('Discord').click();
   sw('Steam').click();
-  out.noneEnabledWarning = await waitFor(() => text().includes('Не выбран ни один сервис'));
+  out.noneEnabledWarning = await waitFor(() => text().includes('Все сервисы выключены'));
   sw('Steam').click();
-  out.warningGone = await waitFor(() => !text().includes('Не выбран ни один сервис'));
+  out.warningGone = await waitFor(() => !text().includes('Все сервисы выключены'));
 
   // Restart offered by the banner.
   button('Перезапустить подбор').click();

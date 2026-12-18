@@ -64,18 +64,13 @@ export function ServiceList({ results, settings }: ServiceListProps) {
   return (
     <section className="results" aria-labelledby="results-title">
       <div className="section-head">
-        <div>
-          <div className="eyebrow">{t.eyebrow}</div>
-          <h2 id="results-title">{t.title}</h2>
-        </div>
-        <span className="section-caption">{t.caption}</span>
+        <h2 id="results-title">{t.title}</h2>
       </div>
       <ul className="service-list">
         {entriesOf(settings).map((entry, index) => (
           <ServiceRow key={entry.id} entry={entry} index={index} results={results} />
         ))}
       </ul>
-      <p className="result-note">{t.note}</p>
     </section>
   );
 }

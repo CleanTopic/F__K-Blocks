@@ -25,7 +25,6 @@ export default tseslint.config(
       'build/**',
       'resources/**',
       '.claude/**',
-      '.taste-skill/**',
       'src/renderer/src/fonts/**',
     ],
   },

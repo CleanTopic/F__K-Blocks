@@ -113,7 +113,6 @@ export function App() {
   return (
     <div className="app-shell">
       <TitleBar
-        section={section}
         maximized={maximized}
         onMinimize={() => void windowCommand(() => window.zapret.minimize())}
         onToggleMaximize={() => void windowCommand(async () => setMaximized(await window.zapret.toggleMaximize()))}
@@ -135,7 +134,7 @@ export function App() {
             {view === 'status' ? (
               <>
                 <section className={`control-panel ${state.phase}`} aria-labelledby="status-title">
-                  <PhaseStatus state={state} checking={checking} commandError={commandError} />
+                  <PhaseStatus state={state} commandError={commandError} />
                   <PowerButton
                     action={action}
                     pending={pending}
@@ -155,9 +154,6 @@ export function App() {
                 save={saveSettings}
               />
             )}
-            <footer>
-              {strings.appName} <span>·</span> {strings.footer.text}
-            </footer>
           </div>
         </main>
       </div>
