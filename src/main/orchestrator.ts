@@ -1,12 +1,15 @@
-import type { InspectionReport, ProbeReport, ProbeResult, ZapretState } from '../shared/contracts';
+import type { Strategy } from '../engine/strategies';
+import { ENGINE_LOG_TAIL_LINES, SELECTION_TIMEOUT_MS } from '../shared/config';
+import type { InspectionReport, ProbeReport, ZapretState } from '../shared/contracts';
 
-export interface Strategy { id: string; name: string; args: string[] }
 export interface EngineController {
   start(id: string, signal: AbortSignal): Promise<void>;
   stop(): Promise<void>;
   dispose(): Promise<void>;
   isRunning(): boolean;
   onExit(listener: (code: number | null) => void): () => void;
+  /** Recent engine output; used to explain why a strategy failed. */
+  getLog?(): string[];
 }
 export interface OrchestratorDependencies {
   inspect(): Promise<InspectionReport>;
@@ -17,6 +20,8 @@ export interface OrchestratorDependencies {
   writePreferences(value: { enabled: boolean; lastStrategy: string | null }): Promise<void>;
   onState?(state: ZapretState): void;
   timeoutMs?: number;
+  /** Diagnostic sink; defaults to console.warn. */
+  log?(message: string): void;
 }
 
 const initialState = (): ZapretState => ({ phase: 'off', enabled: false, detail: 'Ожидание запуска.', strategy: null, progress: null, report: null, results: [] });
@@ -31,10 +36,21 @@ export class ZapretOrchestrator {
   private preferences = { enabled: true, lastStrategy: null as string | null };
   private readonly removeExitListener: () => void;
   constructor(private readonly deps: OrchestratorDependencies) {
-    this.removeExitListener = deps.engine.onExit(() => {
-      if (this.shuttingDown || this.state.phase === 'stopping' || this.state.phase === 'testing') return;
-      if (this.state.phase === 'on') this.publish({ ...this.state, phase: 'error', enabled: false, detail: 'Движок неожиданно завершился. Повторите запуск.' });
+    this.removeExitListener = deps.engine.onExit((code) => {
+      if (this.shuttingDown || this.state.phase === 'stopping') return;
+      const phase = this.state.phase;
+      this.log(`Движок завершился (код ${code ?? 'нет'}) в фазе «${phase}».`);
+      // While a selection is running it notices the exit itself (start() rejects or isRunning() is false).
+      // Without a running selection nobody else would leave the transient or running phase.
+      if (phase === 'on' || ((phase === 'checking' || phase === 'testing') && !this.action)) {
+        this.publish({ ...this.state, phase: 'error', enabled: false, progress: null, strategy: null, detail: 'Движок неожиданно завершился. Повторите запуск.' });
+      }
     });
+  }
+  private log(message: string): void { (this.deps.log ?? ((text: string) => console.warn(`[orchestrator] ${text}`)))(message); }
+  private logEngineTail(): void {
+    const lines = this.deps.engine.getLog?.().slice(-ENGINE_LOG_TAIL_LINES) ?? [];
+    if (lines.length) this.log(`Последние строки журнала движка:\n${lines.join('\n')}`);
   }
   getState(): ZapretState { return structuredClone(this.state); }
   private publish(state: ZapretState): void { this.state = state; this.deps.onState?.(this.getState()); }
@@ -46,25 +62,25 @@ export class ZapretOrchestrator {
       return this.getState();
     }
     this.publish({ ...initialState(), phase: 'checking', detail: 'Локальная проверка завершена. Проверяется доступность сервисов.', report });
-    if (this.preferences.enabled) return this.enable(true);
+    if (this.preferences.enabled) return this.enable();
     this.publish({ ...this.state, phase: 'off', enabled: false, detail: 'Автоматический запуск отключён в прошлой сессии.' });
     return this.getState();
   }
   setEnabled(enabled: boolean): Promise<ZapretState> {
-    if (enabled) return this.enable(false);
+    if (enabled) return this.enable();
     return this.disable(true);
   }
-  private enable(startup: boolean): Promise<ZapretState> {
+  private enable(): Promise<ZapretState> {
     if (this.action) return this.action;
     if (this.state.phase === 'on' && this.deps.engine.isRunning()) return Promise.resolve(this.getState());
     if (this.shuttingDown) return Promise.resolve(this.getState());
-    const action = this.runSelection(startup).finally(() => { if (this.action === action) this.action = null; });
+    const action = this.runSelection().finally(() => { if (this.action === action) this.action = null; });
     this.action = action;
     return action;
   }
-  private async runSelection(startup: boolean): Promise<ZapretState> {
+  private async runSelection(): Promise<ZapretState> {
     const controller = new AbortController(); this.controller = controller;
-    const timer = setTimeout(() => controller.abort(), this.deps.timeoutMs ?? 90_000);
+    const timer = setTimeout(() => controller.abort(), this.deps.timeoutMs ?? SELECTION_TIMEOUT_MS);
     let active = false;
     try {
       const report = await this.deps.inspect();
@@ -86,7 +102,10 @@ export class ZapretOrchestrator {
           lastReport = await this.deps.probe(controller.signal);
           this.publish({ ...this.state, results: lastReport.results });
           if (controller.signal.aborted) throw abortError();
-          if (lastReport.ok && this.deps.engine.isRunning()) {
+          if (!(lastReport.ok && this.deps.engine.isRunning())) {
+            this.log(`Стратегия «${strategy.name}» не подтверждена: ${this.deps.engine.isRunning() ? lastReport.summary : 'процесс движка завершился во время проверки.'}`);
+            this.logEngineTail();
+          } else {
             this.preferences = { enabled: true, lastStrategy: strategy.id };
             await this.deps.writePreferences(this.preferences);
             this.publish({ ...this.state, phase: 'on', enabled: true, detail: lastReport.summary, strategy: strategy.name, progress: null, results: lastReport.results });
@@ -95,6 +114,8 @@ export class ZapretOrchestrator {
         } catch (error) {
           if (controller.signal.aborted || (error as Error)?.name === 'AbortError') throw abortError();
           // A strategy that cannot be confirmed is stopped before trying the next one.
+          this.log(`Стратегия «${strategy.name}» не запущена: ${error instanceof Error ? error.message : String(error)}`);
+          this.logEngineTail();
         }
         if (active) { await this.deps.engine.stop(); active = false; }
       }
@@ -102,6 +123,7 @@ export class ZapretOrchestrator {
     } catch (error) {
       if (active || this.deps.engine.isRunning()) await this.deps.engine.stop().catch(() => undefined);
       const cancelled = controller.signal.aborted || (error as Error)?.name === 'AbortError';
+      if (!cancelled) this.log(`Подбор стратегии завершился ошибкой: ${error instanceof Error ? error.message : String(error)}`);
       this.publish({ ...this.state, phase: cancelled ? 'off' : 'error', enabled: false, progress: null, detail: cancelled ? 'Подбор отменён. Движок остановлен.' : (error instanceof Error ? error.message : 'Не удалось включить защиту.'), strategy: null });
       return this.getState();
     } finally {
@@ -139,12 +161,3 @@ export class ZapretOrchestrator {
     this.removeExitListener();
   }
 }
-
-export type StateListener = (state: ZapretState) => void;
-export class StateSubscriptions {
-  private listeners = new Set<StateListener>();
-  add(listener: StateListener): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
-  emit(state: ZapretState): void { for (const listener of this.listeners) listener(state); }
-}
-
-export type ProbeResults = ProbeResult[];

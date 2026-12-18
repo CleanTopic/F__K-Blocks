@@ -3,7 +3,8 @@ export type CheckStatus = "passed" | "warning" | "failed" | "skipped" | "unknown
 
 export type InspectionStatus = "ready" | "warning" | "failed" | "not-found";
 
-export type InstallationSource = "bundled" | "selected" | "nearby" | "none";
+/** Only the bundled zapret2 resources are ever inspected. */
+export type InstallationSource = "bundled";
 
 /** Paths are absolute filesystem paths. Missing files are represented by null. */
 export interface Installation {

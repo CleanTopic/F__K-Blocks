@@ -1,17 +1,18 @@
 import path from "node:path";
+import {
+  DISCORD_VOICE_PORTS,
+  QUIC_PORTS,
+  TCP_PORTS,
+  TLS_DOMAINS,
+  UDP_PORTS,
+  YOUTUBE_DOMAINS,
+} from "../shared/config";
 
 export interface Strategy {
   id: string;
   name: string;
   args: string[];
 }
-
-const tcpPorts = "443,2053,2083,2087,2096,8443";
-const udpPorts = "443,19294-19344,50000-50100";
-const discordVoicePorts = "19294-19344,50000-50100";
-const youtubeDomains = "youtube.com,youtube-nocookie.com,youtu.be,googlevideo.com";
-const discordDomains = "discord.com,discord.gg,discordapp.com,discordapp.net,discord.media";
-const tlsDomains = `${youtubeDomains},${discordDomains}`;
 
 type ProfileVariant = {
   id: string;
@@ -66,8 +67,8 @@ export function buildStrategies(root: string, luaArgs: string[]): Strategy[] {
   const resolvedRoot = path.resolve(root);
   const commonArgs = [
     `--chdir=${resolvedRoot}`,
-    `--wf-tcp-out=${tcpPorts}`,
-    `--wf-udp-out=${udpPorts}`,
+    `--wf-tcp-out=${TCP_PORTS}`,
+    `--wf-udp-out=${UDP_PORTS}`,
     ...luaArgs,
   ];
 
@@ -78,21 +79,21 @@ export function buildStrategies(root: string, luaArgs: string[]): Strategy[] {
       ...commonArgs,
       "--new",
       "--name=youtube-discord-tls",
-      "--filter-tcp=443,2053,2083,2087,2096,8443",
+      `--filter-tcp=${TCP_PORTS}`,
       "--filter-l7=tls",
-      `--hostlist-domains=${tlsDomains}`,
+      `--hostlist-domains=${TLS_DOMAINS}`,
       "--payload=tls_client_hello",
       ...variant.tls,
       "--new",
       "--name=youtube-quic",
-      "--filter-udp=443",
+      `--filter-udp=${QUIC_PORTS}`,
       "--filter-l7=quic",
-      `--hostlist-domains=${youtubeDomains}`,
+      `--hostlist-domains=${YOUTUBE_DOMAINS}`,
       "--payload=quic_initial",
       `--lua-desync=fake:blob=fake_default_quic:repeats=${variant.quicRepeats}`,
       "--new",
       "--name=discord-voice",
-      `--filter-udp=${discordVoicePorts}`,
+      `--filter-udp=${DISCORD_VOICE_PORTS}`,
       "--filter-l7=discord,stun",
       "--payload=discord_ip_discovery,stun",
       ...variant.discordVoice,

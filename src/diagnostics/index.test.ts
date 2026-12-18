@@ -12,7 +12,7 @@ afterEach(async () => { await Promise.all(tempRoots.splice(0).map((root) => rm(r
 
 describe('startup diagnostics', () => {
   it('distinguishes an undiscovered installation from readiness', async () => {
-    const report = await runDiagnostics({ root: null, winws2Path: null, luaFiles: [], source: 'none' });
+    const report = await runDiagnostics({ root: null, winws2Path: null, luaFiles: [], source: 'bundled' });
     expect(report.status).toBe('not-found');
     expect(report.checks.find((check) => check.id === 'network')?.status).toBe('skipped');
   });
@@ -29,7 +29,7 @@ describe('startup diagnostics', () => {
     const extraLua = ['zapret-auto.lua', 'zapret-obfs.lua', 'zapret-tests.lua', 'zapret-pcap.lua'].map(name => path.join(root, name));
     await Promise.all(extraLua.map(file => writeFile(file, 'test')));
     await writeFile(antidpi, 'test');
-    const installation: Installation = { root, winws2Path: exe, luaFiles: [lua, antidpi, ...extraLua], source: 'selected' };
+    const installation: Installation = { root, winws2Path: exe, luaFiles: [lua, antidpi, ...extraLua], source: 'bundled' };
     expect((await runDiagnostics(installation)).status).toBe('failed');
     await writeFile(lua, 'test');
     const report = await runDiagnostics(installation);
@@ -51,7 +51,7 @@ describe('startup diagnostics', () => {
     const library = path.join(root, 'zapret-lib.lua');
     await writeFile(exe, 'test');
     await writeFile(library, 'test');
-    const report = await runDiagnostics({ root, winws2Path: exe, luaFiles: [library], source: 'nearby' });
+    const report = await runDiagnostics({ root, winws2Path: exe, luaFiles: [library], source: 'bundled' });
     const missing = report.checks.find((check) => check.id === 'lua-required-zapret-antidpi.lua');
     expect(report.status).toBe('failed');
     expect(missing?.message).toContain('переустановите приложение');
@@ -78,7 +78,7 @@ describe('startup diagnostics', () => {
     tempRoots.push(root);
     const exe = path.join(root, 'winws2.exe');
     await writeFile(exe, '');
-    const report = await runDiagnostics({ root, winws2Path: exe, luaFiles: [], source: 'nearby' });
+    const report = await runDiagnostics({ root, winws2Path: exe, luaFiles: [], source: 'bundled' });
     expect(report.checks.find((check) => check.id === 'winws2')?.message).toContain('пуст');
     expect(report.status).toBe('failed');
   });

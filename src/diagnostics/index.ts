@@ -4,8 +4,8 @@ import path from 'node:path';
 import type { CheckResult, Installation, InspectionReport } from '../shared/contracts';
 import { inspectWindows } from './windows';
 import { buildLuaInitArgs } from '../engine/index';
+import { DIAGNOSTIC_TIMEOUT_MS } from '../shared/config';
 
-const TIMEOUT_MS = 2500;
 const RECOVERY = 'Для восстановления переустановите приложение.';
 
 class DiagnosticTimeout extends Error {}
@@ -24,7 +24,7 @@ async function bounded<T>(operation: Promise<T>): Promise<T> {
   try {
     return await Promise.race([
       operation,
-      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new DiagnosticTimeout()), TIMEOUT_MS); }),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new DiagnosticTimeout()), DIAGNOSTIC_TIMEOUT_MS); }),
     ]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
