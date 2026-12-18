@@ -1,0 +1,99 @@
+# GitHub Actions CI for F__K Blocks (replaces .gitlab-ci.yml).
+#
+# Jobs:
+#   check            ubuntu-latest. npm ci, then typecheck, test, build.
+#                    lint and format:check run too but do not fail the job yet
+#                    (continue-on-error) until the code base is lint-clean and formatted.
+#   package-windows  windows-latest. Portable Windows x64 build via scripts/package-windows.ps1.
+#                    Runs only on workflow_dispatch or on tags v*, after check passes.
+
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NPM_CONFIG_FUND: 'false'
+  NPM_CONFIG_AUDIT: 'false'
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # No engines.node in package.json and no .nvmrc, so Node 22 is used.
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      # TODO: remove continue-on-error once `npm run lint` passes on main.
+      - name: Lint
+        run: npm run lint
+        continue-on-error: true
+
+      # TODO: remove continue-on-error once the sources are formatted with `npm run format`.
+      - name: Format check
+        run: npm run format:check
+        continue-on-error: true
+
+  package-windows:
+    name: package-windows
+    needs: check
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Package Windows portable build
+        run: npm run package:windows
+        shell: pwsh
+
+      - name: Upload release
+        uses: actions/upload-artifact@v4
+        with:
+          name: fk-blocks-windows-x64
+          path: release/
+          retention-days: 14
