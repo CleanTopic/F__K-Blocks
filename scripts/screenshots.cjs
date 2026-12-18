@@ -29,11 +29,12 @@ const SERVICE_IDS = {
   'Discord Gateway': 'discord',
   YouTube: 'youtube',
   'YouTube Video Redirect': 'youtube',
+  Twitch: 'svc-sample0001',
 };
 const ok = (service, target, protocol, latencyMs) => ({
   serviceId: SERVICE_IDS[service] || 'control',
   service,
-  decisive: service === 'Discord' || service === 'YouTube',
+  decisive: service === 'Discord' || service === 'YouTube' || service === 'Twitch',
   target,
   protocol,
   ok: true,
@@ -49,6 +50,7 @@ const probes = [
   ok('YouTube', 'www.youtube.com', 'TLS 1.2', 201),
   ok('YouTube', 'www.youtube.com', 'TLS 1.3', 195),
   ok('YouTube Video Redirect', 'redirector.googlevideo.com', 'TLS 1.3', 173),
+  ok('Twitch', 'www.twitch.tv', 'HTTP/1.1', 143),
   ok('Контроль Cloudflare', 'www.cloudflare.com', 'TLS 1.3', 58),
 ];
 const failedProbes = probes.map((probe) => ({
@@ -57,6 +59,20 @@ const failedProbes = probes.map((probe) => ({
   latencyMs: null,
   detail: 'Неопределённо: истекло время ожидания.',
 }));
+// Sample settings: one custom service and a few exclusions (shown on the status and services screens).
+const settings = {
+  builtin: { discord: true, youtube: true },
+  services: [
+    {
+      id: 'svc-sample0001',
+      name: 'Twitch',
+      domains: ['twitch.tv', 'ttvnw.net', 'jtvnw.net'],
+      url: 'https://www.twitch.tv/',
+      enabled: true,
+    },
+  ],
+  exclusions: ['sberbank.ru', 'gosuslugi.ru', 'nalog.gov.ru'],
+};
 const report = {
   installation: {},
   checks: [],
@@ -77,6 +93,8 @@ const base = {
 /**
  * One entry per picture, in README order. `open` expands "Подробнее о проверке"; `fit` makes the
  * window as tall as the page, so the expanded details are not cut off (the window is resizable).
+ * `view: 'services'` opens the "Сервисы и исключения" screen via the sidebar; `edit` then opens the
+ * edit form of the sample service.
  */
 const shots = [
   { file: 'off.png', state: base },
@@ -113,6 +131,19 @@ const shots = [
       results: failedProbes,
     },
   },
+  {
+    file: 'services.png',
+    view: 'services',
+    fit: true,
+    state: { ...base, phase: 'on', enabled: true, strategy: 'TLS fake + multisplit', results: probes },
+  },
+  {
+    file: 'services-edit.png',
+    view: 'services',
+    edit: 'Twitch',
+    fit: true,
+    state: { ...base, phase: 'on', enabled: true, strategy: 'TLS fake + multisplit', results: probes },
+  },
 ];
 
 // ---- Mock preload --------------------------------------------------------------------------
@@ -122,7 +153,7 @@ const preloadSource = `
 const { contextBridge } = require('electron');
 const base = ${JSON.stringify(base)};
 let state = base;
-const settings = { builtin: { discord: true, youtube: true }, services: [], exclusions: [] };
+const settings = ${JSON.stringify(settings)};
 const listeners = new Set();
 contextBridge.exposeInMainWorld('zapret', {
   inspect: async () => base.report,
@@ -168,9 +199,16 @@ async function main() {
 
   for (const shot of shots) {
     await win.webContents.executeJavaScript(`window.screenshotMock.emit(${JSON.stringify(shot.state)})`);
-    await win.webContents.executeJavaScript(
-      `document.querySelector('.details').open = ${shot.open ? 'true' : 'false'}`,
-    );
+    await win.webContents.executeJavaScript(`(async () => {
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const click = (selector, text) =>
+        [...document.querySelectorAll(selector)].find((el) => el.innerText.trim() === text)?.click();
+      click('.nav-item', ${JSON.stringify(shot.view === 'services' ? 'Сервисы и исключения' : 'Состояние')});
+      await sleep(400);
+      const details = document.querySelector('.details');
+      if (details) details.open = ${shot.open ? 'true' : 'false'};
+      ${shot.edit ? `document.querySelector('[aria-label="Изменить сервис ${shot.edit}"]').click();` : ''}
+    })()`);
     await sleep(300);
     const pageHeight = shot.fit
       ? await win.webContents.executeJavaScript('document.documentElement.scrollHeight')
