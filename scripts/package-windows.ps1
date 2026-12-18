@@ -1,0 +1,65 @@
+param()
+$ErrorActionPreference = 'Stop'
+$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$pkg = Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | ConvertFrom-Json
+$version = [string]$pkg.version
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a numeric major.minor.patch version in package.json.' }
+$releaseName = "F__K Blocks-$version-win-x64"
+$destination = Join-Path $root (Join-Path 'release' $releaseName)
+$electron = Join-Path $root 'node_modules\electron\dist'
+$appOut = Join-Path $root 'out'
+$zapret = Join-Path $root 'resources\zapret2'
+$icon = Join-Path $root 'build\icon.ico'
+$brandIcon = Join-Path $root 'scripts\brand-windows.ps1'
+$brandVersion = Join-Path $root 'scripts\brand-version.ps1'
+$fontDir = Join-Path $root 'src\renderer\src\fonts'
+
+# Validate the complete input set before creating or replacing any release files.
+foreach ($required in @((Join-Path $electron 'electron.exe'), (Join-Path $appOut 'main\index.js'), (Join-Path $appOut 'preload\index.cjs'), (Join-Path $appOut 'renderer\index.html'), $zapret, (Join-Path $zapret 'winws2.exe'), (Join-Path $zapret 'LICENSE.txt'), (Join-Path $zapret 'LICENSE-WINDIVERT.txt'), (Join-Path $zapret 'LICENSE-LUAJIT.txt'), (Join-Path $zapret 'THIRD_PARTY_NOTICES.txt'), (Join-Path $zapret 'provenance.json'), (Join-Path $fontDir 'Manrope.ttf'), (Join-Path $fontDir 'OFL.txt'), $icon, $brandIcon, $brandVersion)) {
+    if (-not (Test-Path -LiteralPath $required)) { throw "Required packaging input is missing: $required" }
+}
+if (Test-Path -LiteralPath $destination) { throw "Release destination already exists; refusing to overwrite: $destination" }
+$buildEntries = @((Join-Path $appOut 'main\index.js'), (Join-Path $appOut 'preload\index.cjs'), (Join-Path $appOut 'renderer\index.html'))
+$oldestBuild = ($buildEntries | ForEach-Object { (Get-Item -LiteralPath $_).LastWriteTimeUtc } | Sort-Object | Select-Object -First 1)
+$productionSources = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -File -Recurse | Where-Object { $_.Name -notmatch '\.test\.' })
+$newerSources = @($productionSources | Where-Object { $_.LastWriteTimeUtc -gt $oldestBuild })
+if ($newerSources.Count -gt 0) { throw 'The application build is older than source files. Run npm run build before packaging.' }
+$mainCode = Get-Content -LiteralPath (Join-Path $appOut 'main\index.js') -Raw
+$externalImports = [regex]::Matches($mainCode, '(?m)^\s*import\s+(?:[^\r\n]*?\s+from\s+)?["'']([^"'']+)["'']')
+foreach ($import in $externalImports) {
+    $module = $import.Groups[1].Value
+    if ($module -ne 'electron' -and -not $module.StartsWith('node:') -and -not $module.StartsWith('./') -and -not $module.StartsWith('../')) {
+        throw "External main-process dependency is not included in the portable package: $module"
+    }
+}
+$zapretFiles = @(Get-ChildItem -LiteralPath $zapret -File -Recurse)
+if ($zapretFiles.Count -eq 0) { throw "Bundled engine directory is empty: $zapret" }
+
+$appRoot = Join-Path $destination 'resources\app'
+$appResources = Join-Path $destination 'resources'
+try {
+    New-Item -ItemType Directory -Path $destination | Out-Null
+    Get-ChildItem -LiteralPath $electron -Force | Copy-Item -Destination $destination -Recurse -Force
+    Copy-Item -LiteralPath $appOut -Destination (Join-Path $appRoot 'out') -Recurse
+    Copy-Item -LiteralPath $zapret -Destination (Join-Path $appResources 'zapret2') -Recurse
+    Copy-Item -LiteralPath $fontDir -Destination (Join-Path $appResources 'fonts') -Recurse
+    Copy-Item -LiteralPath $icon -Destination (Join-Path $appResources 'icon.ico')
+    $appPackage = [ordered]@{ name='f-k-blocks'; productName='F__K Blocks'; version=$version; type='module'; main='out/main/index.js' }
+    $appPackage | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $appRoot 'package.json') -Encoding UTF8
+    $exe = Join-Path $destination 'F__K Blocks.exe'
+    Move-Item -LiteralPath (Join-Path $destination 'electron.exe') -Destination $exe
+    $defaultAsar = Join-Path $destination 'resources\default_app.asar'
+    if (Test-Path -LiteralPath $defaultAsar) { Remove-Item -LiteralPath $defaultAsar -Force }
+    & (Join-Path $root 'scripts\brand-windows.ps1') -ExePath $exe -IconPath $icon
+    if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw 'Icon branding failed.' }
+    & (Join-Path $root 'scripts\brand-version.ps1') -ExePath $exe -Version $version
+    if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw 'Version branding failed.' }
+    foreach ($required in @($exe, (Join-Path $appRoot 'package.json'), (Join-Path $appRoot 'out\main\index.js'), (Join-Path $appRoot 'out\preload\index.cjs'), (Join-Path $appRoot 'out\renderer\index.html'), (Join-Path $appResources 'icon.ico'), (Join-Path $appResources 'zapret2\LICENSE.txt'), (Join-Path $appResources 'zapret2\LICENSE-WINDIVERT.txt'), (Join-Path $appResources 'zapret2\LICENSE-LUAJIT.txt'), (Join-Path $appResources 'zapret2\THIRD_PARTY_NOTICES.txt'), (Join-Path $appResources 'fonts\Manrope.ttf'), (Join-Path $appResources 'fonts\OFL.txt'))) {
+        if (-not (Test-Path -LiteralPath $required)) { throw "Release verification failed: $required" }
+    }
+    Write-Output "Portable release prepared: $destination"
+} catch {
+    # Keep a failed partial release for inspection; never delete an existing directory.
+    Write-Warning "Packaging failed. Inspect the incomplete destination before retrying: $destination"
+    throw
+}

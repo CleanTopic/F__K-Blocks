@@ -1,0 +1,80 @@
+{
+  "engine": "zapret2",
+  "version": "v1.0.4",
+  "commit": "2c21faa80e1acb71ddceb8b49176f266b7d33f05",
+  "release": "https://github.com/bol-van/zapret2/releases/tag/v1.0.4",
+  "archive": "https://github.com/bol-van/zapret2/releases/download/v1.0.4/zapret2-v1.0.4.zip",
+  "archiveSha256": "5760b6d41c09459fff00b4a6fec5437a471a00aac15f734723ede149cd26c709",
+  "components": [
+    {
+      "path": "cygwin1.dll",
+      "sha256": "103104a52e5293ce418944725df19e2bf81ad9269b9a120d71d39028e821499b",
+      "size": 2954293
+    },
+    {
+      "path": "LICENSE-LUAJIT.txt",
+      "sha256": "36b00e5abea3e5f61725c6d825df14ae77af9fc9b36118d19de46d719d094f91",
+      "size": 3056
+    },
+    {
+      "path": "LICENSE-WINDIVERT.txt",
+      "sha256": "14a0cb5214d536e4fdae6aa3f5696f981eeda106cd026e9794bba489ee79d628",
+      "size": 61349
+    },
+    {
+      "path": "LICENSE.txt",
+      "sha256": "d089978dd77d53cb6aa5dff51cfdbff617e52dd44af1ac44a6df02c6644f17d5",
+      "size": 1069
+    },
+    {
+      "path": "THIRD_PARTY_NOTICES.txt",
+      "sha256": "4d231907f5e239c891f0ec2f51a209a6960a75383389f3304ed0fbc60758aa03",
+      "size": 1389
+    },
+    {
+      "path": "WinDivert.dll",
+      "sha256": "16abd6a029e65557c6a309bea7b13bf81fff4e193567582e1cddbf6719f323e0",
+      "size": 47616
+    },
+    {
+      "path": "WinDivert64.sys",
+      "sha256": "8da085332782708d8767bcace5327a6ec7283c17cfb85e40b03cd2323a90ddc2",
+      "size": 94144
+    },
+    {
+      "path": "winws2.exe",
+      "sha256": "31702b09b424893be881116f3fe9257721d9795e8c570aa27c66a900fe384bfb",
+      "size": 655872
+    },
+    {
+      "path": "lua/zapret-antidpi.lua",
+      "sha256": "31c9dd75b0bd55e98e5306293f2be81e9d2ecadcbbf9157394ff37dcff7dc85a",
+      "size": 51782
+    },
+    {
+      "path": "lua/zapret-auto.lua",
+      "sha256": "aacfde0c95c3058f8e95f5d7d244398bdc03ebf846a8f17322129fb543366a3d",
+      "size": 20974
+    },
+    {
+      "path": "lua/zapret-lib.lua",
+      "sha256": "b272d207cca145a3b6174793b7d335489519f6d4299418ff2b870765cea24d5a",
+      "size": 92721
+    },
+    {
+      "path": "lua/zapret-obfs.lua",
+      "sha256": "e9581bfbca846630ada78193641d834e25abc11337ba85467d642c2d8c6fa47f",
+      "size": 18850
+    },
+    {
+      "path": "lua/zapret-pcap.lua",
+      "sha256": "6866c37c92fbc62075accf94228da48af618c7f416edc682eba99b2196e05f45",
+      "size": 1441
+    },
+    {
+      "path": "lua/zapret-tests.lua",
+      "sha256": "1d13e191cae02d9ed314ba41a91d2079965d07c16f80e08f1c9bf7c6e0e24100",
+      "size": 37477
+    }
+  ]
+}

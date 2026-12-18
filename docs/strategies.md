@@ -1,0 +1,27 @@
+# Профили YouTube и Discord
+
+`buildStrategies(root, luaArgs)` возвращает три фиксированных профиля. Каждый профиль — полный массив argv для дочернего `winws2`, без имени exe. Передавайте `args` как массив с `shell: false`. Путь `--chdir=<root>` и аргументы `--lua-init=@<path>` остаются отдельными элементами массива, поэтому пробелы и кириллица не требуют shell-кавычек.
+
+Все варианты используют только встроенные параметры zapret2 v1.0.4 и подключённые приложением `zapret-lib.lua` / `zapret-antidpi.lua`. Дополнительные Lua-файлы, блобы, списки доменов на диске и файлы upstream не нужны. Встроенные блобы `fake_default_tls` и `fake_default_quic` документированы в v1.0.4. Домены задаются фиксированным `--hostlist-domains`, который принимает запятые-разделённый список и учитывает поддомены. Для голосового Discord используются фильтр протокола `discord,stun`, распознанные payload-типы и его UDP-порты.
+
+| ID | Вариант TLS | QUIC YouTube | Голос Discord |
+| --- | --- | --- | --- |
+| `balanced-fake` | `fake_default_tls` | `fake_default_quic` | `fake_default_quic` |
+| `tls-split` | fake + `multisplit` | больше повторов fake | fake + ограниченный `udplen` |
+| `tls-hostfake` | `hostfakesplit` | больше повторов fake | fake + ограниченный `udplen` |
+
+Профили ограничивают TCP обработку портами 443, 2053, 2083, 2087, 2096 и 8443, а UDP — портом 443 и диапазонами Discord voice. TCP-профиль применяет Lua только для TLS к фиксированному списку доменов YouTube и Discord. QUIC-профиль ограничен YouTube доменами. Voice-профиль ограничен L7-протоколами Discord/STUN, соответствующими payload типами и указанными диапазонами UDP портов. Здесь нет широких IPSet правил или автоматических списков.
+
+Наличие профиля не означает, что он подойдёт конкретному провайдеру. Порядок автоматической проверки и выбор рабочего варианта относятся к orchestration слою. Результат локального теста параметров не подтверждает успешное сетевое подключение.
+
+## Проверка параметров v1.0.4
+
+В `nfqws2.c` версии v1.0.4 параметр `--dry-run` разбирает командную строку, проверяет списки файлов и init-файлы Lua, выводит `command line parameters verified` и завершает процесс до вызова `win_main`. В Windows `windivert_init` вызывается только из `win_main`, поэтому dry-run не загружает WinDivert и не перехватывает пакеты. Dry-run не исполняет Lua и не подтверждает поведение стратегии по реальному трафику.
+
+В этой сборке `winws2.exe` запускался только с `--dry-run` и тремя профилями из списка выше. Все три завершились успешно с проверкой параметров. Ни Lua, ни драйвер, ни сетевой перехват не запускались.
+
+Источники:
+
+- [zapret2 v1.0.4 manual — параметры профиля и поддерживаемые домены](https://github.com/bol-van/zapret2/blob/v1.0.4/docs/manual.md)
+- [zapret2 v1.0.4 source — CLI dry-run и путь запуска winws2](https://github.com/bol-van/zapret2/blob/v1.0.4/nfq2/nfqws.c)
+- [Flowseal general (EXP).bat — официальная структура профилей YouTube и Discord](https://github.com/Flowseal/zapret-discord-youtube/blob/main/general%20%28EXP%29.bat)

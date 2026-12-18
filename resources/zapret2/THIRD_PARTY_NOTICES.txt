@@ -1,0 +1,25 @@
+THIRD-PARTY NOTICES
+
+zapret2 v1.0.4
+Source: https://github.com/bol-van/zapret2/tree/v1.0.4
+Release archive: https://github.com/bol-van/zapret2/releases/download/v1.0.4/zapret2-v1.0.4.zip
+Pinned commit: 2c21faa80e1acb71ddceb8b49176f266b7d33f05
+Archive SHA-256: 5760b6d41c09459fff00b4a6fec5437a471a00aac15f734723ede149cd26c709
+License: MIT; see LICENSE.txt.
+
+WinDivert 2.2.2-A (WinDivert.dll and WinDivert64.sys)
+The v1.0.4 upstream build workflow obtains these from the official WinDivert 2.2.2-A release.
+Source: https://github.com/basil00/WinDivert/tree/v2.2.2
+Binary release: https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip
+License: LGPL v3 or GPL v2, at the recipient's choice. Full upstream license text is included as LICENSE-WINDIVERT.txt.
+
+Cygwin runtime (cygwin1.dll)
+The DLL is included unchanged from the official zapret2 v1.0.4 x64 release archive above.
+Cygwin API library is under LGPL v3 or later; the Cygwin linking exception and complete terms are at https://cygwin.com/licensing.html.
+
+LuaJIT (statically linked into winws2.exe)
+The v1.0.4 upstream build workflow uses OpenResty LuaJIT v2.1-20250826.
+Source: https://github.com/openresty/luajit2/tree/v2.1-20250826
+License notice: see LICENSE-LUAJIT.txt.
+
+This bundled data was copied from the verified official zapret2 v1.0.4 archive without running any included binaries or Lua files.
