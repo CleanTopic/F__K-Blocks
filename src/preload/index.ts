@@ -1,4 +1,29 @@
-import { contextBridge, ipcRenderer } from 'electron';
-import type { ZapretApi } from '../shared/contracts';
-const api: ZapretApi = { inspect: () => ipcRenderer.invoke('zapret:inspect') };
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import type { ZapretApi, ZapretState } from '../shared/contracts';
+
+/** IPC channel names; must stay in sync with src/main/index.ts. */
+const Channel = {
+  inspect: 'zapret:inspect',
+  getState: 'zapret:get-state',
+  setEnabled: 'zapret:set-enabled',
+  state: 'zapret:state',
+  minimize: 'zapret:window-minimize',
+  toggleMaximize: 'zapret:window-toggle-maximize',
+  close: 'zapret:window-close',
+} as const;
+
+const api: ZapretApi = {
+  inspect: () => ipcRenderer.invoke(Channel.inspect),
+  getState: () => ipcRenderer.invoke(Channel.getState),
+  setEnabled: (enabled) => ipcRenderer.invoke(Channel.setEnabled, enabled === true),
+  onState(listener) {
+    const wrapped = (_event: IpcRendererEvent, state: ZapretState) => listener(state);
+    ipcRenderer.on(Channel.state, wrapped);
+    return () => { ipcRenderer.removeListener(Channel.state, wrapped); };
+  },
+  minimize: () => ipcRenderer.invoke(Channel.minimize),
+  toggleMaximize: () => ipcRenderer.invoke(Channel.toggleMaximize),
+  close: () => ipcRenderer.invoke(Channel.close),
+};
+
 contextBridge.exposeInMainWorld('zapret', api);

@@ -30,7 +30,18 @@ export default defineConfig({
   },
   renderer: {
     root: path.resolve(root, "src/renderer"),
-    plugins: [react()],
+    plugins: [
+      react(),
+      {
+        // The strict CSP in index.html blocks Vite's HMR/react-refresh in dev; relax it for `serve` only.
+        name: "dev-relaxed-csp",
+        apply: "serve",
+        transformIndexHtml: (html: string) => html.replace(
+          /<meta http-equiv="Content-Security-Policy"[^>]*>/,
+          `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ws://localhost:*" />`,
+        ),
+      },
+    ],
     resolve: {
       alias: {
         "@shared": path.resolve(root, "src/shared"),
