@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { PassThrough } from 'node:stream';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -9,9 +10,11 @@ vi.mock('../engine/strategies', () => ({ buildStrategies: (_root: string, luaArg
   { id: 'mock-b', name: 'Mock B', args: [...luaArgs, '--mock=b'] },
 ] }));
 
-import { createEngineProcessWith } from './engine-process';
+import { createEngineProcessWith, NOT_ELEVATED_MESSAGE } from './engine-process';
 
 class FakeChild extends EventEmitter {
+  stdout = new PassThrough();
+  stderr = new PassThrough();
   exitCode: number | null = null;
   signalCode: NodeJS.Signals | null = null;
   killed = false;
@@ -23,14 +26,15 @@ class FakeChild extends EventEmitter {
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 async function fixture() {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'engine fixture ')); roots.push(root);
+  const created = await mkdtemp(path.join(os.tmpdir(), 'engine fixture ')); roots.push(created);
+  const root = await realpath(created); // engine canonicalizes; tmpdir may be a symlink (macOS)
   await writeFile(path.join(root, 'winws2.exe'), 'not executed');
   return root;
 }
-function harness(root: string) {
+function harness(root: string, options: Parameters<typeof createEngineProcessWith>[3] = {}) {
   const children: FakeChild[] = [];
   const spawn = vi.fn(() => { const child = new FakeChild(); children.push(child); return child as never; });
-  return { engine: createEngineProcessWith(root, ['--lua-init=@fixture.lua'], spawn as never), children, spawn };
+  return { engine: createEngineProcessWith(root, ['--lua-init=@fixture.lua'], spawn as never, options), children, spawn };
 }
 
 describe('engine process lifecycle', () => {
@@ -39,7 +43,7 @@ describe('engine process lifecycle', () => {
     const exited = vi.fn(); engine.onExit(exited);
     const pending = engine.start('mock-a', controller.signal);
     await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce()); children[0].spawn(); await pending;
-    expect(spawn).toHaveBeenCalledWith(path.join(root, 'winws2.exe'), ['--lua-init=@fixture.lua', '--mock=a'], expect.objectContaining({ cwd: root, shell: false, windowsHide: true }));
+    expect(spawn).toHaveBeenCalledWith(path.join(root, 'winws2.exe'), ['--lua-init=@fixture.lua', '--mock=a'], expect.objectContaining({ cwd: root, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }));
     expect(engine.isRunning()).toBe(true); children[0].exit(7); expect(exited).toHaveBeenCalledWith(7); expect(engine.isRunning()).toBe(false);
     await engine.dispose();
   });
@@ -61,5 +65,35 @@ describe('engine process lifecycle', () => {
     await expect(pending).rejects.toThrow('Не удалось запустить');
     await engine.dispose(); await engine.dispose();
     await expect(engine.start('mock-a', new AbortController().signal)).rejects.toThrow('завершено');
+  });
+  it('fails closed without spawning when administrator rights are missing', async () => {
+    const root = await fixture(); const { engine, spawn } = harness(root, { ensureElevated: async () => false });
+    await expect(engine.start('mock-a', new AbortController().signal)).rejects.toThrow(NOT_ELEVATED_MESSAGE);
+    expect(spawn).not.toHaveBeenCalled(); expect(engine.isRunning()).toBe(false); await engine.dispose();
+  });
+  it('spawns when elevated and allows a retry after a failed elevation check', async () => {
+    const root = await fixture(); let elevated = false;
+    const { engine, children, spawn } = harness(root, { ensureElevated: async () => elevated });
+    await expect(engine.start('mock-a', new AbortController().signal)).rejects.toThrow(NOT_ELEVATED_MESSAGE);
+    elevated = true;
+    const pending = engine.start('mock-a', new AbortController().signal);
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce()); children[0].spawn(); await pending;
+    expect(engine.isRunning()).toBe(true);
+    const disposed = engine.dispose(); children[0].exit(null); await disposed;
+  });
+  it('captures stdout/stderr in a bounded log instead of discarding it', async () => {
+    const root = await fixture(); const { engine, children, spawn } = harness(root, { logLines: 5 });
+    const live: string[] = []; engine.onLog(line => live.push(line));
+    const pending = engine.start('mock-a', new AbortController().signal);
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledOnce()); children[0].spawn(); await pending;
+    children[0].stdout.write('windivert: opened\nsecond '); children[0].stdout.write('line\n');
+    children[0].stderr.write('error: filter failed\r\n');
+    await vi.waitFor(() => expect(engine.getLog()).toContain('error: filter failed'));
+    expect(engine.getLog()).toEqual(expect.arrayContaining(['windivert: opened', 'second line']));
+    children[0].stdout.write('unterminated tail'); await vi.waitFor(() => expect(children[0].stdout.readableLength).toBe(0));
+    children[0].exit(1); children[0].emit('close', 1, null);
+    expect(engine.getLog().at(-1)).toContain('код 1'); expect(engine.getLog()).toContain('unterminated tail');
+    expect(engine.getLog().length).toBeLessThanOrEqual(5); expect(live).toContain('windivert: opened');
+    await engine.dispose();
   });
 });
