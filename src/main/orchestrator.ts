@@ -56,6 +56,11 @@ export class ZapretOrchestrator {
   private controller: AbortController | null = null;
   private action: Promise<ZapretState> | null = null;
   private shuttingDown = false;
+  private closed = false;
+  /** In-flight engine stop; concurrent disable requests share it. */
+  private stopping: Promise<ZapretState> | null = null;
+  /** The user's latest wish, so an enable request made while stopping is not lost. */
+  private wantEnabled = true;
   private preferences = { enabled: true, lastStrategy: null as string | null };
   private readonly removeExitListener: () => void;
   constructor(private readonly deps: OrchestratorDependencies) {
@@ -120,18 +125,23 @@ export class ZapretOrchestrator {
     return this.getState();
   }
   setEnabled(enabled: boolean): Promise<ZapretState> {
+    this.wantEnabled = enabled;
     if (enabled) return this.enable();
     return this.disable(true);
   }
   /** Stops the engine and starts a fresh selection, so changed settings take effect. */
   async restart(): Promise<ZapretState> {
+    this.wantEnabled = true;
     await this.disable(false);
     return this.enable();
   }
   private enable(): Promise<ZapretState> {
     if (this.action) return this.action;
+    // Stop in progress: start after it completes, unless the user changed their mind meanwhile.
+    if (this.stopping)
+      return this.stopping.then(() => (this.wantEnabled && !this.closed ? this.enable() : this.getState()));
     if (this.state.phase === 'on' && this.deps.engine.isRunning()) return Promise.resolve(this.getState());
-    if (this.shuttingDown) return Promise.resolve(this.getState());
+    if (this.shuttingDown || this.closed) return Promise.resolve(this.getState());
     const action = this.runSelection().finally(() => {
       if (this.action === action) this.action = null;
     });
@@ -142,7 +152,14 @@ export class ZapretOrchestrator {
     const controller = new AbortController();
     this.controller = controller;
     const baseTimeout = this.deps.timeoutMs ?? SELECTION_TIMEOUT_MS;
-    let timer = setTimeout(() => controller.abort(), baseTimeout);
+    // The selection timeout aborts the same controller as user cancellation; this flag tells them apart.
+    let timedOutAfterMs: number | null = null;
+    const startTimer = (ms: number) =>
+      setTimeout(() => {
+        timedOutAfterMs = ms;
+        controller.abort();
+      }, ms);
+    let timer = startTimer(baseTimeout);
     let active = false;
     try {
       const report = await this.deps.inspect();
@@ -161,7 +178,7 @@ export class ZapretOrchestrator {
       const strategies = this.deps.strategies(report);
       if (!strategies.length) throw new Error('Для встроенного комплекта нет доступных стратегий.');
       clearTimeout(timer);
-      timer = setTimeout(() => controller.abort(), baseTimeout + customProbeBudgetMs(plan, strategies.length));
+      timer = startTimer(baseTimeout + customProbeBudgetMs(plan, strategies.length));
       const ordered = [...strategies];
       if (this.preferences.lastStrategy)
         ordered.sort(
@@ -194,7 +211,10 @@ export class ZapretOrchestrator {
             this.logEngineTail();
           } else {
             this.preferences = { enabled: true, lastStrategy: strategy.id };
-            await this.deps.writePreferences(this.preferences);
+            // Remembering the strategy is best-effort: a write failure must not discard a working strategy.
+            await this.deps.writePreferences(this.preferences).catch((error: unknown) => {
+              this.log(`Не удалось сохранить настройки: ${error instanceof Error ? error.message : String(error)}`);
+            });
             this.publish({
               ...this.state,
               phase: 'on',
@@ -226,8 +246,10 @@ export class ZapretOrchestrator {
       );
     } catch (error) {
       if (active || this.deps.engine.isRunning()) await this.deps.engine.stop().catch(() => undefined);
-      const cancelled = controller.signal.aborted || (error as Error)?.name === 'AbortError';
-      if (!cancelled)
+      const timedOut = timedOutAfterMs !== null;
+      const cancelled = !timedOut && (controller.signal.aborted || (error as Error)?.name === 'AbortError');
+      if (timedOut) this.log(`Подбор стратегии прерван по таймауту (${timedOutAfterMs} мс).`);
+      else if (!cancelled)
         this.log(`Подбор стратегии завершился ошибкой: ${error instanceof Error ? error.message : String(error)}`);
       this.publish({
         ...this.state,
@@ -236,9 +258,11 @@ export class ZapretOrchestrator {
         progress: null,
         detail: cancelled
           ? 'Подбор отменён. Движок остановлен.'
-          : error instanceof Error
-            ? error.message
-            : 'Не удалось включить защиту.',
+          : timedOut
+            ? `Не удалось подобрать стратегию за ${Math.round(Number(timedOutAfterMs) / 1000)} с. Движок остановлен.`
+            : error instanceof Error
+              ? error.message
+              : 'Не удалось включить защиту.',
         strategy: null,
       });
       return this.getState();
@@ -255,6 +279,7 @@ export class ZapretOrchestrator {
     return this.finishDisable(persist);
   }
   private async finishDisable(persist: boolean): Promise<ZapretState> {
+    if (this.stopping) return this.stopping;
     if (this.state.phase === 'off' && !this.deps.engine.isRunning()) {
       if (persist) {
         this.preferences = { ...this.preferences, enabled: false };
@@ -262,6 +287,13 @@ export class ZapretOrchestrator {
       }
       return this.getState();
     }
+    const stop = this.stopEngine(persist).finally(() => {
+      if (this.stopping === stop) this.stopping = null;
+    });
+    this.stopping = stop;
+    return stop;
+  }
+  private async stopEngine(persist: boolean): Promise<ZapretState> {
     this.shuttingDown = true;
     this.publish({ ...this.state, phase: 'stopping', enabled: false, detail: 'Останавливаем встроенный процесс.' });
     this.controller?.abort();
@@ -278,6 +310,7 @@ export class ZapretOrchestrator {
     return this.getState();
   }
   async close(): Promise<void> {
+    this.closed = true;
     this.shuttingDown = true;
     this.controller?.abort();
     if (this.action) await this.action.catch(() => undefined);

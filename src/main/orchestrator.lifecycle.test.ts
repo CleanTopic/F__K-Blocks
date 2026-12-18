@@ -372,15 +372,17 @@ describe('ZapretOrchestrator — selection timeout and cancellation', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  // BUG (not fixed here): the timeout aborts the same AbortController that user cancellation uses, so the
-  // catch block cannot tell them apart and publishes phase 'off' with "Подбор отменён" instead of an error.
-  it.fails('reports the selection timeout as an error, not as a user cancellation', async () => {
+  it('reports the selection timeout as an error, not as a user cancellation', async () => {
     const h = harness({ timeoutMs: 5_000 });
     h.deps.probe.mockImplementation(hangingProbe);
     const pending = h.orchestrator.initialize();
     await vi.advanceTimersByTimeAsync(5_000);
     const state = await pending;
     expect(state.phase).toBe('error');
+    expect(state.enabled).toBe(false);
+    expect(state.detail).toContain('Не удалось подобрать стратегию за 5 с');
+    expect(h.engine.stopCalls).toBe(1);
+    expect(h.engine.isRunning()).toBe(false);
   });
 
   it('turning protection off during selection aborts it and ends in off', async () => {
@@ -584,36 +586,54 @@ describe('ZapretOrchestrator — serialization', () => {
     expect(b.phase).toBe('off');
   });
 
-  // MINOR (not fixed here): a second concurrent disable sees phase "stopping" (not "off"), so it publishes
-  // "stopping" again and calls engine.stop() a second time. The real engine coalesces concurrent stop() calls
-  // (engine-process.ts), so this is harmless today, but the orchestrator itself does not guarantee one stop.
-  it.fails('concurrent setEnabled(false) calls stop the engine only once', async () => {
+  it('concurrent setEnabled(false) calls stop the engine only once', async () => {
     const h = harness();
     await h.orchestrator.initialize();
     await Promise.all([h.orchestrator.setEnabled(false), h.orchestrator.setEnabled(false)]);
     expect(h.engine.stopCalls).toBe(1);
   });
 
-  // POSSIBLE BUG (not fixed here): while the engine is stopping, setEnabled(true) is silently dropped
-  // (enable() returns the current "stopping" state because shuttingDown is set), so a quick off→on toggle
-  // leaves the app off although the user's last action was "on".
-  it.fails('honours an enable request issued while the engine is stopping', async () => {
+  it('honours an enable request issued while the engine is stopping', async () => {
     const h = harness();
     await h.orchestrator.initialize();
     const disabling = h.orchestrator.setEnabled(false);
     const enabling = h.orchestrator.setEnabled(true);
     await Promise.all([disabling, enabling]);
     expect(h.orchestrator.getState().phase).toBe('on');
+    expect(h.engine.startCalls).toEqual(['a', 'a']);
   });
 
-  // BUG (not fixed here): a failing writePreferences after a confirmed strategy is caught by the per-strategy
-  // catch, so a working strategy is torn down and the loop moves on to the next candidate.
-  it.fails('keeps a confirmed strategy running even if persisting preferences fails', async () => {
+  it('the last request wins: off → on → off ends off without restarting the engine', async () => {
+    const h = harness();
+    await h.orchestrator.initialize();
+    const first = h.orchestrator.setEnabled(false);
+    const second = h.orchestrator.setEnabled(true);
+    const third = h.orchestrator.setEnabled(false);
+    await Promise.all([first, second, third]);
+    expect(h.orchestrator.getState().phase).toBe('off');
+    expect(h.engine.startCalls).toEqual(['a']);
+    expect(h.engine.stopCalls).toBe(1);
+  });
+
+  it('a user cancellation during selection stays "off", not an error', async () => {
+    const h = harness();
+    h.deps.probe.mockImplementation(hangingProbe);
+    const enabling = h.orchestrator.setEnabled(true);
+    await flush();
+    await h.orchestrator.setEnabled(false);
+    const state = await enabling;
+    expect(state.phase).toBe('off');
+    expect(state.detail).toContain('отменён');
+  });
+
+  it('keeps a confirmed strategy running even if persisting preferences fails', async () => {
     const h = harness();
     h.deps.writePreferences.mockRejectedValue(new Error('read-only'));
     const state = await h.orchestrator.initialize();
     expect(state.phase).toBe('on');
     expect(h.engine.startCalls).toEqual(['a']);
+    expect(h.engine.stopCalls).toBe(0);
+    expect(h.deps.log).toHaveBeenCalledWith(expect.stringContaining('read-only'));
   });
 });
 
