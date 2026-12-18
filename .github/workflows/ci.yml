@@ -36,11 +36,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       # No engines.node in package.json and no .nvmrc, so Node 22 is used.
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
@@ -78,16 +78,24 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
 
       - name: Install dependencies
         run: npm ci
+
+      # electron >= 45 has no postinstall script: npm ci does not fetch the binary (it is downloaded lazily
+      # on first run). Fetch it explicitly and fail early if it is still missing.
+      - name: Install Electron binary
+        run: |
+          node node_modules/electron/install.js
+          if (-not (Test-Path -LiteralPath 'node_modules/electron/dist/electron.exe')) { throw 'electron.exe was not downloaded' }
+        shell: pwsh
 
       - name: Build
         run: npm run build
@@ -97,7 +105,7 @@ jobs:
         shell: pwsh
 
       - name: Upload release
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: fk-blocks-windows-x64
           path: release/
@@ -112,7 +120,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Check that the tag matches package.json
         run: |
@@ -124,7 +132,7 @@ jobs:
           fi
 
       - name: Download portable build
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: fk-blocks-windows-x64
           path: dist
