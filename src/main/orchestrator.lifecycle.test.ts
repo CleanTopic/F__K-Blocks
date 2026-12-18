@@ -1,3 +1,5 @@
+import { buildServicePlan, type ServicePlan } from '../shared/service-plan';
+import { defaultSettings } from '../shared/settings';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Strategy } from '../engine/strategies';
 import type { InspectionReport, ProbeReport, ZapretPhase, ZapretState } from '../shared/contracts';
@@ -61,12 +63,25 @@ const report = (overrides: Partial<InspectionReport> = {}): InspectionReport => 
   checkedAt: '2026-01-01T00:00:00.000Z',
   ...overrides,
 });
+/** Default plan: the built-in services enabled, no custom ones. */
+const servicePlan = (): ServicePlan => buildServicePlan(defaultSettings());
 const probeOk = (summary = 'Все сервисы доступны.'): ProbeReport => ({
   ok: true,
   score: 1,
   offline: false,
   summary,
-  results: [{ service: 'Discord', target: 'discord.com', protocol: 'http', ok: true, latencyMs: 10, detail: 'ok' }],
+  results: [
+    {
+      serviceId: 'discord',
+      decisive: true,
+      service: 'Discord',
+      target: 'discord.com',
+      protocol: 'http',
+      ok: true,
+      latencyMs: 10,
+      detail: 'ok',
+    },
+  ],
 });
 const probeFail = (overrides: Partial<ProbeReport> = {}): ProbeReport => ({
   ok: false,
@@ -97,8 +112,9 @@ function harness(options: HarnessOptions = {}) {
   let prefs = options.prefs ?? { enabled: true, lastStrategy: null };
   const deps = {
     inspect: vi.fn(async () => options.inspectReport ?? report()),
+    loadPlan: vi.fn(async () => servicePlan()),
     strategies: vi.fn((_report: InspectionReport) => strategies),
-    probe: vi.fn<(signal: AbortSignal) => Promise<ProbeReport>>(async () => probeOk()),
+    probe: vi.fn<(signal: AbortSignal, plan: ServicePlan) => Promise<ProbeReport>>(async () => probeOk()),
     engine,
     readPreferences: vi.fn(async () => prefs),
     writePreferences: vi.fn(async (value: { enabled: boolean; lastStrategy: string | null }) => {
@@ -235,7 +251,7 @@ describe('ZapretOrchestrator — enabling', () => {
       enabled: false,
       strategy: null,
       progress: null,
-      detail: 'Доступность Discord и YouTube не подтверждена ни одной стратегией.',
+      detail: 'Доступность сервисов (Discord, YouTube) не подтверждена ни одной стратегией.',
     });
     expect(h.engine.startCalls).toEqual(['a', 'b', 'c']);
     expect(h.engine.stopCalls).toBe(3);
@@ -644,6 +660,7 @@ describe('ZapretOrchestrator — subscribers and state snapshots', () => {
     const engine = new FakeEngine();
     const orchestrator = new ZapretOrchestrator({
       inspect: async () => report(),
+      loadPlan: async () => servicePlan(),
       strategies: () => [strategy('a')],
       probe: async () => probeFail(),
       engine,

@@ -24,7 +24,22 @@ app.commandLine.appendSwitch('force-device-scale-factor', String(scale));
 
 // ---- Mock data (illustrative only) ---------------------------------------------------------
 
-const ok = (service, target, protocol, latencyMs) => ({ service, target, protocol, ok: true, latencyMs, detail: '' });
+const SERVICE_IDS = {
+  Discord: 'discord',
+  'Discord Gateway': 'discord',
+  YouTube: 'youtube',
+  'YouTube Video Redirect': 'youtube',
+};
+const ok = (service, target, protocol, latencyMs) => ({
+  serviceId: SERVICE_IDS[service] || 'control',
+  service,
+  decisive: service === 'Discord' || service === 'YouTube',
+  target,
+  protocol,
+  ok: true,
+  latencyMs,
+  detail: '',
+});
 const probes = [
   ok('Discord', 'discord.com', 'HTTP/1.1', 212),
   ok('Discord', 'discord.com', 'TLS 1.2', 187),
@@ -94,7 +109,7 @@ const shots = [
     state: {
       ...base,
       phase: 'error',
-      detail: 'Доступность Discord и YouTube не подтверждена ни одной стратегией.',
+      detail: 'Доступность сервисов (Discord, YouTube) не подтверждена ни одной стратегией.',
       results: failedProbes,
     },
   },
@@ -107,11 +122,15 @@ const preloadSource = `
 const { contextBridge } = require('electron');
 const base = ${JSON.stringify(base)};
 let state = base;
+const settings = { builtin: { discord: true, youtube: true }, services: [], exclusions: [] };
 const listeners = new Set();
 contextBridge.exposeInMainWorld('zapret', {
   inspect: async () => base.report,
   getState: async () => state,
   setEnabled: async () => state,
+  restartSelection: async () => state,
+  getSettings: async () => settings,
+  updateSettings: async (next) => ({ ok: true, settings: next }),
   onState: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
   minimize: async () => {},
   toggleMaximize: async () => false,
