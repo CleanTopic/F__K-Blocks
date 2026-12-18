@@ -104,6 +104,7 @@ function createEngineProcessLazy(): EngineProcess {
   let inner: EngineProcess | null = null;
   let disposed = false;
   const exits = new Set<(code: number | null) => void>();
+  const logListeners = new Set<(line: string) => void>();
   const unsubscribers: Array<() => void> = [];
   return {
     async start(id, signal) {
@@ -113,6 +114,7 @@ function createEngineProcessLazy(): EngineProcess {
         if (!report.installation.root || report.luaInitArgs.length < 2) throw new Error('Встроенный комплект не прошёл локальную проверку.');
         inner = createEngineProcess(report.installation.root, report.luaInitArgs);
         for (const listener of exits) unsubscribers.push(inner.onExit(listener));
+        for (const listener of logListeners) unsubscribers.push(inner.onLog(listener));
       }
       await inner.start(id, signal);
     },
@@ -122,12 +124,19 @@ function createEngineProcessLazy(): EngineProcess {
       await inner?.dispose();
       for (const off of unsubscribers) off();
       exits.clear();
+      logListeners.clear();
     },
     isRunning() { return inner?.isRunning() ?? false; },
     onExit(listener) {
       exits.add(listener);
       if (inner) unsubscribers.push(inner.onExit(listener));
       return () => { exits.delete(listener); };
+    },
+    getLog() { return inner?.getLog() ?? []; },
+    onLog(listener) {
+      logListeners.add(listener);
+      if (inner) unsubscribers.push(inner.onLog(listener));
+      return () => { logListeners.delete(listener); };
     },
   };
 }
