@@ -13,7 +13,7 @@ export function ProbeDetails({ state }: { state: ZapretState }) {
       <div className="detail-body">
         {state.results.length ? (
           state.results.map((r, i) => (
-            <div className="probe" key={`${r.target}-${r.protocol}-${i}`}>
+            <div className="probe" key={`${r.serviceId}-${r.target}-${r.protocol}-${i}`}>
               <span>
                 {r.target} · {r.protocol}
               </span>

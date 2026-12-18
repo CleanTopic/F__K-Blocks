@@ -24,6 +24,18 @@ const flow = `(async () => {
   const text = () => document.body.innerText;
   const power = () => document.querySelector('.power-button');
   const rows = () => [...document.querySelectorAll('.service-row')].map((row) => row.innerText.replace(/\\s+/g, ' ').trim());
+  const svcRows = () => [...document.querySelectorAll('.svc-row')];
+  const button = (label) => [...document.querySelectorAll('button')].find((b) => b.innerText.trim() === label || b.getAttribute('aria-label') === label);
+  const banner = () => document.querySelector('.notice-restart');
+  // React controlled inputs need the native setter plus an input event.
+  const fill = (el, value) => {
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const field = (label) => [...document.querySelectorAll('label')].find((l) => l.innerText.trim().startsWith(label));
+  const input = (label) => document.getElementById(field(label)?.htmlFor);
+  const sw = (name) => document.querySelector('[role=switch][aria-label="Проверять при подборе: ' + name + '"]');
   const out = {};
 
   out.initialOff = await waitFor(() => text().includes('Выключено'));
@@ -38,14 +50,87 @@ const flow = `(async () => {
   out.servicesAvailable = rows().length === 2 && rows().every((row) => row.includes('Доступен'));
   out.detailsListed = document.querySelectorAll('.probe').length === 2;
 
+  out.navStatusCurrent = document.querySelector('.nav-item[aria-current=page]')?.innerText.trim() === 'Состояние';
   const [minimize, maximize, close] = document.querySelectorAll('.window-controls button');
   out.windowButtonsLabelled = [minimize, maximize, close].every((b) => b?.getAttribute('aria-label'));
   minimize.click(); maximize.click(); close.click();
   await waitFor(() => maximize.getAttribute('aria-label') === 'Восстановить окно');
   out.maximizeToggled = maximize.getAttribute('aria-label') === 'Восстановить окно';
 
+  // --- Services and exclusions (protection is on, so saving offers a restart) ---
+  button('Сервисы и исключения').click();
+  out.servicesScreen = await waitFor(() => document.querySelector('h1')?.innerText === 'Сервисы и исключения');
+  out.navServicesCurrent = document.querySelector('.nav-item[aria-current=page]')?.innerText.trim() === 'Сервисы и исключения';
+  out.titleBarSection = document.querySelector('.titlebar-title')?.innerText.includes('Сервисы и исключения');
+  out.documentTitle = document.title === 'F__K Blocks · Сервисы и исключения';
+  out.builtinRows = svcRows().length === 2 && svcRows()[0].innerText.includes('Discord') && svcRows()[1].innerText.includes('YouTube');
+  out.builtinNotRemovable = svcRows().every((row) => !row.querySelector('button[aria-label^="Удалить"]') && !row.querySelector('button[aria-label^="Изменить"]'));
+  out.builtinSwitchesOn = sw('Discord')?.getAttribute('aria-checked') === 'true' && sw('YouTube')?.getAttribute('aria-checked') === 'true';
+  out.exclusionsEmpty = text().includes('Исключений пока нет');
+  out.noBannerYet = !banner();
+
+  // Validation: an empty name and a bad URL are reported next to the fields, focus goes to the first one.
+  button('Добавить сервис').click();
+  out.formOpened = await waitFor(() => !!field('Название'));
+  fill(input('Домены'), 'steampowered.com, steamcommunity.com');
+  fill(input('Адрес проверки'), 'ftp://steampowered.com');
+  button('Добавить').click();
+  out.nameError = await waitFor(() => document.querySelector('[role=alert]')?.innerText.includes('Укажите название сервиса.'));
+  out.nameInvalid = input('Название')?.getAttribute('aria-invalid') === 'true';
+  out.nameDescribed = !!document.getElementById(input('Название')?.getAttribute('aria-describedby') ?? '')?.innerText.includes('Укажите название');
+  out.urlInvalid = input('Адрес проверки')?.getAttribute('aria-invalid') === 'true';
+  out.focusOnFirstError = document.activeElement === input('Название');
+  out.noBannerAfterError = !banner();
+
+  fill(input('Название'), 'Steam');
+  fill(input('Адрес проверки'), 'https://store.steampowered.com/');
+  button('Добавить').click();
+  out.customAdded = await waitFor(() => svcRows().length === 3 && svcRows()[2].innerText.includes('Steam'));
+  out.customDomains = svcRows()[2]?.innerText.includes('steamcommunity.com');
+  out.customUrl = svcRows()[2]?.innerText.includes('https://store.steampowered.com/');
+  out.customActionsLabelled = !!button('Изменить сервис Steam') && !!button('Удалить сервис Steam');
+  out.restartBanner = await waitFor(() => banner()?.getAttribute('role') === 'status' && banner().innerText.includes('Настройки изменены'));
+
+  // Exclusions: several domains at once; subdomain handling is done by the main process.
+  fill(input('Домен'), 'GosUslugi.ru, sberbank.ru');
+  button('Добавить').click();
+  out.exclusionsAdded = await waitFor(() => document.querySelectorAll('.chips-removable .chip').length === 2);
+  out.exclusionRemovable = !!button('Убрать исключение sberbank.ru');
+
+  // Switches: YouTube off, then the warning when nothing is left to check.
+  sw('YouTube').click();
+  out.youtubeOff = await waitFor(() => sw('YouTube')?.getAttribute('aria-checked') === 'false');
+  sw('Discord').click();
+  sw('Steam').click();
+  out.noneEnabledWarning = await waitFor(() => text().includes('Не выбран ни один сервис'));
+  sw('Steam').click();
+  out.warningGone = await waitFor(() => !text().includes('Не выбран ни один сервис'));
+
+  // Restart offered by the banner.
+  button('Перезапустить подбор').click();
+  out.restartRequested = await waitFor(() => !banner());
+
+  // Editing and removing a custom service.
+  button('Изменить сервис Steam').click();
+  out.editOpened = await waitFor(() => input('Название')?.value === 'Steam');
+  button('Отмена').click();
+  out.editClosed = await waitFor(() => !field('Название') && document.activeElement === button('Изменить сервис Steam'));
+  button('Удалить сервис Steam').click();
+  out.customRemoved = await waitFor(() => svcRows().length === 2);
+  out.bannerAgain = await waitFor(() => !!banner());
+  button('Позже').click();
+  out.bannerDismissed = await waitFor(() => !banner());
+
+  // Back to the status screen: the disabled services are shown as not checked.
+  button('Состояние').click();
+  out.statusScreen = await waitFor(() => document.querySelector('h1')?.innerText === 'Состояние' && !!power());
+  out.protectionKept = await waitFor(() => text().includes('Включено'));
+  out.disabledRows = rows().length === 2 && rows().every((row) => row.includes('Не проверяется'));
+  out.windowTitleBack = document.title === 'F__K Blocks · Состояние';
+
   power().click();
   out.turnedOff = await waitFor(() => text().includes('Выключено'));
+  out.payloads = window.smokeProbe.payloads();
   out.calls = window.smokeProbe.calls();
   return out;
 })()`;
@@ -57,7 +142,33 @@ app
     const win = await openWindow(withMock, errors);
     const result = await win.webContents.executeJavaScript(flow);
     const title = win.getTitle();
-    const expectedCalls = ['setEnabled:true', 'minimize', 'toggleMaximize', 'close', 'setEnabled:false'];
+    const update = 'updateSettings';
+    const expectedCalls = [
+      'getSettings',
+      'setEnabled:true',
+      'minimize',
+      'toggleMaximize',
+      'close',
+      update, // invalid form (empty name, bad URL): rejected
+      update, // Steam added
+      update, // exclusions added
+      update, // YouTube off
+      update, // Discord off
+      update, // Steam off
+      update, // Steam on
+      'restartSelection',
+      update, // Steam removed
+      'setEnabled:false',
+    ];
+    const payloadsOk = (payloads) =>
+      payloads.length === 8 &&
+      payloads[0].services[0].name === '' &&
+      payloads[0].services[0].domains.join() === 'steampowered.com,steamcommunity.com' &&
+      payloads[1].services[0].name === 'Steam' &&
+      payloads[2].exclusions.join() === 'GosUslugi.ru,sberbank.ru' &&
+      payloads[3].builtin.youtube === false &&
+      payloads[7].services.length === 0 &&
+      payloads[7].exclusions.length === 2;
 
     // Without the preload API the renderer must show an error instead of crashing.
     const bare = await openWindow({ contextIsolation: true, sandbox: true }, errors);
@@ -68,7 +179,8 @@ app
 
     const checks = {
       title: title.includes('F__K Blocks'),
-      ...Object.fromEntries(Object.entries(result).filter(([key]) => key !== 'calls')),
+      ...Object.fromEntries(Object.entries(result).filter(([key]) => key !== 'calls' && key !== 'payloads')),
+      payloadsSent: payloadsOk(result.payloads),
       commandsIssued: JSON.stringify(result.calls) === JSON.stringify(expectedCalls),
       unavailableShown: unavailable,
       noConsoleErrors: errors.length === 0,

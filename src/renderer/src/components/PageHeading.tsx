@@ -1,7 +1,8 @@
 import { strings } from '../strings';
+import type { View } from './Sidebar';
 
-export function PageHeading() {
-  const t = strings.heading;
+export function PageHeading({ view }: { view: View }) {
+  const t = strings.heading[view];
   return (
     <div className="heading">
       <div>
@@ -10,7 +11,7 @@ export function PageHeading() {
         <p>{t.subtitle}</p>
       </div>
       <div className="heading-mark">
-        {`${t.mark} `}
+        {`${strings.heading.mark} `}
         <span>{t.markIndex}</span>
       </div>
     </div>
