@@ -1,0 +1,182 @@
+// Takes the README screenshots (docs/screenshots/*.png).
+//
+// Loads the built renderer (out/renderer) in an Electron window of the same size as the app
+// window, with a mocked `window.zapret` (the ZapretApi contract from src/shared/contracts.ts)
+// instead of the real IPC bridge. Neither the main process, winws2 nor Windows is needed;
+// nothing here touches the network or the engine. All data shown is made up for the picture.
+//
+// Run with `npm run screenshots` (builds first). Needs a display (macOS/Windows; xvfb on Linux).
+// Options (environment variables):
+//   SCREENSHOT_SCALE  pixel density of the images, default 2 (sharp text; ~110 KB per image)
+//   SCREENSHOT_OUT    output directory, default docs/screenshots
+const { app, BrowserWindow } = require('electron');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const WIDTH = 1040; // same as createWindow() in src/main/index.ts
+const HEIGHT = 700;
+const scale = Number(process.env.SCREENSHOT_SCALE) || 2;
+const outDir = path.resolve(process.env.SCREENSHOT_OUT || path.join(__dirname, '../docs/screenshots'));
+const renderer = path.join(__dirname, '../out/renderer/index.html');
+
+app.commandLine.appendSwitch('force-device-scale-factor', String(scale));
+
+// ---- Mock data (illustrative only) ---------------------------------------------------------
+
+const ok = (service, target, protocol, latencyMs) => ({ service, target, protocol, ok: true, latencyMs, detail: '' });
+const probes = [
+  ok('Discord', 'discord.com', 'HTTP/1.1', 212),
+  ok('Discord', 'discord.com', 'TLS 1.2', 187),
+  ok('Discord', 'discord.com', 'TLS 1.3', 176),
+  ok('Discord Gateway', 'gateway.discord.gg', 'TLS 1.3', 164),
+  ok('YouTube', 'www.youtube.com', 'HTTP/1.1', 238),
+  ok('YouTube', 'www.youtube.com', 'TLS 1.2', 201),
+  ok('YouTube', 'www.youtube.com', 'TLS 1.3', 195),
+  ok('YouTube Video Redirect', 'redirector.googlevideo.com', 'TLS 1.3', 173),
+  ok('Контроль Cloudflare', 'www.cloudflare.com', 'TLS 1.3', 58),
+];
+const failedProbes = probes.map((probe) => ({
+  ...probe,
+  ok: false,
+  latencyMs: null,
+  detail: 'Неопределённо: истекло время ожидания.',
+}));
+const report = {
+  installation: {},
+  checks: [],
+  status: 'ready',
+  luaInitArgs: [],
+  checkedAt: '2026-01-01T00:00:00.000Z',
+};
+const base = {
+  phase: 'off',
+  enabled: false,
+  detail: 'Нажмите кнопку, чтобы запустить проверку.',
+  strategy: null,
+  progress: null,
+  report,
+  results: [],
+};
+
+/**
+ * One entry per picture, in README order. `open` expands "Подробнее о проверке"; `fit` makes the
+ * window as tall as the page, so the expanded details are not cut off (the window is resizable).
+ */
+const shots = [
+  { file: 'off.png', state: base },
+  {
+    file: 'testing.png',
+    state: {
+      ...base,
+      phase: 'testing',
+      detail: 'Проверяем стратегию 2 из 3.',
+      strategy: 'TLS fake + multisplit',
+      progress: { current: 2, total: 3 },
+      results: [], // the orchestrator clears the results when it starts the next strategy
+    },
+  },
+  {
+    file: 'on.png',
+    open: true,
+    fit: true,
+    state: {
+      ...base,
+      phase: 'on',
+      enabled: true,
+      detail: 'Discord и YouTube доступны.',
+      strategy: 'TLS fake + multisplit',
+      results: probes,
+    },
+  },
+  {
+    file: 'error.png',
+    state: {
+      ...base,
+      phase: 'error',
+      detail: 'Доступность Discord и YouTube не подтверждена ни одной стратегией.',
+      results: failedProbes,
+    },
+  },
+];
+
+// ---- Mock preload --------------------------------------------------------------------------
+// Written to a temporary directory at run time so the script stays one self-contained file.
+
+const preloadSource = `
+const { contextBridge } = require('electron');
+const base = ${JSON.stringify(base)};
+let state = base;
+const listeners = new Set();
+contextBridge.exposeInMainWorld('zapret', {
+  inspect: async () => base.report,
+  getState: async () => state,
+  setEnabled: async () => state,
+  onState: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+  minimize: async () => {},
+  toggleMaximize: async () => false,
+  close: async () => {},
+});
+contextBridge.exposeInMainWorld('screenshotMock', {
+  emit: (next) => { state = next; listeners.forEach((listener) => listener(state)); },
+});
+`;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function main() {
+  if (!fs.existsSync(renderer)) throw new Error(`Нет ${renderer}: сначала выполните npm run build.`);
+  fs.mkdirSync(outDir, { recursive: true });
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fk-screenshots-'));
+  const preload = path.join(tmp, 'preload.cjs');
+  fs.writeFileSync(preload, preloadSource);
+
+  const errors = [];
+  const win = new BrowserWindow({
+    width: WIDTH,
+    height: HEIGHT,
+    useContentSize: true,
+    show: false,
+    frame: false,
+    backgroundColor: '#0b0b0c',
+    webPreferences: { preload, contextIsolation: true, sandbox: true, nodeIntegration: false },
+  });
+  win.webContents.on('console-message', (event) => {
+    if (event.level === 'error') errors.push(event.message);
+  });
+  await win.loadFile(renderer);
+  await win.webContents.executeJavaScript('document.fonts.ready.then(() => true)');
+
+  for (const shot of shots) {
+    await win.webContents.executeJavaScript(`window.screenshotMock.emit(${JSON.stringify(shot.state)})`);
+    await win.webContents.executeJavaScript(
+      `document.querySelector('.details').open = ${shot.open ? 'true' : 'false'}`,
+    );
+    await sleep(300);
+    const pageHeight = shot.fit
+      ? await win.webContents.executeJavaScript('document.documentElement.scrollHeight')
+      : HEIGHT;
+    win.setContentSize(WIDTH, Math.max(HEIGHT, pageHeight));
+    await sleep(1800); // let the enter animations and the progress bar settle
+    let image = await win.webContents.capturePage();
+    // capturePage uses the display's pixel density; normalise to the requested scale.
+    const wanted = { width: WIDTH * scale, height: Math.max(HEIGHT, pageHeight) * scale };
+    if (image.getSize().width !== wanted.width) image = image.resize({ ...wanted, quality: 'best' });
+    const size = image.getSize();
+    const png = image.toPNG();
+    fs.writeFileSync(path.join(outDir, shot.file), png);
+    console.log(`${shot.file}: ${size.width}x${size.height}, ${(png.length / 1024).toFixed(0)} KB`);
+  }
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+  if (errors.length) throw new Error(`Ошибки консоли renderer:\n${errors.join('\n')}`);
+}
+
+app
+  .whenReady()
+  .then(main)
+  .then(() => app.exit(0))
+  .catch((error) => {
+    console.error(error);
+    app.exit(1);
+  });
