@@ -5,7 +5,7 @@
 #                    lint and format:check run too and block the job on failure.
 #   package-windows  windows-latest. Portable Windows x64 build via scripts/package-windows.ps1.
 #                    Runs only on workflow_dispatch or on tags v*, after check passes.
-#   release          ubuntu-latest. On tags v* only: zips the portable build and publishes a GitHub Release
+#   release          ubuntu-latest. On tags v* only: zips the portable build (+ .sha256) and publishes a GitHub Release
 #                    (what the in-app update check looks for). The only job with contents: write.
 
 name: CI
@@ -110,7 +110,7 @@ jobs:
         run: |
           version="$(node -p "require('./package.json').version")"
           if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
-            echo "Tag ${GITHUB_REF_NAME} does not match package.json version ${version}" >&2
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version ${version}. Bump the version (npm version X.Y.Z --no-git-tag-version), commit, and re-tag." >&2
             exit 1
           fi
 
@@ -120,14 +120,27 @@ jobs:
           name: fk-blocks-windows-x64
           path: dist
 
-      - name: Zip portable build
+      - name: Zip portable build and compute checksum
         run: |
           set -e
           dir="$(find dist -mindepth 1 -maxdepth 1 -type d -name 'F__K Blocks-*-win-x64' | head -n 1)"
           [ -n "$dir" ] || { echo 'Portable build folder not found in the artifact' >&2; ls -la dist >&2; exit 1; }
           zip_name="F__K-Blocks-${GITHUB_REF_NAME}-win-x64.zip"
           (cd "$(dirname "$dir")" && zip -qr "${GITHUB_WORKSPACE}/${zip_name}" "$(basename "$dir")")
-          echo "ZIP_NAME=${zip_name}" >> "$GITHUB_ENV"
+          sha="$(sha256sum "${zip_name}" | cut -d' ' -f1)"
+          printf '%s  %s\n' "${sha}" "${zip_name}" > "${zip_name}.sha256"
+          {
+            echo "ZIP_NAME=${zip_name}"
+            echo "ZIP_SHA256=${sha}"
+          } >> "$GITHUB_ENV"
+
+      - name: Prepare release notes
+        run: |
+          set -e
+          sed -e "s|{{ASSET}}|${ZIP_NAME}|g" \
+              -e "s|{{SHA256}}|${ZIP_SHA256}|g" \
+              -e "s|{{REPO}}|${GITHUB_REPOSITORY}|g" \
+              .github/release-notes.md > release-notes.md
 
       - name: Create GitHub Release
         env:
@@ -135,7 +148,8 @@ jobs:
         run: |
           flags=""
           case "${GITHUB_REF_NAME}" in *-*) flags="--prerelease" ;; esac
-          gh release create "${GITHUB_REF_NAME}" "${ZIP_NAME}" \
+          gh release create "${GITHUB_REF_NAME}" "${ZIP_NAME}" "${ZIP_NAME}.sha256" \
             --repo "${GITHUB_REPOSITORY}" \
             --title "F__K Blocks ${GITHUB_REF_NAME#v}" \
+            --notes-file release-notes.md \
             --generate-notes ${flags}
