@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import https from 'node:https';
-import { probeServiceSmoke, runServiceProbes } from './probes';
+import { httpProbe, runServiceProbes } from './probes';
+import { PROBE_TARGETS } from '../shared/config';
+
+const smokeJob = { target: PROBE_TARGETS[0], protocol: 'HTTP/1.1' } as const;
+const probeServiceSmoke = (signal: AbortSignal) => httpProbe(smokeJob, signal);
 
 describe('Flowseal-inspired service probes', () => {
   it('requires both primary services and limits parallelism', async () => {
@@ -20,6 +24,13 @@ describe('Flowseal-inspired service probes', () => {
     expect(report.offline).toBe(false);
     expect(report.results).toHaveLength(42);
     expect(new Set(report.results.map((result) => result.protocol))).toEqual(new Set(['HTTP/1.1', 'TLS 1.2', 'TLS 1.3', 'ping']));
+  });
+
+  it('keeps the score finite when there is nothing to probe', async () => {
+    const report = await runServiceProbes(new AbortController().signal, async () => ({ ok: true, detail: 'fixture' }), () => true, []);
+    expect(report.score).toBe(0);
+    expect(report.ok).toBe(false);
+    expect(report.results).toHaveLength(0);
   });
 
   it('does not present a single reachable service as full success', async () => {

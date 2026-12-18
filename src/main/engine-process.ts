@@ -42,7 +42,6 @@ export function createEngineProcessWith(root: string, luaArgs: string[], spawnPr
   const engineRoot = path.resolve(root);
   const executable = path.join(engineRoot, 'winws2.exe');
   let child: ChildProcess | null = null;
-  let activeId: string | null = null;
   let disposed = false;
   let generation = 0;
   let starting = false;
@@ -65,7 +64,7 @@ export function createEngineProcessWith(root: string, luaArgs: string[], spawnPr
           process.once('exit', done);
         });
       }
-      if (child === process) { child = null; activeId = null; }
+      if (child === process) { child = null; }
     })().finally(() => { stopping = null; });
     return stopping;
   }
@@ -97,15 +96,15 @@ export function createEngineProcessWith(root: string, luaArgs: string[], spawnPr
           log.note(`--- запуск стратегии ${id} ---`);
           process.stdout?.on('data', (chunk: Buffer | string) => log.write('stdout', chunk));
           process.stderr?.on('data', (chunk: Buffer | string) => log.write('stderr', chunk));
-          child = process; activeId = id;
-          process.once('error', () => { if (child === process) { child = null; activeId = null; } finish(new Error('Не удалось запустить встроенный движок Windows.')); });
+          child = process;
+          process.once('error', () => { if (child === process) { child = null; } finish(new Error('Не удалось запустить встроенный движок Windows.')); });
           process.once('spawn', () => {
             if (current !== generation || signal.aborted) { void stop().finally(() => finish(stopped())); return; }
             finish();
           });
           process.once('close', () => log.flush());
           process.once('exit', code => {
-            if (child === process) { child = null; activeId = null; }
+            if (child === process) { child = null; }
             log.flush(); log.note(`--- движок завершился, код ${code === null ? 'нет' : code} ---`);
             for (const listener of exits) { try { listener(code); } catch { /* listener errors must not affect process cleanup */ } }
             if (!settled) finish(signal.aborted ? stopped() : new Error('Движок завершился до подтверждения запуска.'));

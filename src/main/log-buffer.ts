@@ -6,6 +6,8 @@ export interface LogBufferOptions {
   maxLineLength?: number;
 }
 
+// Control characters are exactly what is being stripped here.
+// eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 
 export class LogBuffer {
