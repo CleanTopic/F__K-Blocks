@@ -72,6 +72,14 @@ const settings = {
     },
   ],
   exclusions: ['sberbank.ru', 'gosuslugi.ru', 'nalog.gov.ru'],
+  checkUpdates: true,
+};
+// A made-up newer release for the update banner picture.
+const release = {
+  status: 'available',
+  version: '0.3.0',
+  url: 'https://github.com/CleanTopic/F__K-BLOCKS/releases/tag/v0.3.0',
+  notes: 'Проверка обновлений при запуске, исправления подбора стратегий.',
 };
 const report = {
   installation: {},
@@ -138,6 +146,18 @@ const shots = [
     state: { ...base, phase: 'on', enabled: true, strategy: 'TLS fake + multisplit', results: probes },
   },
   {
+    file: 'update.png',
+    update: true,
+    state: {
+      ...base,
+      phase: 'on',
+      enabled: true,
+      detail: 'Discord и YouTube доступны.',
+      strategy: 'TLS fake + multisplit',
+      results: probes,
+    },
+  },
+  {
     file: 'services-edit.png',
     view: 'services',
     edit: 'Twitch',
@@ -153,6 +173,8 @@ const preloadSource = `
 const { contextBridge } = require('electron');
 const base = ${JSON.stringify(base)};
 let state = base;
+let update = { status: 'none' };
+const updateListeners = new Set();
 const settings = ${JSON.stringify(settings)};
 const listeners = new Set();
 contextBridge.exposeInMainWorld('zapret', {
@@ -163,12 +185,18 @@ contextBridge.exposeInMainWorld('zapret', {
   getSettings: async () => settings,
   updateSettings: async (next) => ({ ok: true, settings: next }),
   onState: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+  getUpdateState: async () => update,
+  checkForUpdates: async () => update,
+  openReleasePage: async () => false,
+  dismissUpdate: async () => update,
+  onUpdateState: (listener) => { updateListeners.add(listener); return () => updateListeners.delete(listener); },
   minimize: async () => {},
   toggleMaximize: async () => false,
   close: async () => {},
 });
 contextBridge.exposeInMainWorld('screenshotMock', {
   emit: (next) => { state = next; listeners.forEach((listener) => listener(state)); },
+  emitUpdate: (next) => { update = next; updateListeners.forEach((listener) => listener(update)); },
 });
 `;
 
@@ -199,6 +227,9 @@ async function main() {
 
   for (const shot of shots) {
     await win.webContents.executeJavaScript(`window.screenshotMock.emit(${JSON.stringify(shot.state)})`);
+    await win.webContents.executeJavaScript(
+      `window.screenshotMock.emitUpdate(${JSON.stringify(shot.update ? release : { status: 'none' })})`,
+    );
     await win.webContents.executeJavaScript(`(async () => {
       const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       const click = (selector, text) =>

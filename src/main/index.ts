@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, session, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, ipcMain, net, session, shell, type IpcMainInvokeEvent } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runDiagnostics } from '../diagnostics/index';
@@ -6,12 +6,20 @@ import { probeServices } from '../diagnostics/probes';
 import { inspectBundledInstallation } from '../engine/index';
 import { writeHostlists, type HostlistFiles } from '../engine/hostlists';
 import { buildStrategies } from '../engine/strategies';
-import type { InspectionReport, SettingsUpdateResult, UserSettings, ZapretState } from '../shared/contracts';
+import type {
+  InspectionReport,
+  SettingsUpdateResult,
+  UpdateState,
+  UserSettings,
+  ZapretState,
+} from '../shared/contracts';
 import { buildServicePlan, type ServicePlan } from '../shared/service-plan';
 import { validateSettings } from '../shared/settings';
+import { isReleaseUrl, UPDATE_CHECK_DELAY_MS } from '../shared/updates';
 import { createEngineProcess, type EngineProcess } from './engine-process';
 import { ZapretOrchestrator } from './orchestrator';
 import { PreferencesStore } from './preferences-store';
+import { UpdateChecker } from './updates';
 
 /** IPC channel names; must stay in sync with src/preload/index.ts. */
 const Channel = {
@@ -22,6 +30,11 @@ const Channel = {
   getSettings: 'zapret:get-settings',
   updateSettings: 'zapret:update-settings',
   state: 'zapret:state',
+  getUpdateState: 'zapret:get-update-state',
+  checkForUpdates: 'zapret:check-for-updates',
+  openReleasePage: 'zapret:open-release-page',
+  dismissUpdate: 'zapret:dismiss-update',
+  updateState: 'zapret:update-state',
   minimize: 'zapret:window-minimize',
   toggleMaximize: 'zapret:window-toggle-maximize',
   close: 'zapret:window-close',
@@ -60,8 +73,42 @@ async function updateSettings(input: unknown): Promise<SettingsUpdateResult> {
   // The renderer is not trusted: everything is re-validated and normalised here.
   const { settings, issues } = validateSettings(input);
   if (issues.length) return { ok: false, issues };
+  const previous = (await store!.read()).settings;
   await store!.update({ settings });
+  // Switching the update check on or off changes what the banner may show right away.
+  if (previous.checkUpdates !== settings.checkUpdates) void updates?.refresh().catch(() => undefined);
   return { ok: true, settings };
+}
+
+let updates: UpdateChecker | null = null;
+let updateTimer: NodeJS.Timeout | null = null;
+
+function broadcastUpdate(state: UpdateState): void {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(Channel.updateState, state);
+  }
+}
+
+function createUpdateChecker(): UpdateChecker {
+  return new UpdateChecker({
+    currentVersion: app.getVersion(),
+    fetch: (url, init) => net.fetch(url, init),
+    read: async () => {
+      const { settings, updates: stored } = await store!.read();
+      return { checkUpdates: settings.checkUpdates, updates: stored };
+    },
+    write: async (stored) => {
+      await store!.update({ updates: stored });
+    },
+    now: () => Date.now(),
+    // Defence in depth: the checker already refuses anything but a releases page of this project.
+    openExternal: async (url) => {
+      if (!isReleaseUrl(url)) throw new Error('Недопустимый адрес страницы релиза.');
+      await shell.openExternal(url);
+    },
+    log: (message) => console.warn(message),
+    onState: broadcastUpdate,
+  });
 }
 
 let mainWindow: BrowserWindow | null = null;
@@ -182,6 +229,10 @@ function registerIpc(): void {
   handle(Channel.restart, () => orchestrator!.restart());
   handle(Channel.getSettings, async (): Promise<UserSettings> => (await store!.read()).settings);
   handle(Channel.updateSettings, (_event, settings) => updateSettings(settings));
+  handle(Channel.getUpdateState, () => updates!.getState());
+  handle(Channel.checkForUpdates, () => updates!.checkNow());
+  handle(Channel.openReleasePage, () => updates!.openReleasePage());
+  handle(Channel.dismissUpdate, () => updates!.dismiss());
   handle(Channel.minimize, () => {
     mainWindow?.minimize();
   });
@@ -256,6 +307,7 @@ function hardenSession(): void {
 
 /** Stops the engine exactly once; safe to call from several quit paths. */
 function shutdownOnce(): Promise<void> {
+  if (updateTimer) clearTimeout(updateTimer);
   shutdown ??= (async () => {
     try {
       await orchestrator?.close();
@@ -301,8 +353,12 @@ if (!app.requestSingleInstanceLock()) {
     hardenSession();
     store = new PreferencesStore(preferencesFile());
     orchestrator = createOrchestrator();
+    updates = createUpdateChecker();
     registerIpc();
     mainWindow = createWindow();
     void orchestrator.initialize().catch(() => undefined);
+    // A few seconds after start, so the check never competes with the strategy selection.
+    updateTimer = setTimeout(() => void updates?.checkOnStartup().catch(() => undefined), UPDATE_CHECK_DELAY_MS);
+    updateTimer.unref();
   });
 }

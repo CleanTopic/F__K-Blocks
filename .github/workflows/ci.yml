@@ -5,6 +5,8 @@
 #                    lint and format:check run too and block the job on failure.
 #   package-windows  windows-latest. Portable Windows x64 build via scripts/package-windows.ps1.
 #                    Runs only on workflow_dispatch or on tags v*, after check passes.
+#   release          ubuntu-latest. On tags v* only: zips the portable build and publishes a GitHub Release
+#                    (what the in-app update check looks for). The only job with contents: write.
 
 name: CI
 
@@ -92,3 +94,48 @@ jobs:
           name: fk-blocks-windows-x64
           path: release/
           retention-days: 14
+
+  release:
+    name: release
+    needs: package-windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check that the tag matches package.json
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match package.json version ${version}" >&2
+            exit 1
+          fi
+
+      - name: Download portable build
+        uses: actions/download-artifact@v4
+        with:
+          name: fk-blocks-windows-x64
+          path: dist
+
+      - name: Zip portable build
+        run: |
+          set -e
+          dir="$(find dist -mindepth 1 -maxdepth 1 -type d -name 'F__K Blocks-*-win-x64' | head -n 1)"
+          [ -n "$dir" ] || { echo 'Portable build folder not found in the artifact' >&2; ls -la dist >&2; exit 1; }
+          zip_name="F__K-Blocks-${GITHUB_REF_NAME}-win-x64.zip"
+          (cd "$(dirname "$dir")" && zip -qr "${GITHUB_WORKSPACE}/${zip_name}" "$(basename "$dir")")
+          echo "ZIP_NAME=${zip_name}" >> "$GITHUB_ENV"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=""
+          case "${GITHUB_REF_NAME}" in *-*) flags="--prerelease" ;; esac
+          gh release create "${GITHUB_REF_NAME}" "${ZIP_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "F__K Blocks ${GITHUB_REF_NAME#v}" \
+            --generate-notes ${flags}

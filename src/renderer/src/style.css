@@ -557,6 +557,49 @@ h2[tabindex='-1']:focus:not(:focus-visible),
   border-color: color-mix(in srgb, var(--accent) 40%, var(--surface));
   margin-bottom: var(--s-5);
 }
+.notice-update {
+  background: var(--surface);
+  border-color: var(--line-strong);
+  margin-bottom: var(--s-5);
+}
+.notice-body {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+.notice-body p {
+  flex: none;
+}
+.notice-notes {
+  margin-top: var(--s-2);
+  color: var(--ink-2);
+}
+.notice-notes summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.notice-notes pre {
+  margin: var(--s-2) 0 0;
+  max-height: 9em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  color: var(--ink-2);
+}
+.updates-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-3) var(--s-6);
+}
+.updates-result {
+  min-height: 1.5em;
+  margin-top: var(--s-3);
+  color: var(--ink-2);
+}
+.updates-result.is-error {
+  color: var(--err);
+}
 .notice-warning {
   background: color-mix(in srgb, var(--warn) 12%, var(--surface));
   border-color: color-mix(in srgb, var(--warn) 40%, var(--surface));

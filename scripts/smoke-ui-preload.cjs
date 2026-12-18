@@ -73,8 +73,19 @@ let settings = demo
         },
       ],
       exclusions: ['gosuslugi.ru', 'sberbank.ru'],
+      checkUpdates: true,
     }
-  : { builtin: { discord: true, youtube: true }, services: [], exclusions: [] };
+  : { builtin: { discord: true, youtube: true }, services: [], exclusions: [], checkUpdates: true };
+
+// Update check mock: the smoke scenario starts with a newer release announced, the demo with none.
+const release = {
+  status: 'available',
+  version: '9.9.9',
+  url: 'https://github.com/CleanTopic/F__K-BLOCKS/releases/tag/v9.9.9',
+  notes: 'Исправления и улучшения подбора.',
+};
+let update = demo ? { status: 'none' } : release;
+const updateListeners = new Set();
 
 let state = demo ? onState : offState;
 let nextId = 1;
@@ -92,7 +103,12 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*$/i;
 function validate(input) {
   const issues = [];
-  const next = { builtin: { ...input.builtin }, services: [], exclusions: [] };
+  const next = {
+    builtin: { ...input.builtin },
+    services: [],
+    exclusions: [],
+    checkUpdates: input.checkUpdates !== false,
+  };
   input.services.forEach((raw, index) => {
     const at = `services.${index}`;
     const name = String(raw.name ?? '')
@@ -161,6 +177,23 @@ contextBridge.exposeInMainWorld('zapret', {
   onState: (listener) => {
     listeners.add(listener);
     return () => listeners.delete(listener);
+  },
+  getUpdateState: async () => (calls.push('getUpdateState'), update),
+  checkForUpdates: async () => {
+    calls.push('checkForUpdates');
+    await sleep(100);
+    return update;
+  },
+  openReleasePage: async () => (calls.push('openReleasePage'), update.status === 'available'),
+  dismissUpdate: async () => {
+    calls.push('dismissUpdate');
+    update = { status: 'none' };
+    updateListeners.forEach((listener) => listener(update));
+    return update;
+  },
+  onUpdateState: (listener) => {
+    updateListeners.add(listener);
+    return () => updateListeners.delete(listener);
   },
   minimize: async () => void calls.push('minimize'),
   toggleMaximize: async () => (calls.push('toggleMaximize'), true),

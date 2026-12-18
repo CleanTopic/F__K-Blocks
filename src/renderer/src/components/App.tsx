@@ -3,6 +3,7 @@ import type { SettingsUpdateResult } from '../../../shared/contracts';
 import { defaultSettings } from '../../../shared/settings';
 import { useSettings } from '../hooks/useSettings';
 import type { SettingsInput } from '../hooks/useSettings';
+import { useUpdates } from '../hooks/useUpdates';
 import { useZapretState } from '../hooks/useZapretState';
 import { strings } from '../strings';
 import { PageHeading } from './PageHeading';
@@ -15,6 +16,8 @@ import { ServicesPanel } from './ServicesPanel';
 import { Sidebar } from './Sidebar';
 import type { View } from './Sidebar';
 import { TitleBar } from './TitleBar';
+import { UpdateBanner } from './UpdateBanner';
+import { UpdatesSection } from './UpdatesSection';
 
 /** Shown until the real settings arrive: the built-in services, both checked. */
 const DEFAULT_SETTINGS = defaultSettings();
@@ -23,6 +26,7 @@ export function App() {
   const { state, applyState } = useZapretState();
   const settingsHandle = useSettings();
   const { save } = settingsHandle;
+  const updates = useUpdates();
   const [view, setView] = useState<View>('status');
   const [settingsChanged, setSettingsChanged] = useState(false);
   const [restartBusy, setRestartBusy] = useState(false);
@@ -87,6 +91,11 @@ export function App() {
     main.current?.focus();
   };
 
+  const hideUpdate = async () => {
+    await updates.hide();
+    main.current?.focus();
+  };
+
   const togglePower = async () => {
     const api = window.zapret;
     if (pending || stopping || !api?.setEnabled) return;
@@ -131,6 +140,13 @@ export function App() {
                 onLater={dismissRestart}
               />
             )}
+            {updates.update.status === 'available' && (
+              <UpdateBanner
+                release={updates.update}
+                onOpen={() => void updates.openRelease()}
+                onHide={() => void hideUpdate()}
+              />
+            )}
             {view === 'status' ? (
               <>
                 <section className={`control-panel ${state.phase}`} aria-labelledby="status-title">
@@ -152,6 +168,16 @@ export function App() {
                 error={settingsHandle.error}
                 onReload={settingsHandle.reload}
                 save={saveSettings}
+                renderExtra={(loaded) => (
+                  <UpdatesSection
+                    settings={loaded}
+                    checking={updates.checking}
+                    outcome={updates.outcome}
+                    announced={updates.update.status === 'available' ? updates.update.version : null}
+                    onCheck={() => void updates.checkNow()}
+                    save={settingsHandle.save}
+                  />
+                )}
               />
             )}
           </div>

@@ -1,6 +1,6 @@
 import { Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { BUILTIN_SERVICES, MAX_CUSTOM_SERVICES } from '../../../shared/config';
 import type { BuiltinServiceId, CustomService, SettingsUpdateResult, UserSettings } from '../../../shared/contracts';
 import type { SettingsInput } from '../hooks/useSettings';
@@ -18,6 +18,8 @@ interface ServicesPanelProps {
   error: string | null;
   onReload: () => void;
   save: (next: SettingsInput) => Promise<SettingsUpdateResult>;
+  /** Extra blocks rendered after the exclusions (the update settings), given the loaded settings. */
+  renderExtra?: (settings: UserSettings) => ReactNode;
 }
 
 function DomainChips({ name, domains }: { name: string; domains: readonly string[] }) {
@@ -45,7 +47,7 @@ function DomainChips({ name, domains }: { name: string; domains: readonly string
 }
 
 /** Screen "Services and exclusions": every action is saved immediately; only the form keeps a draft. */
-export function ServicesPanel({ settings, loading, error, onReload, save }: ServicesPanelProps) {
+export function ServicesPanel({ settings, loading, error, onReload, save, renderExtra }: ServicesPanelProps) {
   const t = strings.services;
   /** null: no form; 'new': add form; otherwise the id of the edited service. */
   const [editing, setEditing] = useState<string | null>(null);
@@ -260,6 +262,8 @@ export function ServicesPanel({ settings, loading, error, onReload, save }: Serv
           }
         />
       </section>
+
+      {renderExtra?.(settings)}
     </div>
   );
 }
