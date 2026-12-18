@@ -1,5 +1,6 @@
 import type { ZapretState } from '../../../shared/contracts';
 import { strings } from '../strings';
+import { PhaseTitle } from './PhaseTitle';
 import { StrategyProgress } from './StrategyProgress';
 
 interface PhaseStatusProps {
@@ -19,9 +20,7 @@ export function PhaseStatus({ state, checking, commandError }: PhaseStatusProps)
       <div className="overline">
         <span className="status-dot" /> {checking ? t.overlineAuto : t.overlineProtection}
       </div>
-      <h2 id="status-title" role="status" aria-live="polite">
-        {strings.phase[state.phase]}
-      </h2>
+      <PhaseTitle phase={state.phase} />
       <p>{commandError || state.detail || fallback}</p>
       {state.progress && <StrategyProgress progress={state.progress} />}
       <div className="strategy">

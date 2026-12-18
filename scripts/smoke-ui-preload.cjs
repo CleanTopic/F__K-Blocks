@@ -47,7 +47,7 @@ contextBridge.exposeInMainWorld('zapret', {
     calls.push(`setEnabled:${enabled}`);
     if (enabled) {
       emit(testingState);
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await new Promise((resolve) => setTimeout(resolve, 600));
       emit(onState);
     } else {
       emit(offState);

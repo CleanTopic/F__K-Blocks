@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import type { ProbeResult } from '../../../shared/contracts';
 import { strings } from '../strings';
 
@@ -25,12 +26,12 @@ const STATUS_TEXT: Record<ServiceStatus, string> = {
   failure: strings.results.hasErrors,
 };
 
-function ServiceRow({ label, results }: { label: string; results: ProbeResult[] }) {
+function ServiceRow({ label, results, index }: { label: string; results: ProbeResult[]; index: number }) {
   const status = statusOf(results);
   const dotClass = status === 'waiting' ? 'service-dot' : `service-dot ${status}`;
   const textClass = status === 'waiting' ? 'service-status' : `service-status ${status}-text`;
   return (
-    <div className="service-row">
+    <div className="service-row" style={{ '--i': index } as CSSProperties}>
       <div className="service-name">
         <span className={dotClass} />
         <span>{label}</span>
@@ -53,10 +54,11 @@ export function ServiceList({ results }: { results: ProbeResult[] }) {
         <span className="section-caption">{t.caption}</span>
       </div>
       <div className="service-list">
-        {SERVICES.map(({ match, label }) => (
+        {SERVICES.map(({ match, label }, index) => (
           <ServiceRow
             key={match}
             label={label}
+            index={index}
             results={results.filter((item) => `${item.service} ${item.target}`.toLowerCase().includes(match))}
           />
         ))}

@@ -7,7 +7,7 @@ interface StrategyProgressProps {
 
 /** "Strategy N of M" caption with a progress bar. */
 export function StrategyProgress({ progress }: StrategyProgressProps) {
-  const percent = progress.total > 0 ? Math.max(0, Math.min(100, (100 * progress.current) / progress.total)) : 0;
+  const ratio = progress.total > 0 ? Math.max(0, Math.min(1, progress.current / progress.total)) : 0;
   return (
     <div className="progress-block">
       <div className="progress-caption">
@@ -24,7 +24,7 @@ export function StrategyProgress({ progress }: StrategyProgressProps) {
         aria-valuemax={progress.total}
         aria-valuenow={progress.current}
       >
-        <span style={{ width: `${percent}%` }} />
+        <span style={{ transform: `scaleX(${ratio})` }} />
       </div>
     </div>
   );

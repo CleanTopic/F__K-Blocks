@@ -9,6 +9,15 @@
 
 /* === Base: font, reset, focus ring === */
 :root {
+  /* Motion tokens. Entering: out-quint; leaving: in-cubic; moving: in-out-cubic. */
+  --ease-out-quint: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-cubic: cubic-bezier(0.32, 0, 0.67, 0);
+  --ease-in-out-cubic: cubic-bezier(0.645, 0.045, 0.355, 1);
+  --dur-press: 100ms;
+  --dur-hover: 150ms;
+  --dur-enter: 200ms;
+  --dur-exit: 150ms;
+
   font-family: Manrope, 'Segoe UI', sans-serif;
   color: #ecf0ef;
   background: #121716;
@@ -71,12 +80,21 @@ summary:focus-visible {
   display: grid;
   place-items: center;
   cursor: pointer;
+  transition:
+    background-color var(--dur-hover) ease,
+    color var(--dur-hover) ease,
+    transform var(--dur-press) var(--ease-out-quint);
 }
-.window-controls button:hover {
+.window-controls button:hover,
+.window-controls button:focus-visible {
   background: #303a35;
   color: #fff;
 }
-.window-controls .close:hover {
+.window-controls button:active {
+  transform: scale(0.97);
+}
+.window-controls .close:hover,
+.window-controls .close:focus-visible {
   background: #b64646;
   color: #fff;
 }
@@ -239,6 +257,20 @@ summary:focus-visible {
   letter-spacing: -0.04em;
   margin: 17px 0 10px;
 }
+.phase-title {
+  display: inline-block;
+  animation: phase-in var(--dur-enter) var(--ease-out-quint) backwards;
+}
+.phase-title.is-fade {
+  animation-name: fade-in;
+}
+.phase-title.is-leaving {
+  opacity: 0;
+  transform: translateY(-6px);
+  transition:
+    opacity var(--dur-exit) var(--ease-in-cubic),
+    transform var(--dur-exit) var(--ease-in-cubic);
+}
 .control-copy p {
   color: #bac9be;
   font-size: 13px;
@@ -285,10 +317,29 @@ summary:focus-visible {
   display: grid;
   place-items: center;
   cursor: pointer;
+  position: relative;
+  box-shadow: 0 0 0 0 rgba(177, 230, 193, 0);
   transition:
-    background 0.18s,
-    border-color 0.18s,
-    transform 0.18s;
+    background-color var(--dur-enter) var(--ease-out-quint),
+    border-color var(--dur-enter) var(--ease-out-quint),
+    color var(--dur-enter) var(--ease-out-quint),
+    box-shadow var(--dur-enter) var(--ease-out-quint),
+    transform var(--dur-press) var(--ease-out-quint);
+}
+/* Calm ring while the app is checking / testing strategies (transform + opacity only). */
+.power-button::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: 50%;
+  border: 1px solid #a2d9b6;
+  opacity: 0;
+  pointer-events: none;
+}
+.checking .power-button::after,
+.testing .power-button::after {
+  will-change: transform, opacity;
+  animation: power-ring 1.8s var(--ease-out-quint) infinite;
 }
 .power-button:hover:not(:disabled) {
   background: #405b49;
@@ -305,6 +356,7 @@ summary:focus-visible {
   background: #b1e6c1;
   color: #14251a;
   border-color: #b1e6c1;
+  box-shadow: 0 0 32px 0 rgba(177, 230, 193, 0.2);
 }
 .error .power-button {
   border-color: #ad8179;
@@ -329,9 +381,11 @@ summary:focus-visible {
 }
 .progress-track span {
   height: 100%;
+  width: 100%;
   display: block;
   background: #b1e6c1;
-  transition: width 0.2s;
+  transform-origin: left center;
+  transition: transform 300ms ease-out;
 }
 
 /* === Results: ServiceList / ServiceRow === */
@@ -364,6 +418,8 @@ summary:focus-visible {
   align-items: center;
   gap: 16px;
   font-size: 13px;
+  animation: row-in 260ms var(--ease-out-quint) backwards;
+  animation-delay: calc(var(--i, 0) * 70ms);
 }
 .service-name {
   display: flex;
@@ -408,8 +464,28 @@ summary:focus-visible {
 .details summary::-webkit-details-marker {
   display: none;
 }
+.details summary svg {
+  transition: transform var(--dur-enter) var(--ease-in-out-cubic);
+}
 .details[open] summary svg {
   transform: rotate(180deg);
+}
+/* Smooth expand/collapse of the native <details> (Chromium ::details-content). */
+.details {
+  interpolate-size: allow-keywords;
+}
+.details::details-content {
+  height: 0;
+  overflow: clip;
+  transition:
+    height 150ms var(--ease-in-cubic),
+    content-visibility 150ms allow-discrete;
+}
+.details[open]::details-content {
+  height: auto;
+  transition:
+    height 200ms var(--ease-out-quint),
+    content-visibility 200ms allow-discrete;
 }
 .detail-body {
   padding-bottom: 15px;
@@ -525,12 +601,60 @@ footer span {
   }
 }
 
-/* === Reduced motion === */
+/* === Keyframes === */
+@keyframes power-ring {
+  from {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.22);
+  }
+}
+@keyframes phase-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes row-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* === Reduced motion: no movement, opacity fades of at most 200 ms stay === */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    transition: none !important;
-    animation: none !important;
+  .power-button::after {
+    animation: none;
+  }
+  .power-button:active:not(:disabled),
+  .window-controls button:active {
+    transform: none;
+  }
+  .phase-title,
+  .service-row {
+    animation-name: fade-in;
+    animation-duration: var(--dur-enter);
+    animation-timing-function: ease-out;
+  }
+  .service-row {
+    animation-delay: 0ms;
+  }
+  .phase-title.is-leaving {
+    transform: none;
+  }
+  .progress-track span,
+  .details summary svg,
+  .details::details-content,
+  .details[open]::details-content {
+    transition: none;
   }
 }
