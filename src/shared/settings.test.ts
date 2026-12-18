@@ -250,7 +250,7 @@ describe('parsePreferences (migration)', () => {
         dismissedVersion: '1.2.0',
         latest: {
           version: '1.3.0',
-          url: 'https://github.com/CleanTopic/F__K-BLOCKS/releases/tag/v1.3.0',
+          url: 'https://github.com/CleanTopic/F__K-Blocks/releases/tag/v1.3.0',
           notes: 'Fixes',
         },
       },

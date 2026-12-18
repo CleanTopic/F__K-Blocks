@@ -71,14 +71,14 @@ describe('isReleaseUrl', () => {
   });
 
   it.each([
-    'https://github.com/CleanTopic/F__K-BLOCKS/',
-    'https://github.com/CleanTopic/F__K-BLOCKS/releases',
-    'http://github.com/CleanTopic/F__K-BLOCKS/releases/tag/v1',
+    'https://github.com/CleanTopic/F__K-Blocks/',
+    'https://github.com/CleanTopic/F__K-Blocks/releases',
+    'http://github.com/CleanTopic/F__K-Blocks/releases/tag/v1',
     'https://github.com/OtherOrg/F__K-BLOCKS/releases/tag/v1',
-    'https://github.com/CleanTopic/F__K-BLOCKS-evil/releases/tag/v1',
-    'https://github.com.evil.example/CleanTopic/F__K-BLOCKS/releases/',
-    'https://evil.example/https://github.com/CleanTopic/F__K-BLOCKS/releases/',
-    'https://user:pass@github.com/CleanTopic/F__K-BLOCKS/releases/',
+    'https://github.com/CleanTopic/F__K-Blocks-evil/releases/tag/v1',
+    'https://github.com.evil.example/CleanTopic/F__K-Blocks/releases/',
+    'https://evil.example/https://github.com/CleanTopic/F__K-Blocks/releases/',
+    'https://user:pass@github.com/CleanTopic/F__K-Blocks/releases/',
     `${RELEASE_URL_PREFIX}../../../evil/repo`,
     `${RELEASE_URL_PREFIX}%2e%2e/%2e%2e/evil`,
     `${RELEASE_URL_PREFIX}tag\\..\\..`,
@@ -98,6 +98,15 @@ describe('isReleaseUrl', () => {
 describe('parseLatestRelease', () => {
   it('turns a normal response into a normalised release', () => {
     expect(parseLatestRelease(response())).toEqual({ version: '1.2.3', url, notes: 'Notes' });
+  });
+
+  it('accepts the canonical html_url that GitHub returns for CleanTopic/F__K-Blocks', () => {
+    const canonical = 'https://github.com/CleanTopic/F__K-Blocks/releases/tag/v1.2.3';
+    expect(parseLatestRelease(response({ html_url: canonical }))).toEqual({
+      version: '1.2.3',
+      url: canonical,
+      notes: 'Notes',
+    });
   });
 
   it('omits empty or non-string notes', () => {
@@ -121,7 +130,7 @@ describe('parseLatestRelease', () => {
     ['a non-version tag', { tag_name: 'nightly' }],
     ['a numeric tag', { tag_name: 123 }],
     ['an overlong tag', { tag_name: `v1.2.3-${'a'.repeat(100)}` }],
-    ['a foreign html_url', { html_url: 'https://evil.example/CleanTopic/F__K-BLOCKS/releases/tag/v1.2.3' }],
+    ['a foreign html_url', { html_url: 'https://evil.example/CleanTopic/F__K-Blocks/releases/tag/v1.2.3' }],
     ['a missing html_url', { html_url: undefined }],
   ])('rejects %s', (_label, overrides) => {
     expect(parseLatestRelease(response(overrides))).toBeNull();

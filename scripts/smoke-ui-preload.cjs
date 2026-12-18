@@ -81,7 +81,7 @@ let settings = demo
 const release = {
   status: 'available',
   version: '9.9.9',
-  url: 'https://github.com/CleanTopic/F__K-BLOCKS/releases/tag/v9.9.9',
+  url: 'https://github.com/CleanTopic/F__K-Blocks/releases/tag/v9.9.9',
   notes: 'Исправления и улучшения подбора.',
 };
 let update = demo ? { status: 'none' } : release;

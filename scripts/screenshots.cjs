@@ -78,7 +78,7 @@ const settings = {
 const release = {
   status: 'available',
   version: '0.3.0',
-  url: 'https://github.com/CleanTopic/F__K-BLOCKS/releases/tag/v0.3.0',
+  url: 'https://github.com/CleanTopic/F__K-Blocks/releases/tag/v0.3.0',
   notes: 'Проверка обновлений при запуске, исправления подбора стратегий.',
 };
 const report = {

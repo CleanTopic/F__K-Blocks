@@ -4,9 +4,9 @@
  */
 import type { ReleaseInfo } from './contracts';
 
-export const RELEASES_API_URL = 'https://api.github.com/repos/CleanTopic/F__K-BLOCKS/releases/latest';
+export const RELEASES_API_URL = 'https://api.github.com/repos/CleanTopic/F__K-Blocks/releases/latest';
 /** Only pages below this prefix may be opened from the update banner. */
-export const RELEASE_URL_PREFIX = 'https://github.com/CleanTopic/F__K-BLOCKS/releases/';
+export const RELEASE_URL_PREFIX = 'https://github.com/CleanTopic/F__K-Blocks/releases/';
 
 /** Delay after start before the automatic check, so it never competes with the strategy selection. */
 export const UPDATE_CHECK_DELAY_MS = 8000;
@@ -62,7 +62,7 @@ export function isNewerVersion(latest: string, current: string): boolean {
   return a !== null && b !== null && compareVersions(a, b) > 0;
 }
 
-/** Accepts only https://github.com/CleanTopic/F__K-BLOCKS/releases/... without credentials or tricks. */
+/** Accepts only https://github.com/CleanTopic/F__K-Blocks/releases/... without credentials or tricks. */
 export function isReleaseUrl(input: unknown): input is string {
   if (typeof input !== 'string' || input.length > MAX_URL_LENGTH || !input.startsWith(RELEASE_URL_PREFIX)) return false;
   if (Array.from(input).some((char) => char <= ' ' || char === '\u007f' || char === '\\')) return false;
