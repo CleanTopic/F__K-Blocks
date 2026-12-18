@@ -1,12 +1,13 @@
 /** All user-facing texts of the renderer (Russian). No i18n library: a plain module. */
+import { MAX_CUSTOM_SERVICES, MAX_PROBED_DOMAINS_PER_SERVICE } from '../../shared/config';
 import type { ZapretPhase } from '../../shared/contracts';
 
 export const strings = {
   appName: 'F__K Blocks',
-  documentTitle: 'F__K Blocks · Состояние',
+  documentTitle: (section: string) => `F__K Blocks · ${section}`,
 
   titleBar: {
-    section: 'Состояние',
+    sections: { status: 'Состояние', services: 'Сервисы и исключения' },
     minimize: 'Свернуть',
     maximize: 'Развернуть',
     maximizeAria: 'Развернуть окно',
@@ -18,17 +19,27 @@ export const strings = {
   sidebar: {
     brandBold: 'Blocks',
     sectionLabel: 'ПРИЛОЖЕНИЕ',
+    navLabel: 'Разделы приложения',
     navStatus: 'Состояние',
+    navServices: 'Сервисы и исключения',
     footLine1: 'Автоматическая настройка',
     footLine2: 'для Windows',
   },
 
   heading: {
-    eyebrow: 'ВАШЕ СОЕДИНЕНИЕ',
-    title: 'Состояние',
-    subtitle: 'Управление и проверка доступности',
     mark: 'F / B',
-    markIndex: '01',
+    status: {
+      eyebrow: 'ВАШЕ СОЕДИНЕНИЕ',
+      title: 'Состояние',
+      subtitle: 'Управление и проверка доступности',
+      markIndex: '01',
+    },
+    services: {
+      eyebrow: 'НАСТРОЙКА',
+      title: 'Сервисы и исключения',
+      subtitle: 'Что проверять при подборе и для каких сайтов обход не нужен',
+      markIndex: '02',
+    },
   },
 
   phase: {
@@ -69,6 +80,71 @@ export const strings = {
     waiting: 'Ожидает проверки',
     available: 'Доступен',
     hasErrors: 'Есть ошибки',
+    notChecked: 'Не проверяется',
+  },
+
+  restart: {
+    message: 'Настройки изменены. Перезапустить подбор, чтобы они применились?',
+    action: 'Перезапустить подбор',
+    pending: 'Перезапуск…',
+    later: 'Позже',
+  },
+
+  services: {
+    loading: 'Загружаем настройки…',
+    retry: 'Повторить',
+    noneEnabled: 'Не выбран ни один сервис для проверки. Включите хотя бы один, иначе подбор стратегии не запустится.',
+    eyebrow: 'СЕРВИСЫ',
+    title: 'Сервисы',
+    hint: 'Домены сервисов всегда получают обход. Выключенный сервис не проверяется при подборе, но его домены всё равно обходятся: чтобы убрать обход домена, добавьте его в исключения.',
+    listLabel: 'Список сервисов',
+    builtinBadge: 'Встроенный',
+    switchLabel: 'Проверять при подборе',
+    switchAria: (name: string) => `Проверять при подборе: ${name}`,
+    domainsLabel: (name: string) => `Домены сервиса ${name}`,
+    moreDomains: (count: number) => `+${count}`,
+    moreDomainsAria: (count: number, rest: string) => `и ещё ${count}: ${rest}`,
+    probeUrl: 'Адрес проверки',
+    add: 'Добавить сервис',
+    edit: 'Изменить',
+    editAria: (name: string) => `Изменить сервис ${name}`,
+    remove: 'Удалить',
+    removeAria: (name: string) => `Удалить сервис ${name}`,
+    limitReached: `Достигнут предел: ${MAX_CUSTOM_SERVICES} сервисов.`,
+  },
+
+  editor: {
+    addTitle: 'Новый сервис',
+    editTitle: (name: string) => `Изменение сервиса ${name}`,
+    name: 'Название',
+    namePlaceholder: 'Например, Steam',
+    domains: 'Домены',
+    domainsPlaceholder: 'steampowered.com\nsteamcommunity.com',
+    domainsHint: 'По одному в строке или через запятую. Поддомены учитываются автоматически, маски не нужны.',
+    domainsCount: (count: number) => `Распознано доменов: ${count}`,
+    url: 'Адрес проверки (необязательно)',
+    urlPlaceholder: 'https://store.steampowered.com/',
+    urlHint: `Страница на одном из доменов сервиса, http или https. Без адреса проверяются первые ${MAX_PROBED_DOMAINS_PER_SERVICE} домена из списка.`,
+    submitAdd: 'Добавить',
+    submitSave: 'Сохранить',
+    saving: 'Сохраняем…',
+    cancel: 'Отмена',
+    generalErrors: 'Не удалось сохранить сервис',
+  },
+
+  exclusions: {
+    eyebrow: 'ИСКЛЮЧЕНИЯ',
+    title: 'Исключения',
+    hint: 'Домены, для которых обход не нужен: банки, Госуслуги и другие сайты, которые плохо работают с обходом. Поддомены учитываются автоматически, маски вроде *.example.com не нужны.',
+    inputLabel: 'Домен',
+    inputPlaceholder: 'sberbank.ru',
+    inputHint: 'Можно вставить несколько доменов через пробел или запятую.',
+    add: 'Добавить',
+    listLabel: 'Список исключений',
+    remove: (domain: string) => `Убрать исключение ${domain}`,
+    empty:
+      'Исключений пока нет. Добавьте домен банка или госсервиса, и он всегда будет открываться напрямую, без обхода.',
+    emptyInput: 'Укажите домен.',
   },
 
   details: {
@@ -90,5 +166,8 @@ export const strings = {
     stateFailed: 'Не удалось получить состояние приложения.',
     actionFailed: 'Не удалось выполнить действие.',
     windowActionFailed: 'Не удалось выполнить действие окна.',
+    settingsLoadFailed: 'Не удалось загрузить настройки.',
+    settingsSaveFailed: 'Не удалось сохранить настройки.',
+    restartFailed: 'Не удалось перезапустить подбор.',
   },
 } as const;

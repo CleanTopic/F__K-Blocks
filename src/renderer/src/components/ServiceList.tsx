@@ -1,68 +1,80 @@
 import type { CSSProperties } from 'react';
-import type { ProbeResult } from '../../../shared/contracts';
+import { BUILTIN_SERVICES } from '../../../shared/config';
+import { serviceVerdict } from '../../../shared/availability';
+import type { ServiceVerdict } from '../../../shared/availability';
+import type { ProbeResult, UserSettings } from '../../../shared/contracts';
 import { strings } from '../strings';
 
-interface ServiceDefinition {
-  /** Lower-case fragment matched against `${service} ${target}` of probe results. */
-  match: string;
-  label: string;
+type RowStatus = ServiceVerdict | 'disabled';
+
+interface ServiceEntry {
+  id: string;
+  name: string;
+  enabled: boolean;
 }
 
-const SERVICES: readonly ServiceDefinition[] = [
-  { match: 'discord', label: 'Discord' },
-  { match: 'youtube', label: 'YouTube' },
+/** Built-in services first, then the user's own, in settings order. */
+const entriesOf = (settings: UserSettings): ServiceEntry[] => [
+  ...BUILTIN_SERVICES.map(({ id, name }) => ({ id, name, enabled: settings.builtin[id] })),
+  ...settings.services.map(({ id, name, enabled }) => ({ id, name, enabled })),
 ];
 
-type ServiceStatus = 'waiting' | 'success' | 'failure';
-
-function statusOf(results: ProbeResult[]): ServiceStatus {
-  if (results.length === 0) return 'waiting';
-  return results.every((item) => item.ok) ? 'success' : 'failure';
-}
-
-const STATUS_TEXT: Record<ServiceStatus, string> = {
+const STATUS_TEXT: Record<RowStatus, string> = {
   waiting: strings.results.waiting,
-  success: strings.results.available,
-  failure: strings.results.hasErrors,
+  available: strings.results.available,
+  unavailable: strings.results.hasErrors,
+  disabled: strings.results.notChecked,
 };
 
-function ServiceRow({ label, results, index }: { label: string; results: ProbeResult[]; index: number }) {
-  const status = statusOf(results);
-  const dotClass = status === 'waiting' ? 'service-dot' : `service-dot ${status}`;
-  const textClass = status === 'waiting' ? 'service-status' : `service-status ${status}-text`;
+const DOT_CLASS: Record<RowStatus, string> = {
+  waiting: 'service-dot',
+  available: 'service-dot success',
+  unavailable: 'service-dot failure',
+  disabled: 'service-dot muted',
+};
+
+const TEXT_CLASS: Record<RowStatus, string> = {
+  waiting: 'service-status',
+  available: 'service-status success-text',
+  unavailable: 'service-status failure-text',
+  disabled: 'service-status muted-text',
+};
+
+function ServiceRow({ entry, results, index }: { entry: ServiceEntry; results: ProbeResult[]; index: number }) {
+  const status: RowStatus = entry.enabled ? serviceVerdict(results, entry.id) : 'disabled';
   return (
-    <div className="service-row" style={{ '--i': index } as CSSProperties}>
+    <li className="service-row" style={{ '--i': index } as CSSProperties}>
       <div className="service-name">
-        <span className={dotClass} />
-        <span>{label}</span>
+        <span className={DOT_CLASS[status]} aria-hidden="true" />
+        <span>{entry.name}</span>
       </div>
-      <span className={textClass}>{STATUS_TEXT[status]}</span>
-    </div>
+      <span className={TEXT_CLASS[status]}>{STATUS_TEXT[status]}</span>
+    </li>
   );
 }
 
-/** "Service availability" section: one row per known service, derived from probe results. */
-export function ServiceList({ results }: { results: ProbeResult[] }) {
+interface ServiceListProps {
+  results: ProbeResult[];
+  settings: UserSettings;
+}
+
+/** "Service availability" section: one row per configured service, derived from probe results. */
+export function ServiceList({ results, settings }: ServiceListProps) {
   const t = strings.results;
   return (
-    <section className="results">
+    <section className="results" aria-labelledby="results-title">
       <div className="section-head">
         <div>
           <div className="eyebrow">{t.eyebrow}</div>
-          <h2>{t.title}</h2>
+          <h2 id="results-title">{t.title}</h2>
         </div>
         <span className="section-caption">{t.caption}</span>
       </div>
-      <div className="service-list">
-        {SERVICES.map(({ match, label }, index) => (
-          <ServiceRow
-            key={match}
-            label={label}
-            index={index}
-            results={results.filter((item) => `${item.service} ${item.target}`.toLowerCase().includes(match))}
-          />
+      <ul className="service-list">
+        {entriesOf(settings).map((entry, index) => (
+          <ServiceRow key={entry.id} entry={entry} index={index} results={results} />
         ))}
-      </div>
+      </ul>
       <p className="result-note">{t.note}</p>
     </section>
   );

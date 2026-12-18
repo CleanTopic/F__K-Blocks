@@ -1,7 +1,20 @@
-import { Activity } from 'lucide-react';
+import { Activity, ListChecks } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { strings } from '../strings';
 
-export function Sidebar() {
+export type View = 'status' | 'services';
+
+interface SidebarProps {
+  view: View;
+  onNavigate: (view: View) => void;
+}
+
+const ITEMS: readonly { view: View; label: string; Icon: LucideIcon }[] = [
+  { view: 'status', label: strings.sidebar.navStatus, Icon: Activity },
+  { view: 'services', label: strings.sidebar.navServices, Icon: ListChecks },
+];
+
+export function Sidebar({ view, onNavigate }: SidebarProps) {
   const t = strings.sidebar;
   return (
     <aside className="sidebar">
@@ -14,9 +27,22 @@ export function Sidebar() {
         </span>
       </div>
       <div className="sidebar-label">{t.sectionLabel}</div>
-      <div className="nav-active" aria-current="page">
-        <Activity size={17} /> {t.navStatus}
-      </div>
+      <nav aria-label={t.navLabel}>
+        <ul className="nav-list">
+          {ITEMS.map(({ view: id, label, Icon }) => (
+            <li key={id}>
+              <button
+                type="button"
+                className="nav-item"
+                aria-current={id === view ? 'page' : undefined}
+                onClick={() => onNavigate(id)}
+              >
+                <Icon size={17} aria-hidden="true" /> <span>{label}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </nav>
       <div className="sidebar-foot">
         {t.footLine1}
         <br />

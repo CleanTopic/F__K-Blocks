@@ -1,6 +1,7 @@
 import { spawn as defaultSpawn, type ChildProcess } from 'node:child_process';
 import { access, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import type { HostlistFiles } from '../engine/hostlists';
 import { buildStrategies } from '../engine/strategies';
 import { isProcessElevated } from './elevation';
 import { LogBuffer } from './log-buffer';
@@ -24,12 +25,14 @@ export const NOT_ELEVATED_MESSAGE = 'Для работы движка нужны
  * The packaged exe carries a requireAdministrator manifest (scripts/set-admin-manifest.ps1), so the
  * child inherits an elevated token; on Windows start() still fails closed with a clear message if not elevated.
  */
-export function createEngineProcess(root: string, luaArgs: string[]): EngineProcess {
+export function createEngineProcess(root: string, luaArgs: string[], hostlists: () => HostlistFiles): EngineProcess {
   const ensureElevated = process.platform === 'win32' ? () => isProcessElevated() : undefined;
-  return createEngineProcessWith(root, luaArgs, defaultSpawn, { ensureElevated });
+  return createEngineProcessWith(root, luaArgs, defaultSpawn, { ensureElevated, hostlists });
 }
 
 export interface EngineProcessOptions {
+  /** Paths of the generated hostlists for the run being started (read at every start()). */
+  hostlists?: () => HostlistFiles;
   /** Resolves false when the engine cannot run because the app lacks administrator rights. */
   ensureElevated?: () => Promise<boolean>;
   logLines?: number;
@@ -76,7 +79,8 @@ export function createEngineProcessWith(root: string, luaArgs: string[], spawnPr
       if (child || starting) throw new Error('Движок уже запущен или запускается; дождитесь завершения текущего запуска.');
       starting = true;
       try {
-      const strategies = buildStrategies(engineRoot, luaArgs);
+      if (!options.hostlists) throw new Error('Списки доменов для движка не подготовлены.');
+      const strategies = buildStrategies(engineRoot, luaArgs, options.hostlists());
       const strategy = strategies.find(item => item.id === id);
       if (!strategy) throw new Error('Неизвестная стратегия запуска.');
       const canonicalRoot = await realpath(engineRoot);

@@ -1,12 +1,33 @@
-// Preload for scripts/smoke-ui.cjs: exposes a mock of the `ZapretApi` contract
-// (src/shared/contracts.ts) instead of the real IPC bridge, so the built renderer can be
+// Preload for scripts/smoke-ui.cjs and scripts/screenshot-ui.cjs: exposes a mock of the `ZapretApi`
+// contract (src/shared/contracts.ts) instead of the real IPC bridge, so the built renderer can be
 // exercised without the main process, winws2 or Windows.
+// The page URL may carry `?scenario=demo` to start with sample data (used for the screenshots).
 const { contextBridge } = require('electron');
 
-const probes = [
-  { service: 'Discord', target: 'discord.com', protocol: 'https', ok: true, latencyMs: 80, detail: '' },
-  { service: 'YouTube', target: 'youtube.com', protocol: 'https', ok: true, latencyMs: null, detail: '' },
+const scenario = new URLSearchParams(globalThis.location.search).get('scenario') || 'smoke';
+const demo = scenario === 'demo';
+
+const probe = (serviceId, service, target, ok, protocol = 'HTTP/1.1', decisive = true) => ({
+  serviceId,
+  service,
+  decisive,
+  target,
+  protocol,
+  ok,
+  latencyMs: ok ? 80 : null,
+  detail: ok ? '' : 'Таймаут',
+});
+
+const smokeProbes = [
+  probe('discord', 'Discord', 'discord.com', true),
+  probe('youtube', 'YouTube', 'www.youtube.com', true),
 ];
+const demoProbes = [
+  ...smokeProbes,
+  probe('discord', 'Discord Gateway', 'gateway.discord.gg', true, 'HTTP/1.1', false),
+  probe('svc-steam', 'Steam', 'store.steampowered.com', true),
+];
+
 const offState = {
   phase: 'off',
   enabled: false,
@@ -28,17 +49,81 @@ const onState = {
   phase: 'on',
   enabled: true,
   detail: 'Обход работает',
-  strategy: 'smoke-1',
-  results: probes,
+  strategy: demo ? 'multisplit-split-pos' : 'smoke-1',
+  results: demo ? demoProbes : smokeProbes,
 };
 
-let state = offState;
+let settings = demo
+  ? {
+      builtin: { discord: true, youtube: true },
+      services: [
+        {
+          id: 'svc-steam',
+          name: 'Steam',
+          domains: ['steampowered.com', 'steamcommunity.com', 'steamstatic.com'],
+          url: 'https://store.steampowered.com/',
+          enabled: true,
+        },
+        {
+          id: 'svc-epic',
+          name: 'Epic Games',
+          domains: ['epicgames.com', 'unrealengine.com'],
+          url: null,
+          enabled: false,
+        },
+      ],
+      exclusions: ['gosuslugi.ru', 'sberbank.ru'],
+    }
+  : { builtin: { discord: true, youtube: true }, services: [], exclusions: [] };
+
+let state = demo ? onState : offState;
+let nextId = 1;
 const listeners = new Set();
 const calls = [];
+const payloads = [];
 const emit = (next) => {
   state = next;
   listeners.forEach((listener) => listener(state));
 };
+const clone = (value) => JSON.parse(JSON.stringify(value));
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Simplified imitation of the validation done by the main process (src/shared/settings.ts).
+const DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*$/i;
+function validate(input) {
+  const issues = [];
+  const next = { builtin: { ...input.builtin }, services: [], exclusions: [] };
+  input.services.forEach((raw, index) => {
+    const at = `services.${index}`;
+    const name = String(raw.name ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!name) issues.push({ path: `${at}.name`, message: 'Укажите название сервиса.' });
+    const domains = [];
+    (raw.domains ?? []).forEach((value, domainIndex) => {
+      const domain = String(value).trim().toLowerCase();
+      if (!DOMAIN.test(domain)) {
+        issues.push({
+          path: `${at}.domains.${domainIndex}`,
+          message: `«${value}»: нужен полный домен, например example.com.`,
+        });
+      } else if (!domains.includes(domain)) domains.push(domain);
+    });
+    if (!(raw.domains ?? []).length) issues.push({ path: `${at}.domains`, message: 'Укажите хотя бы один домен.' });
+    const url = raw.url ? String(raw.url).trim() : null;
+    if (url && !/^https?:\/\//i.test(url)) {
+      issues.push({ path: `${at}.url`, message: 'Адрес проверки должен начинаться с http:// или https://.' });
+    }
+    next.services.push({ id: raw.id || `svc-mock-${nextId++}`, name, domains, url, enabled: raw.enabled !== false });
+  });
+  input.exclusions.forEach((value, index) => {
+    const domain = String(value).trim().toLowerCase();
+    if (!DOMAIN.test(domain)) {
+      issues.push({ path: `exclusions.${index}`, message: `«${value}»: нужен полный домен, например example.com.` });
+    } else if (!next.exclusions.includes(domain)) next.exclusions.push(domain);
+  });
+  return { next, issues };
+}
 
 contextBridge.exposeInMainWorld('zapret', {
   inspect: async () => ({}),
@@ -47,12 +132,31 @@ contextBridge.exposeInMainWorld('zapret', {
     calls.push(`setEnabled:${enabled}`);
     if (enabled) {
       emit(testingState);
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      await sleep(600);
       emit(onState);
     } else {
       emit(offState);
     }
     return state;
+  },
+  restartSelection: async () => {
+    calls.push('restartSelection');
+    emit(testingState);
+    await sleep(300);
+    emit(onState);
+    return state;
+  },
+  getSettings: async () => {
+    calls.push('getSettings');
+    return clone(settings);
+  },
+  updateSettings: async (input) => {
+    calls.push('updateSettings');
+    payloads.push(clone(input));
+    const { next, issues } = validate(input);
+    if (issues.length) return { ok: false, issues };
+    settings = next;
+    return { ok: true, settings: clone(settings) };
   },
   onState: (listener) => {
     listeners.add(listener);
@@ -63,4 +167,4 @@ contextBridge.exposeInMainWorld('zapret', {
   close: async () => void calls.push('close'),
 });
 // Separate object so the test can read which window/state commands the UI issued.
-contextBridge.exposeInMainWorld('smokeProbe', { calls: () => [...calls] });
+contextBridge.exposeInMainWorld('smokeProbe', { calls: () => [...calls], payloads: () => clone(payloads) });

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
+import http from 'node:http';
 import https from 'node:https';
 import { httpProbe, runServiceProbes } from './probes';
 import { PROBE_TARGETS } from '../shared/config';
@@ -27,7 +28,7 @@ describe('Flowseal-inspired service probes', () => {
   });
 
   it('keeps the score finite when there is nothing to probe', async () => {
-    const report = await runServiceProbes(new AbortController().signal, async () => ({ ok: true, detail: 'fixture' }), () => true, []);
+    const report = await runServiceProbes(new AbortController().signal, async () => ({ ok: true, detail: 'fixture' }), () => true, { targets: [], checked: [] });
     expect(report.score).toBe(0);
     expect(report.ok).toBe(false);
     expect(report.results).toHaveLength(0);
@@ -145,5 +146,61 @@ describe('HTTP identity verification', () => {
       expect((await promise).detail).toContain('время ожидания');
       expect(request.destroy).toHaveBeenCalledOnce();
     } finally { mock.mockRestore(); vi.useRealTimers(); }
+  });
+});
+
+describe('custom service probes', () => {
+  const custom = (overrides = {}) => ({
+    target: { serviceId: 'svc-x', service: 'Steam', hostname: 'steampowered.com', decisive: true, reachOnly: true, scheme: 'https' as const, path: '/', ...overrides },
+    protocol: 'HTTP/1.1' as const,
+  });
+  function mockTransport(module: typeof https | typeof http, status: number) {
+    const request = new EventEmitter() as EventEmitter & { end: () => void; destroy: () => void };
+    request.destroy = vi.fn();
+    const spy = vi.spyOn(module, 'request').mockImplementation(((_options: unknown, callback: (response: unknown) => void) => {
+      request.end = () => {
+        const response = new EventEmitter() as EventEmitter & { statusCode: number; headers: object };
+        response.statusCode = status;
+        response.headers = {};
+        callback(response);
+      };
+      return request;
+    }) as unknown as typeof https.request);
+    return spy;
+  }
+
+  it.each([200, 301, 403, 404])('counts any HTTP answer (%i) as reachable', async (status) => {
+    const spy = mockTransport(https, status);
+    try { expect((await httpProbe(custom(), new AbortController().signal)).ok).toBe(true); }
+    finally { spy.mockRestore(); }
+  });
+
+  it('uses fixed ports: 443 for https and 80 for http, and passes the planned path', async () => {
+    const secure = mockTransport(https, 200);
+    try {
+      await httpProbe(custom({ path: '/status?x=1' }), new AbortController().signal);
+      expect(secure.mock.calls[0][0]).toMatchObject({ hostname: 'steampowered.com', port: 443, path: '/status?x=1' });
+    } finally { secure.mockRestore(); }
+    const plain = mockTransport(http, 200);
+    try {
+      await httpProbe(custom({ scheme: 'http' }), new AbortController().signal);
+      expect(plain.mock.calls[0][0]).toMatchObject({ hostname: 'steampowered.com', port: 80 });
+    } finally { plain.mockRestore(); }
+  });
+
+  it.each(['steampowered.com/../x', 'Steam.com', '127.0.0.1', 'a b.com', 'a.com\r\nHost: evil'])('never contacts the invalid host %j', async (hostname) => {
+    const spy = mockTransport(https, 200);
+    try {
+      expect((await httpProbe(custom({ hostname }), new AbortController().signal)).ok).toBe(false);
+      expect(spy).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+  });
+
+  it('falls back to "/" for an unsafe path', async () => {
+    const spy = mockTransport(https, 200);
+    try {
+      await httpProbe(custom({ path: '/a b\r\nX: y' }), new AbortController().signal);
+      expect(spy.mock.calls[0][0]).toMatchObject({ path: '/' });
+    } finally { spy.mockRestore(); }
   });
 });

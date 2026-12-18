@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
+import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  PRIMARY_SERVICES,
   PROBE_CONCURRENCY,
   PROBE_MAX_BODY_BYTES,
   PROBE_TARGETS,
@@ -11,7 +11,9 @@ import {
   type ProbeTarget,
 } from '../shared/config';
 import type { ProbeReport, ProbeResult } from '../shared/contracts';
-
+import { allServicesAvailable } from '../shared/availability';
+import { normalizeDomain } from '../shared/domains';
+import type { CheckedService } from '../shared/service-plan';
 
 type Protocol = 'HTTP/1.1' | 'TLS 1.2' | 'TLS 1.3' | 'ping';
 type Job = { target: ProbeTarget; protocol: Protocol };
@@ -44,12 +46,30 @@ export function httpProbe(job: Job, signal: AbortSignal): Promise<Outcome> {
       reject(abortError());
     };
     const version = job.protocol === 'TLS 1.2' ? 'TLSv1.2' : job.protocol === 'TLS 1.3' ? 'TLSv1.3' : undefined;
-    const request = https.request({
-      hostname: job.target.hostname, port: 443, path: '/', method: 'GET', agent: false,
-      minVersion: version, maxVersion: version,
+    const plain = job.target.scheme === 'http';
+    // Custom (user-supplied) targets: the host must be a strictly valid domain and the request path
+    // plain printable ASCII. The port is never taken from data: 80 for http, 443 for https.
+    const custom = job.target.reachOnly === true;
+    const normalized = custom ? normalizeDomain(job.target.hostname) : null;
+    if (normalized && (!normalized.ok || normalized.domain !== job.target.hostname)) {
+      resolve({ ok: false, detail: 'Недопустимый адрес проверки.' });
+      return;
+    }
+    const requestPath = custom && /^\/[\x21-\x7e]*$/.test(job.target.path ?? '') ? job.target.path! : '/';
+    const transport = plain ? http : https;
+    const request = transport.request({
+      hostname: job.target.hostname, port: plain ? 80 : 443, path: requestPath, method: 'GET', agent: false,
+      ...(plain ? {} : { minVersion: version, maxVersion: version }),
       headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'text/html,*/*;q=0.1', 'Accept-Encoding': 'identity', Connection: 'close' },
     }, (response) => {
       const status = response.statusCode ?? 0;
+      if (custom) {
+        // Any HTTP answer proves the connection passes DPI; redirects and errors are the site's own business.
+        done(status >= 100 && status < 600
+          ? { ok: true, detail: `Сервер ответил (HTTP ${status}).` }
+          : { ok: false, detail: 'Сервер ответил без корректного статуса.' });
+        return;
+      }
       if (status < 200 || status >= 300) {
         const detail = status >= 400 && status < 600
           ? `Ошибка HTTP ${status}. Сервис не подтвердил доступность.`
@@ -110,17 +130,33 @@ function networkAdapterPresent(): boolean {
   catch { return true; } // Failure to enumerate interfaces is not evidence of being offline.
 }
 
+export interface ProbePlan {
+  targets: readonly ProbeTarget[];
+  /** Services that must all be available; empty means nothing can be confirmed. */
+  checked: readonly CheckedService[];
+}
+
+/** Built-in default: Discord and YouTube with the fixed target list. */
+export const DEFAULT_PROBE_PLAN: ProbePlan = {
+  targets: PROBE_TARGETS,
+  checked: [{ id: 'discord', name: 'Discord' }, { id: 'youtube', name: 'YouTube' }],
+};
+
+const jobsFor = (target: ProbeTarget): Job[] => {
+  if (target.pingOnly) return [{ target, protocol: 'ping' }];
+  if (target.reachOnly) return [{ target, protocol: 'HTTP/1.1' }];
+  return (['HTTP/1.1', 'TLS 1.2', 'TLS 1.3', 'ping'] as Protocol[]).map((protocol) => ({ target, protocol }));
+};
+
 /** Injectable transport lets tests exercise scoring, errors and cancellation without traffic. */
 export async function runServiceProbes(
   signal: AbortSignal,
   transport: Transport,
   adapterPresent: () => boolean,
-  targets: readonly ProbeTarget[] = PROBE_TARGETS,
+  plan: ProbePlan = DEFAULT_PROBE_PLAN,
 ): Promise<ProbeReport> {
   if (signal.aborted) throw abortError();
-  const jobs: Job[] = targets.flatMap((target): Job[] => (target.pingOnly
-    ? [{ target, protocol: 'ping' }]
-    : (['HTTP/1.1', 'TLS 1.2', 'TLS 1.3', 'ping'] as Protocol[]).map((protocol) => ({ target, protocol }))));
+  const jobs: Job[] = plan.targets.flatMap(jobsFor);
   const results: ProbeResult[] = new Array(jobs.length);
   let next = 0;
   const worker = async () => {
@@ -136,31 +172,38 @@ export async function runServiceProbes(
         outcome = { ok: false, detail: 'Неопределённо: ошибка проверки.' };
       }
       if (signal.aborted) throw abortError();
-      results[index] = { service: job.target.service, target: job.target.hostname, protocol: job.protocol, ok: outcome.ok, latencyMs: outcome.ok ? Date.now() - started : null, detail: outcome.detail };
+      results[index] = {
+        serviceId: job.target.serviceId, service: job.target.service, decisive: job.target.decisive === true,
+        target: job.target.hostname, protocol: job.protocol, ok: outcome.ok, latencyMs: outcome.ok ? Date.now() - started : null, detail: outcome.detail,
+      };
     }
     throw abortError();
   };
   await Promise.all(Array.from({ length: Math.min(PROBE_CONCURRENCY, jobs.length) }, worker));
-  const primaryOk = (service: string) => results.some((result) => result.service === service && result.protocol === 'HTTP/1.1' && result.ok);
-  const discord = primaryOk(PRIMARY_SERVICES.discord);
-  const youtube = primaryOk(PRIMARY_SERVICES.youtube);
-  const supplementary = results.filter((result) => !(result.protocol === 'HTTP/1.1' && (result.service === PRIMARY_SERVICES.discord || result.service === PRIMARY_SERVICES.youtube)));
+  const checkedIds = plan.checked.map((service) => service.id);
+  const available = checkedIds.filter((id) => allServicesAvailable(results, [id]));
+  const allAvailable = allServicesAvailable(results, checkedIds);
+  const isDecisive = (result: ProbeResult) => result.decisive && result.protocol === 'HTTP/1.1';
+  const supplementary = results.filter((result) => !isDecisive(result));
   // An empty supplementary set must not divide by zero (NaN would leak into the UI).
   const supplementaryShare = supplementary.length ? supplementary.filter((result) => result.ok).length / supplementary.length : 0;
-  const score = Math.round((discord ? 30 : 0) + (youtube ? 30 : 0) + 40 * supplementaryShare);
+  const decisiveShare = checkedIds.length ? available.length / checkedIds.length : 0;
+  const score = Math.round(60 * decisiveShare + 40 * supplementaryShare);
   const offline = !adapterPresent() && !results.some((result) => result.ok);
+  const names = plan.checked.map((service) => service.name).join(', ');
   return {
-    ok: discord && youtube,
+    ok: allAvailable,
     score,
     offline,
     summary: offline ? 'Сетевой интерфейс не обнаружен, ответы от контрольных адресов не получены.'
-      : discord && youtube ? 'Страницы Discord и YouTube подтвердили доступность. Работа видео и голосовой связи отдельно не проверена.'
-      : 'Доступность Discord и YouTube полностью не подтверждена. Ошибки и ограничения указаны в результатах.',
+      : !checkedIds.length ? 'Нет включённых сервисов для проверки.'
+      : allAvailable ? `Доступны все проверяемые сервисы: ${names}. Работа видео и голосовой связи отдельно не проверена.`
+      : `Доступность сервисов (${names}) полностью не подтверждена. Ошибки и ограничения указаны в результатах.`,
     results,
   };
 }
 
-/** Uses only fixed public targets and system networking, without shell scripts or downloaded code. */
-export function probeServices(signal: AbortSignal): Promise<ProbeReport> {
-  return runServiceProbes(signal, (job, abortSignal) => job.protocol === 'ping' ? pingProbe(job, abortSignal) : httpProbe(job, abortSignal), networkAdapterPresent);
+/** Uses only the planned targets and system networking, without shell scripts or downloaded code. */
+export function probeServices(signal: AbortSignal, plan: ProbePlan = DEFAULT_PROBE_PLAN): Promise<ProbeReport> {
+  return runServiceProbes(signal, (job, abortSignal) => job.protocol === 'ping' ? pingProbe(job, abortSignal) : httpProbe(job, abortSignal), networkAdapterPresent, plan);
 }

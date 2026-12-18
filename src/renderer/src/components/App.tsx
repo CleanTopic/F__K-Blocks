@@ -1,16 +1,33 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { SettingsUpdateResult } from '../../../shared/contracts';
+import { defaultSettings } from '../../../shared/settings';
+import { useSettings } from '../hooks/useSettings';
+import type { SettingsInput } from '../hooks/useSettings';
 import { useZapretState } from '../hooks/useZapretState';
 import { strings } from '../strings';
 import { PageHeading } from './PageHeading';
 import { PhaseStatus } from './PhaseStatus';
 import { PowerButton } from './PowerButton';
 import { ProbeDetails } from './ProbeDetails';
+import { RestartBanner } from './RestartBanner';
 import { ServiceList } from './ServiceList';
+import { ServicesPanel } from './ServicesPanel';
 import { Sidebar } from './Sidebar';
+import type { View } from './Sidebar';
 import { TitleBar } from './TitleBar';
+
+/** Shown until the real settings arrive: the built-in services, both checked. */
+const DEFAULT_SETTINGS = defaultSettings();
 
 export function App() {
   const { state, applyState } = useZapretState();
+  const settingsHandle = useSettings();
+  const { save } = settingsHandle;
+  const [view, setView] = useState<View>('status');
+  const [settingsChanged, setSettingsChanged] = useState(false);
+  const [restartBusy, setRestartBusy] = useState(false);
+  const [restartError, setRestartError] = useState<string | null>(null);
+  const main = useRef<HTMLElement>(null);
   const [commandError, setCommandError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [maximized, setMaximized] = useState(false);
@@ -21,11 +38,61 @@ export function App() {
   const p = strings.power;
   const action = stopping ? p.stopping : checking ? p.cancelCheck : state.phase === 'on' ? p.turnOff : p.turnOn;
 
+  const protectionActive = state.phase === 'on' || state.phase === 'checking' || state.phase === 'testing';
+  // The restart offer only makes sense while protection runs; drop it otherwise (derived state).
+  if (settingsChanged && !protectionActive) setSettingsChanged(false);
+
+  const section = strings.titleBar.sections[view];
+  useEffect(() => {
+    document.title = strings.documentTitle(section);
+  }, [section]);
+
+  const saveSettings = useCallback(
+    async (next: SettingsInput): Promise<SettingsUpdateResult> => {
+      const result = await save(next);
+      if (result.ok) setSettingsChanged(true);
+      return result;
+    },
+    [save],
+  );
+
+  const navigate = (next: View) => {
+    setView(next);
+    window.scrollTo(0, 0);
+  };
+
+  const restartSelection = async () => {
+    const api = window.zapret;
+    if (restartBusy) return;
+    if (!api?.restartSelection) {
+      setRestartError(strings.errors.apiUnavailable);
+      return;
+    }
+    setRestartBusy(true);
+    setRestartError(null);
+    try {
+      applyState(await api.restartSelection());
+      setSettingsChanged(false);
+      main.current?.focus();
+    } catch {
+      setRestartError(strings.errors.restartFailed);
+    } finally {
+      setRestartBusy(false);
+    }
+  };
+
+  const dismissRestart = () => {
+    setSettingsChanged(false);
+    setRestartError(null);
+    main.current?.focus();
+  };
+
   const togglePower = async () => {
     const api = window.zapret;
     if (pending || stopping || !api?.setEnabled) return;
     setPending(true);
     setCommandError(null);
+    setSettingsChanged(false);
     try {
       applyState(await api.setEnabled(!canCancel));
     } catch (error) {
@@ -46,27 +113,48 @@ export function App() {
   return (
     <div className="app-shell">
       <TitleBar
+        section={section}
         maximized={maximized}
         onMinimize={() => void windowCommand(() => window.zapret.minimize())}
         onToggleMaximize={() => void windowCommand(async () => setMaximized(await window.zapret.toggleMaximize()))}
         onClose={() => void windowCommand(() => window.zapret.close())}
       />
       <div className="workspace">
-        <Sidebar />
-        <main className="main">
+        <Sidebar view={view} onNavigate={navigate} />
+        <main className="main" ref={main} tabIndex={-1}>
           <div className="content">
-            <PageHeading />
-            <section className={`control-panel ${state.phase}`} aria-labelledby="status-title">
-              <PhaseStatus state={state} checking={checking} commandError={commandError} />
-              <PowerButton
-                action={action}
-                pending={pending}
-                disabled={pending || stopping}
-                onClick={() => void togglePower()}
+            <PageHeading view={view} />
+            {settingsChanged && protectionActive && (
+              <RestartBanner
+                busy={restartBusy}
+                error={restartError}
+                onRestart={() => void restartSelection()}
+                onLater={dismissRestart}
               />
-            </section>
-            <ServiceList results={state.results} />
-            <ProbeDetails state={state} />
+            )}
+            {view === 'status' ? (
+              <>
+                <section className={`control-panel ${state.phase}`} aria-labelledby="status-title">
+                  <PhaseStatus state={state} checking={checking} commandError={commandError} />
+                  <PowerButton
+                    action={action}
+                    pending={pending}
+                    disabled={pending || stopping}
+                    onClick={() => void togglePower()}
+                  />
+                </section>
+                <ServiceList results={state.results} settings={settingsHandle.settings ?? DEFAULT_SETTINGS} />
+                <ProbeDetails state={state} />
+              </>
+            ) : (
+              <ServicesPanel
+                settings={settingsHandle.settings}
+                loading={settingsHandle.loading}
+                error={settingsHandle.error}
+                onReload={settingsHandle.reload}
+                save={saveSettings}
+              />
+            )}
             <footer>
               {strings.appName} <span>·</span> {strings.footer.text}
             </footer>
