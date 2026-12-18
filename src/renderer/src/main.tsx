@@ -1,21 +1,17 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Activity, Check, ChevronDown, Minus, Power, Square, X } from 'lucide-react';
-import type { InspectionReport } from '../../shared/contracts';
+import type { ZapretPhase, ZapretState } from '../../shared/contracts';
 import './style.css';
 
-type Phase = 'off' | 'checking' | 'testing' | 'on' | 'stopping' | 'error';
-type Probe = { service: string; target: string; protocol: string; ok: boolean; latencyMs: number | null; detail: string };
-type State = { phase: Phase; enabled: boolean; detail: string; strategy: string | null; progress: { current: number; total: number } | null; report: InspectionReport | null; results: Probe[] };
-type Api = { getState(): Promise<State>; setEnabled(value: boolean): Promise<State>; onState(listener: (state: State) => void): () => void; minimize(): Promise<void>; toggleMaximize(): Promise<boolean>; close(): Promise<void> };
-const initial: State = { phase: 'checking', enabled: false, detail: 'Получаем состояние приложения', strategy: null, progress: null, report: null, results: [] };
-const labels: Record<Phase, string> = { off: 'Выключено', checking: 'Подготовка', testing: 'Подбираем стратегию', on: 'Включено', stopping: 'Останавливаем', error: 'Не удалось включить' };
+const initial: ZapretState = { phase: 'checking', enabled: false, detail: 'Получаем состояние приложения', strategy: null, progress: null, report: null, results: [] };
+const labels: Record<ZapretPhase, string> = { off: 'Выключено', checking: 'Подготовка', testing: 'Подбираем стратегию', on: 'Включено', stopping: 'Останавливаем', error: 'Не удалось включить' };
 function App() {
-  const [state, setState] = useState<State>(initial);
+  const [state, setState] = useState<ZapretState>(initial);
   const [commandError, setCommandError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [maximized, setMaximized] = useState(false);
-  const api = window.zapret as unknown as Api;
+  const api = window.zapret;
   useEffect(() => {
     if (!api?.getState || !api.onState) { setState({ ...initial, phase: 'error', detail: 'Служба приложения недоступна. Перезапустите приложение.' }); return; }
     let active = true, received = false;
