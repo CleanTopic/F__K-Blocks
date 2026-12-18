@@ -29,23 +29,35 @@ export class LogBuffer {
     let rest = parts.pop() ?? '';
     for (const line of parts) this.push(line);
     // A never-terminated line must not grow without bound.
-    if (rest.length > this.maxLineLength) { this.push(rest); rest = ''; }
+    if (rest.length > this.maxLineLength) {
+      this.push(rest);
+      rest = '';
+    }
     this.partial.set(source, rest);
   }
 
   /** Flushes unterminated trailing output, e.g. after the process exited. */
   flush(): void {
-    for (const [source, rest] of this.partial) { if (rest) this.push(rest); this.partial.set(source, ''); }
+    for (const [source, rest] of this.partial) {
+      if (rest) this.push(rest);
+      this.partial.set(source, '');
+    }
   }
 
   /** Adds an application-generated line (not engine output). */
-  note(line: string): void { this.push(line); }
+  note(line: string): void {
+    this.push(line);
+  }
 
-  snapshot(): string[] { return [...this.lines]; }
+  snapshot(): string[] {
+    return [...this.lines];
+  }
 
   onLine(listener: (line: string) => void): () => void {
     this.listeners.add(listener);
-    return () => { this.listeners.delete(listener); };
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
 
   private push(raw: string): void {
@@ -54,6 +66,12 @@ export class LogBuffer {
     if (line.length > this.maxLineLength) line = `${line.slice(0, this.maxLineLength)}…`;
     this.lines.push(line);
     if (this.lines.length > this.maxLines) this.lines.splice(0, this.lines.length - this.maxLines);
-    for (const listener of this.listeners) { try { listener(line); } catch { /* diagnostics listeners must not break the engine */ } }
+    for (const listener of this.listeners) {
+      try {
+        listener(line);
+      } catch {
+        /* diagnostics listeners must not break the engine */
+      }
+    }
   }
 }

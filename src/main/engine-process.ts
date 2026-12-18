@@ -18,7 +18,8 @@ export interface EngineProcess {
   onLog(listener: (line: string) => void): () => void;
 }
 
-export const NOT_ELEVATED_MESSAGE = 'Для работы движка нужны права администратора. Запустите F__K Blocks от имени администратора.';
+export const NOT_ELEVATED_MESSAGE =
+  'Для работы движка нужны права администратора. Запустите F__K Blocks от имени администратора.';
 
 /**
  * Owns exactly one bundled winws2 child. It never searches for or terminates other processes.
@@ -40,7 +41,12 @@ export interface EngineProcessOptions {
 
 type SpawnFn = typeof defaultSpawn;
 /** Injectable process factory for lifecycle tests; production uses createEngineProcess. */
-export function createEngineProcessWith(root: string, luaArgs: string[], spawnProcess: SpawnFn, options: EngineProcessOptions = {}): EngineProcess {
+export function createEngineProcessWith(
+  root: string,
+  luaArgs: string[],
+  spawnProcess: SpawnFn,
+  options: EngineProcessOptions = {},
+): EngineProcess {
   if (!path.isAbsolute(root)) throw new Error('Путь к встроенному движку должен быть абсолютным.');
   const engineRoot = path.resolve(root);
   const executable = path.join(engineRoot, 'winws2.exe');
@@ -60,15 +66,25 @@ export function createEngineProcessWith(root: string, luaArgs: string[], spawnPr
     stopping = (async () => {
       if (process.exitCode === null && process.signalCode === null) {
         process.kill();
-        await new Promise<void>(resolve => {
+        await new Promise<void>((resolve) => {
           if (process.exitCode !== null || process.signalCode !== null) return resolve();
-          const done = () => { clearTimeout(timer); resolve(); };
-          const timer = setTimeout(() => { process.removeListener('exit', done); resolve(); }, 5000);
+          const done = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+          const timer = setTimeout(() => {
+            process.removeListener('exit', done);
+            resolve();
+          }, 5000);
           process.once('exit', done);
         });
       }
-      if (child === process) { child = null; }
-    })().finally(() => { stopping = null; });
+      if (child === process) {
+        child = null;
+      }
+    })().finally(() => {
+      stopping = null;
+    });
     return stopping;
   }
 
@@ -76,52 +92,106 @@ export function createEngineProcessWith(root: string, luaArgs: string[], spawnPr
     async start(id, signal) {
       if (disposed) throw new Error('Управление движком уже завершено.');
       if (signal.aborted) throw stopped();
-      if (child || starting) throw new Error('Движок уже запущен или запускается; дождитесь завершения текущего запуска.');
+      if (child || starting)
+        throw new Error('Движок уже запущен или запускается; дождитесь завершения текущего запуска.');
       starting = true;
       try {
-      if (!options.hostlists) throw new Error('Списки доменов для движка не подготовлены.');
-      const strategies = buildStrategies(engineRoot, luaArgs, options.hostlists());
-      const strategy = strategies.find(item => item.id === id);
-      if (!strategy) throw new Error('Неизвестная стратегия запуска.');
-      const canonicalRoot = await realpath(engineRoot);
-      const canonicalExe = await realpath(executable).catch(() => { throw new Error('Не найден встроенный исполняемый файл winws2.exe.'); });
-      if (path.dirname(canonicalExe) !== canonicalRoot) throw new Error('Исполняемый файл движка находится вне комплекта.');
-      await access(canonicalExe).catch(() => { throw new Error('Нет доступа к встроенному winws2.exe.'); });
-      if (options.ensureElevated && !(await options.ensureElevated())) throw new Error(NOT_ELEVATED_MESSAGE);
-      if (signal.aborted) throw stopped();
-      const current = ++generation;
-      await new Promise<void>((resolve, reject) => {
-        let settled = false;
-        const finish = (error?: Error) => { if (settled) return; settled = true; signal.removeEventListener('abort', abort); error ? reject(error) : resolve(); };
-        const abort = () => { void stop().finally(() => finish(stopped())); };
-        signal.addEventListener('abort', abort, { once: true });
-        try {
-          const process = spawnProcess(canonicalExe, strategy.args, { cwd: canonicalRoot, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-          log.note(`--- запуск стратегии ${id} ---`);
-          process.stdout?.on('data', (chunk: Buffer | string) => log.write('stdout', chunk));
-          process.stderr?.on('data', (chunk: Buffer | string) => log.write('stderr', chunk));
-          child = process;
-          process.once('error', () => { if (child === process) { child = null; } finish(new Error('Не удалось запустить встроенный движок Windows.')); });
-          process.once('spawn', () => {
-            if (current !== generation || signal.aborted) { void stop().finally(() => finish(stopped())); return; }
-            finish();
-          });
-          process.once('close', () => log.flush());
-          process.once('exit', code => {
-            if (child === process) { child = null; }
-            log.flush(); log.note(`--- движок завершился, код ${code === null ? 'нет' : code} ---`);
-            for (const listener of exits) { try { listener(code); } catch { /* listener errors must not affect process cleanup */ } }
-            if (!settled) finish(signal.aborted ? stopped() : new Error('Движок завершился до подтверждения запуска.'));
-          });
-        } catch { finish(new Error('Не удалось создать процесс встроенного движка.')); }
-      });
-      } finally { starting = false; }
+        if (!options.hostlists) throw new Error('Списки доменов для движка не подготовлены.');
+        const strategies = buildStrategies(engineRoot, luaArgs, options.hostlists());
+        const strategy = strategies.find((item) => item.id === id);
+        if (!strategy) throw new Error('Неизвестная стратегия запуска.');
+        const canonicalRoot = await realpath(engineRoot);
+        const canonicalExe = await realpath(executable).catch(() => {
+          throw new Error('Не найден встроенный исполняемый файл winws2.exe.');
+        });
+        if (path.dirname(canonicalExe) !== canonicalRoot)
+          throw new Error('Исполняемый файл движка находится вне комплекта.');
+        await access(canonicalExe).catch(() => {
+          throw new Error('Нет доступа к встроенному winws2.exe.');
+        });
+        if (options.ensureElevated && !(await options.ensureElevated())) throw new Error(NOT_ELEVATED_MESSAGE);
+        if (signal.aborted) throw stopped();
+        const current = ++generation;
+        await new Promise<void>((resolve, reject) => {
+          let settled = false;
+          const finish = (error?: Error) => {
+            if (settled) return;
+            settled = true;
+            signal.removeEventListener('abort', abort);
+            error ? reject(error) : resolve();
+          };
+          const abort = () => {
+            void stop().finally(() => finish(stopped()));
+          };
+          signal.addEventListener('abort', abort, { once: true });
+          try {
+            const process = spawnProcess(canonicalExe, strategy.args, {
+              cwd: canonicalRoot,
+              shell: false,
+              windowsHide: true,
+              stdio: ['ignore', 'pipe', 'pipe'],
+            });
+            log.note(`--- запуск стратегии ${id} ---`);
+            process.stdout?.on('data', (chunk: Buffer | string) => log.write('stdout', chunk));
+            process.stderr?.on('data', (chunk: Buffer | string) => log.write('stderr', chunk));
+            child = process;
+            process.once('error', () => {
+              if (child === process) {
+                child = null;
+              }
+              finish(new Error('Не удалось запустить встроенный движок Windows.'));
+            });
+            process.once('spawn', () => {
+              if (current !== generation || signal.aborted) {
+                void stop().finally(() => finish(stopped()));
+                return;
+              }
+              finish();
+            });
+            process.once('close', () => log.flush());
+            process.once('exit', (code) => {
+              if (child === process) {
+                child = null;
+              }
+              log.flush();
+              log.note(`--- движок завершился, код ${code === null ? 'нет' : code} ---`);
+              for (const listener of exits) {
+                try {
+                  listener(code);
+                } catch {
+                  /* listener errors must not affect process cleanup */
+                }
+              }
+              if (!settled)
+                finish(signal.aborted ? stopped() : new Error('Движок завершился до подтверждения запуска.'));
+            });
+          } catch {
+            finish(new Error('Не удалось создать процесс встроенного движка.'));
+          }
+        });
+      } finally {
+        starting = false;
+      }
     },
     stop,
-    async dispose() { disposed = true; generation++; await stop(); exits.clear(); },
-    isRunning() { return child !== null && child.exitCode === null && child.signalCode === null; },
-    onExit(listener) { exits.add(listener); return () => exits.delete(listener); },
-    getLog() { return log.snapshot(); },
-    onLog(listener) { return log.onLine(listener); },
+    async dispose() {
+      disposed = true;
+      generation++;
+      await stop();
+      exits.clear();
+    },
+    isRunning() {
+      return child !== null && child.exitCode === null && child.signalCode === null;
+    },
+    onExit(listener) {
+      exits.add(listener);
+      return () => exits.delete(listener);
+    },
+    getLog() {
+      return log.snapshot();
+    },
+    onLog(listener) {
+      return log.onLine(listener);
+    },
   };
 }

@@ -34,7 +34,8 @@ const rendererIndex = path.join(here, '../renderer/index.html');
 const devServerUrl = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL'];
 
 /** Bundled engine resources: next to the executable when packaged, in the repository during development. */
-const resourcesDirectory = (): string => (app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'resources'));
+const resourcesDirectory = (): string =>
+  app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'resources');
 const iconPath = (): string => path.join(resourcesDirectory(), 'icon.ico');
 
 const preferencesFile = (): string => path.join(app.getPath('userData'), 'preferences.json');
@@ -76,8 +77,12 @@ function broadcast(state: ZapretState): void {
 
 /** Accept IPC only from the app's own main window and its main frame. */
 function trusted(event: IpcMainInvokeEvent): boolean {
-  return mainWindow !== null && !mainWindow.isDestroyed()
-    && event.sender === mainWindow.webContents && event.senderFrame === mainWindow.webContents.mainFrame;
+  return (
+    mainWindow !== null &&
+    !mainWindow.isDestroyed() &&
+    event.sender === mainWindow.webContents &&
+    event.senderFrame === mainWindow.webContents.mainFrame
+  );
 }
 
 function handle<T>(channel: string, fn: (event: IpcMainInvokeEvent, ...args: unknown[]) => T | Promise<T>): void {
@@ -92,14 +97,17 @@ function createOrchestrator(): ZapretOrchestrator {
   return new ZapretOrchestrator({
     inspect: inspectBundled,
     loadPlan,
-    strategies: report => (report.installation.root ? buildStrategies(report.installation.root, report.luaInitArgs, currentHostlists()) : []),
+    strategies: (report) =>
+      report.installation.root ? buildStrategies(report.installation.root, report.luaInitArgs, currentHostlists()) : [],
     probe: (signal, plan) => probeServices(signal, plan),
     engine,
     readPreferences: async () => {
       const { enabled, lastStrategy } = await store!.read();
       return { enabled, lastStrategy };
     },
-    writePreferences: async ({ enabled, lastStrategy }) => { await store!.update({ enabled, lastStrategy }); },
+    writePreferences: async ({ enabled, lastStrategy }) => {
+      await store!.update({ enabled, lastStrategy });
+    },
     onState: broadcast,
   });
 }
@@ -123,14 +131,17 @@ function createEngineProcessLazy(): EngineProcess {
       if (disposed) throw new Error('Управление движком уже завершено.');
       if (!inner) {
         const report = await inspectBundled();
-        if (!report.installation.root || report.luaInitArgs.length < 2) throw new Error('Встроенный комплект не прошёл локальную проверку.');
+        if (!report.installation.root || report.luaInitArgs.length < 2)
+          throw new Error('Встроенный комплект не прошёл локальную проверку.');
         inner = createEngineProcess(report.installation.root, report.luaInitArgs, currentHostlists);
         for (const listener of exits) unsubscribers.push(inner.onExit(listener));
         for (const listener of logListeners) unsubscribers.push(inner.onLog(listener));
       }
       await inner.start(id, signal);
     },
-    async stop() { await inner?.stop(); },
+    async stop() {
+      await inner?.stop();
+    },
     async dispose() {
       disposed = true;
       await inner?.dispose();
@@ -138,17 +149,25 @@ function createEngineProcessLazy(): EngineProcess {
       exits.clear();
       logListeners.clear();
     },
-    isRunning() { return inner?.isRunning() ?? false; },
+    isRunning() {
+      return inner?.isRunning() ?? false;
+    },
     onExit(listener) {
       exits.add(listener);
       if (inner) unsubscribers.push(inner.onExit(listener));
-      return () => { exits.delete(listener); };
+      return () => {
+        exits.delete(listener);
+      };
     },
-    getLog() { return inner?.getLog() ?? []; },
+    getLog() {
+      return inner?.getLog() ?? [];
+    },
     onLog(listener) {
       logListeners.add(listener);
       if (inner) unsubscribers.push(inner.onLog(listener));
-      return () => { logListeners.delete(listener); };
+      return () => {
+        logListeners.delete(listener);
+      };
     },
   };
 }
@@ -163,13 +182,18 @@ function registerIpc(): void {
   handle(Channel.restart, () => orchestrator!.restart());
   handle(Channel.getSettings, async (): Promise<UserSettings> => (await store!.read()).settings);
   handle(Channel.updateSettings, (_event, settings) => updateSettings(settings));
-  handle(Channel.minimize, () => { mainWindow?.minimize(); });
+  handle(Channel.minimize, () => {
+    mainWindow?.minimize();
+  });
   handle(Channel.toggleMaximize, () => {
     if (!mainWindow) return false;
-    if (mainWindow.isMaximized()) mainWindow.unmaximize(); else mainWindow.maximize();
+    if (mainWindow.isMaximized()) mainWindow.unmaximize();
+    else mainWindow.maximize();
     return mainWindow.isMaximized();
   });
-  handle(Channel.close, () => { mainWindow?.close(); });
+  handle(Channel.close, () => {
+    mainWindow?.close();
+  });
 }
 
 function isAppUrl(url: string): boolean {
@@ -200,8 +224,12 @@ function createWindow(): BrowserWindow {
   window.once('ready-to-show', () => window.show());
   // The app is a single local page: no new windows, no navigation away from it.
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  window.webContents.on('will-navigate', (event, url) => { if (!isAppUrl(url)) event.preventDefault(); });
-  window.on('closed', () => { if (mainWindow === window) mainWindow = null; });
+  window.webContents.on('will-navigate', (event, url) => {
+    if (!isAppUrl(url)) event.preventDefault();
+  });
+  window.on('closed', () => {
+    if (mainWindow === window) mainWindow = null;
+  });
   if (devServerUrl) void window.loadURL(devServerUrl);
   else void window.loadFile(rendererIndex);
   return window;
@@ -217,7 +245,9 @@ function hardenSession(): void {
       callback({
         responseHeaders: {
           ...details.responseHeaders,
-          'Content-Security-Policy': ["default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"],
+          'Content-Security-Policy': [
+            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+          ],
         },
       });
     });
@@ -227,10 +257,16 @@ function hardenSession(): void {
 /** Stops the engine exactly once; safe to call from several quit paths. */
 function shutdownOnce(): Promise<void> {
   shutdown ??= (async () => {
-    try { await orchestrator?.close(); }
-    catch { /* fall through to the hard dispose below */ }
-    try { await engine?.dispose(); }
-    catch { /* nothing more can be done at exit */ }
+    try {
+      await orchestrator?.close();
+    } catch {
+      /* fall through to the hard dispose below */
+    }
+    try {
+      await engine?.dispose();
+    } catch {
+      /* nothing more can be done at exit */
+    }
   })();
   return shutdown;
 }
@@ -245,17 +281,21 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('web-contents-created', (_event, contents) => {
-    contents.on('will-attach-webview', event => event.preventDefault());
+    contents.on('will-attach-webview', (event) => event.preventDefault());
   });
 
-  app.on('before-quit', event => {
+  app.on('before-quit', (event) => {
     if (shutdown) return;
     // Finish stopping the engine before the process exits.
     event.preventDefault();
     void shutdownOnce().finally(() => app.quit());
   });
-  app.on('window-all-closed', () => { app.quit(); });
-  app.on('will-quit', () => { ipcMain.removeAllListeners(); });
+  app.on('window-all-closed', () => {
+    app.quit();
+  });
+  app.on('will-quit', () => {
+    ipcMain.removeAllListeners();
+  });
 
   void app.whenReady().then(() => {
     hardenSession();

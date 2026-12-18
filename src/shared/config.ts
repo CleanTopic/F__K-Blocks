@@ -40,11 +40,23 @@ export interface ProbeTarget {
 
 /** Subset of the Flowseal standard target list, with no redirects or user input. */
 export const PROBE_TARGETS: readonly ProbeTarget[] = [
-  { serviceId: 'discord', service: 'Discord', hostname: 'discord.com', primary: /<title[^>]*>\s*discord\b/i, decisive: true },
+  {
+    serviceId: 'discord',
+    service: 'Discord',
+    hostname: 'discord.com',
+    primary: /<title[^>]*>\s*discord\b/i,
+    decisive: true,
+  },
   { serviceId: 'discord', service: 'Discord Gateway', hostname: 'gateway.discord.gg' },
   { serviceId: 'discord', service: 'Discord CDN', hostname: 'cdn.discordapp.com' },
   { serviceId: 'discord', service: 'Discord Updates', hostname: 'updates.discord.com' },
-  { serviceId: 'youtube', service: 'YouTube', hostname: 'www.youtube.com', primary: /<title[^>]*>\s*youtube\b/i, decisive: true },
+  {
+    serviceId: 'youtube',
+    service: 'YouTube',
+    hostname: 'www.youtube.com',
+    primary: /<title[^>]*>\s*youtube\b/i,
+    decisive: true,
+  },
   { serviceId: 'youtube', service: 'YouTube Short', hostname: 'youtu.be' },
   { serviceId: 'youtube', service: 'YouTube Image', hostname: 'i.ytimg.com' },
   { serviceId: 'youtube', service: 'YouTube Video Redirect', hostname: 'redirector.googlevideo.com' },
@@ -59,8 +71,19 @@ export const TCP_PORTS = '443,2053,2083,2087,2096,8443';
 export const QUIC_PORTS = '443';
 export const DISCORD_VOICE_PORTS = '19294-19344,50000-50100';
 export const UDP_PORTS = `${QUIC_PORTS},${DISCORD_VOICE_PORTS}`;
-export const YOUTUBE_DOMAIN_LIST: readonly string[] = ['youtube.com', 'youtube-nocookie.com', 'youtu.be', 'googlevideo.com'];
-export const DISCORD_DOMAIN_LIST: readonly string[] = ['discord.com', 'discord.gg', 'discordapp.com', 'discordapp.net', 'discord.media'];
+export const YOUTUBE_DOMAIN_LIST: readonly string[] = [
+  'youtube.com',
+  'youtube-nocookie.com',
+  'youtu.be',
+  'googlevideo.com',
+];
+export const DISCORD_DOMAIN_LIST: readonly string[] = [
+  'discord.com',
+  'discord.gg',
+  'discordapp.com',
+  'discordapp.net',
+  'discord.media',
+];
 
 /** Built-in services: bypassed always, checked unless the user switches the check off. */
 export const BUILTIN_SERVICES = [

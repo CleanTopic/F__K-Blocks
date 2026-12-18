@@ -25,7 +25,9 @@ const api: ZapretApi = {
   onState(listener) {
     const wrapped = (_event: IpcRendererEvent, state: ZapretState) => listener(state);
     ipcRenderer.on(Channel.state, wrapped);
-    return () => { ipcRenderer.removeListener(Channel.state, wrapped); };
+    return () => {
+      ipcRenderer.removeListener(Channel.state, wrapped);
+    };
   },
   minimize: () => ipcRenderer.invoke(Channel.minimize),
   toggleMaximize: () => ipcRenderer.invoke(Channel.toggleMaximize),

@@ -3,7 +3,8 @@ import { ENGINE_LOG_TAIL_LINES, PROBE_CONCURRENCY, PROBE_TIMEOUT_MS, SELECTION_T
 import type { InspectionReport, ProbeReport, ZapretState } from '../shared/contracts';
 import type { ServicePlan } from '../shared/service-plan';
 
-export const NO_SERVICES_MESSAGE = 'Нет включённых сервисов для проверки. Включите хотя бы один сервис в разделе «Сервисы и исключения».';
+export const NO_SERVICES_MESSAGE =
+  'Нет включённых сервисов для проверки. Включите хотя бы один сервис в разделе «Сервисы и исключения».';
 
 /** Extra time for probing user services: each strategy probes them on top of the built-in targets. */
 export function customProbeBudgetMs(plan: Pick<ServicePlan, 'targets'>, strategyCount: number): number {
@@ -38,7 +39,15 @@ export interface OrchestratorDependencies {
   log?(message: string): void;
 }
 
-const initialState = (): ZapretState => ({ phase: 'off', enabled: false, detail: 'Ожидание запуска.', strategy: null, progress: null, report: null, results: [] });
+const initialState = (): ZapretState => ({
+  phase: 'off',
+  enabled: false,
+  detail: 'Ожидание запуска.',
+  strategy: null,
+  progress: null,
+  report: null,
+  results: [],
+});
 const abortError = () => Object.assign(new Error('Операция отменена.'), { name: 'AbortError' });
 
 /** Serializes all user and startup actions and owns the strategy/probe lifecycle. */
@@ -57,27 +66,57 @@ export class ZapretOrchestrator {
       // While a selection is running it notices the exit itself (start() rejects or isRunning() is false).
       // Without a running selection nobody else would leave the transient or running phase.
       if (phase === 'on' || ((phase === 'checking' || phase === 'testing') && !this.action)) {
-        this.publish({ ...this.state, phase: 'error', enabled: false, progress: null, strategy: null, detail: 'Движок неожиданно завершился. Повторите запуск.' });
+        this.publish({
+          ...this.state,
+          phase: 'error',
+          enabled: false,
+          progress: null,
+          strategy: null,
+          detail: 'Движок неожиданно завершился. Повторите запуск.',
+        });
       }
     });
   }
-  private log(message: string): void { (this.deps.log ?? ((text: string) => console.warn(`[orchestrator] ${text}`)))(message); }
+  private log(message: string): void {
+    (this.deps.log ?? ((text: string) => console.warn(`[orchestrator] ${text}`)))(message);
+  }
   private logEngineTail(): void {
     const lines = this.deps.engine.getLog?.().slice(-ENGINE_LOG_TAIL_LINES) ?? [];
     if (lines.length) this.log(`Последние строки журнала движка:\n${lines.join('\n')}`);
   }
-  getState(): ZapretState { return structuredClone(this.state); }
-  private publish(state: ZapretState): void { this.state = state; this.deps.onState?.(this.getState()); }
+  getState(): ZapretState {
+    return structuredClone(this.state);
+  }
+  private publish(state: ZapretState): void {
+    this.state = state;
+    this.deps.onState?.(this.getState());
+  }
   async initialize(): Promise<ZapretState> {
     this.preferences = await this.deps.readPreferences().catch(() => ({ enabled: true, lastStrategy: null }));
     const report = await this.deps.inspect().catch(() => null);
     if (!report || report.status === 'failed' || report.status === 'not-found') {
-      this.publish({ ...initialState(), phase: 'error', enabled: false, detail: 'Встроенный комплект не прошёл локальную проверку. Переустановите приложение.', report });
+      this.publish({
+        ...initialState(),
+        phase: 'error',
+        enabled: false,
+        detail: 'Встроенный комплект не прошёл локальную проверку. Переустановите приложение.',
+        report,
+      });
       return this.getState();
     }
-    this.publish({ ...initialState(), phase: 'checking', detail: 'Локальная проверка завершена. Проверяется доступность сервисов.', report });
+    this.publish({
+      ...initialState(),
+      phase: 'checking',
+      detail: 'Локальная проверка завершена. Проверяется доступность сервисов.',
+      report,
+    });
     if (this.preferences.enabled) return this.enable();
-    this.publish({ ...this.state, phase: 'off', enabled: false, detail: 'Автоматический запуск отключён в прошлой сессии.' });
+    this.publish({
+      ...this.state,
+      phase: 'off',
+      enabled: false,
+      detail: 'Автоматический запуск отключён в прошлой сессии.',
+    });
     return this.getState();
   }
   setEnabled(enabled: boolean): Promise<ZapretState> {
@@ -93,19 +132,29 @@ export class ZapretOrchestrator {
     if (this.action) return this.action;
     if (this.state.phase === 'on' && this.deps.engine.isRunning()) return Promise.resolve(this.getState());
     if (this.shuttingDown) return Promise.resolve(this.getState());
-    const action = this.runSelection().finally(() => { if (this.action === action) this.action = null; });
+    const action = this.runSelection().finally(() => {
+      if (this.action === action) this.action = null;
+    });
     this.action = action;
     return action;
   }
   private async runSelection(): Promise<ZapretState> {
-    const controller = new AbortController(); this.controller = controller;
+    const controller = new AbortController();
+    this.controller = controller;
     const baseTimeout = this.deps.timeoutMs ?? SELECTION_TIMEOUT_MS;
     let timer = setTimeout(() => controller.abort(), baseTimeout);
     let active = false;
     try {
       const report = await this.deps.inspect();
-      if (report.status === 'failed' || report.status === 'not-found' || report.luaInitArgs.length < 2) throw new Error('Встроенный комплект не прошёл локальную проверку.');
-      this.publish({ ...this.state, phase: 'checking', enabled: false, report, detail: 'Проверяем готовность встроенного комплекта.' });
+      if (report.status === 'failed' || report.status === 'not-found' || report.luaInitArgs.length < 2)
+        throw new Error('Встроенный комплект не прошёл локальную проверку.');
+      this.publish({
+        ...this.state,
+        phase: 'checking',
+        enabled: false,
+        report,
+        detail: 'Проверяем готовность встроенного комплекта.',
+      });
       const plan = await this.deps.loadPlan();
       if (!plan.checked.length) throw new Error(NO_SERVICES_MESSAGE);
       const checkedNames = plan.checked.map((service) => service.name).join(', ');
@@ -114,12 +163,23 @@ export class ZapretOrchestrator {
       clearTimeout(timer);
       timer = setTimeout(() => controller.abort(), baseTimeout + customProbeBudgetMs(plan, strategies.length));
       const ordered = [...strategies];
-      if (this.preferences.lastStrategy) ordered.sort((a, b) => Number(b.id === this.preferences.lastStrategy) - Number(a.id === this.preferences.lastStrategy));
+      if (this.preferences.lastStrategy)
+        ordered.sort(
+          (a, b) => Number(b.id === this.preferences.lastStrategy) - Number(a.id === this.preferences.lastStrategy),
+        );
       let lastReport: ProbeReport | null = null;
       for (let index = 0; index < ordered.length; index++) {
         if (controller.signal.aborted) throw abortError();
         const strategy = ordered[index];
-        this.publish({ ...this.state, phase: 'testing', enabled: false, strategy: strategy.name, progress: { current: index + 1, total: ordered.length }, detail: `Проверяем стратегию ${index + 1} из ${ordered.length}.`, results: [] });
+        this.publish({
+          ...this.state,
+          phase: 'testing',
+          enabled: false,
+          strategy: strategy.name,
+          progress: { current: index + 1, total: ordered.length },
+          detail: `Проверяем стратегию ${index + 1} из ${ordered.length}.`,
+          results: [],
+        });
         try {
           await this.deps.engine.start(strategy.id, controller.signal);
           active = true;
@@ -128,28 +188,59 @@ export class ZapretOrchestrator {
           this.publish({ ...this.state, results: lastReport.results });
           if (controller.signal.aborted) throw abortError();
           if (!(lastReport.ok && this.deps.engine.isRunning())) {
-            this.log(`Стратегия «${strategy.name}» не подтверждена: ${this.deps.engine.isRunning() ? lastReport.summary : 'процесс движка завершился во время проверки.'}`);
+            this.log(
+              `Стратегия «${strategy.name}» не подтверждена: ${this.deps.engine.isRunning() ? lastReport.summary : 'процесс движка завершился во время проверки.'}`,
+            );
             this.logEngineTail();
           } else {
             this.preferences = { enabled: true, lastStrategy: strategy.id };
             await this.deps.writePreferences(this.preferences);
-            this.publish({ ...this.state, phase: 'on', enabled: true, detail: lastReport.summary, strategy: strategy.name, progress: null, results: lastReport.results });
+            this.publish({
+              ...this.state,
+              phase: 'on',
+              enabled: true,
+              detail: lastReport.summary,
+              strategy: strategy.name,
+              progress: null,
+              results: lastReport.results,
+            });
             return this.getState();
           }
         } catch (error) {
           if (controller.signal.aborted || (error as Error)?.name === 'AbortError') throw abortError();
           // A strategy that cannot be confirmed is stopped before trying the next one.
-          this.log(`Стратегия «${strategy.name}» не запущена: ${error instanceof Error ? error.message : String(error)}`);
+          this.log(
+            `Стратегия «${strategy.name}» не запущена: ${error instanceof Error ? error.message : String(error)}`,
+          );
           this.logEngineTail();
         }
-        if (active) { await this.deps.engine.stop(); active = false; }
+        if (active) {
+          await this.deps.engine.stop();
+          active = false;
+        }
       }
-      throw new Error(lastReport?.offline ? 'Сеть недоступна: ни один сервис не подтвердил соединение.' : `Доступность сервисов (${checkedNames}) не подтверждена ни одной стратегией.`);
+      throw new Error(
+        lastReport?.offline
+          ? 'Сеть недоступна: ни один сервис не подтвердил соединение.'
+          : `Доступность сервисов (${checkedNames}) не подтверждена ни одной стратегией.`,
+      );
     } catch (error) {
       if (active || this.deps.engine.isRunning()) await this.deps.engine.stop().catch(() => undefined);
       const cancelled = controller.signal.aborted || (error as Error)?.name === 'AbortError';
-      if (!cancelled) this.log(`Подбор стратегии завершился ошибкой: ${error instanceof Error ? error.message : String(error)}`);
-      this.publish({ ...this.state, phase: cancelled ? 'off' : 'error', enabled: false, progress: null, detail: cancelled ? 'Подбор отменён. Движок остановлен.' : (error instanceof Error ? error.message : 'Не удалось включить защиту.'), strategy: null });
+      if (!cancelled)
+        this.log(`Подбор стратегии завершился ошибкой: ${error instanceof Error ? error.message : String(error)}`);
+      this.publish({
+        ...this.state,
+        phase: cancelled ? 'off' : 'error',
+        enabled: false,
+        progress: null,
+        detail: cancelled
+          ? 'Подбор отменён. Движок остановлен.'
+          : error instanceof Error
+            ? error.message
+            : 'Не удалось включить защиту.',
+        strategy: null,
+      });
       return this.getState();
     } finally {
       clearTimeout(timer);
@@ -165,22 +256,30 @@ export class ZapretOrchestrator {
   }
   private async finishDisable(persist: boolean): Promise<ZapretState> {
     if (this.state.phase === 'off' && !this.deps.engine.isRunning()) {
-      if (persist) { this.preferences = { ...this.preferences, enabled: false }; await this.deps.writePreferences(this.preferences).catch(() => undefined); }
+      if (persist) {
+        this.preferences = { ...this.preferences, enabled: false };
+        await this.deps.writePreferences(this.preferences).catch(() => undefined);
+      }
       return this.getState();
     }
     this.shuttingDown = true;
     this.publish({ ...this.state, phase: 'stopping', enabled: false, detail: 'Останавливаем встроенный процесс.' });
     this.controller?.abort();
-    try { await this.deps.engine.stop(); }
-    finally {
-      if (persist) { this.preferences = { ...this.preferences, enabled: false }; await this.deps.writePreferences(this.preferences).catch(() => undefined); }
+    try {
+      await this.deps.engine.stop();
+    } finally {
+      if (persist) {
+        this.preferences = { ...this.preferences, enabled: false };
+        await this.deps.writePreferences(this.preferences).catch(() => undefined);
+      }
       this.shuttingDown = false;
       this.publish({ ...this.state, phase: 'off', enabled: false, progress: null, detail: 'Защита выключена.' });
     }
     return this.getState();
   }
   async close(): Promise<void> {
-    this.shuttingDown = true; this.controller?.abort();
+    this.shuttingDown = true;
+    this.controller?.abort();
     if (this.action) await this.action.catch(() => undefined);
     await this.deps.engine.dispose();
     this.removeExitListener();

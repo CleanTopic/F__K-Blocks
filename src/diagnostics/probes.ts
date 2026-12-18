@@ -27,7 +27,10 @@ function abortError(): Error {
 /** Exported for tests. */
 export function httpProbe(job: Job, signal: AbortSignal): Promise<Outcome> {
   return new Promise((resolve, reject) => {
-    if (signal.aborted) { reject(abortError()); return; }
+    if (signal.aborted) {
+      reject(abortError());
+      return;
+    }
     let finished = false;
     const done = (outcome: Outcome) => {
       if (finished) return;
@@ -57,47 +60,69 @@ export function httpProbe(job: Job, signal: AbortSignal): Promise<Outcome> {
     }
     const requestPath = custom && /^\/[\x21-\x7e]*$/.test(job.target.path ?? '') ? job.target.path! : '/';
     const transport = plain ? http : https;
-    const request = transport.request({
-      hostname: job.target.hostname, port: plain ? 80 : 443, path: requestPath, method: 'GET', agent: false,
-      ...(plain ? {} : { minVersion: version, maxVersion: version }),
-      headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'text/html,*/*;q=0.1', 'Accept-Encoding': 'identity', Connection: 'close' },
-    }, (response) => {
-      const status = response.statusCode ?? 0;
-      if (custom) {
-        // Any HTTP answer proves the connection passes DPI; redirects and errors are the site's own business.
-        done(status >= 100 && status < 600
-          ? { ok: true, detail: `Сервер ответил (HTTP ${status}).` }
-          : { ok: false, detail: 'Сервер ответил без корректного статуса.' });
-        return;
-      }
-      if (status < 200 || status >= 300) {
-        const detail = status >= 400 && status < 600
-          ? `Ошибка HTTP ${status}. Сервис не подтвердил доступность.`
-          : `Неопределённо: HTTP ${status || 'без статуса'}, перенаправления не подтверждают доступность.`;
-        done({ ok: false, detail });
-        return;
-      }
-      if (!job.target.primary) {
-        done({ ok: true, detail: `Защищённое соединение, HTTP ${status}.` });
-        return;
-      }
-      const contentType = String(response.headers['content-type'] ?? '').toLowerCase();
-      if (!contentType.includes('text/html')) {
-        done({ ok: false, detail: `Неопределённо: HTTP ${status}, получен неожиданный тип содержимого.` });
-        return;
-      }
-      let html = '';
-      response.setEncoding('utf8');
-      response.on('data', (chunk: string) => {
-        html += chunk;
-        if (job.target.primary!.test(html)) done({ ok: true, detail: `HTTP ${status}, проверена сигнатура страницы.` });
-        else if (Buffer.byteLength(html) >= PROBE_MAX_BODY_BYTES) done({ ok: false, detail: 'Неопределённо: сигнатура страницы не найдена в начальном фрагменте ответа.' });
-      });
-      response.on('end', () => done({ ok: false, detail: 'Неопределённо: сигнатура страницы сервиса не найдена.' }));
-      response.on('error', () => done({ ok: false, detail: 'Ошибка чтения ответа сервиса.' }));
-    });
-    request.on('error', () => done({ ok: false, detail: 'Не удалось установить проверенное TLS-соединение или получить ответ.' }));
-    const timer = setTimeout(() => done({ ok: false, detail: 'Неопределённо: истекло время ожидания.' }), PROBE_TIMEOUT_MS);
+    const request = transport.request(
+      {
+        hostname: job.target.hostname,
+        port: plain ? 80 : 443,
+        path: requestPath,
+        method: 'GET',
+        agent: false,
+        ...(plain ? {} : { minVersion: version, maxVersion: version }),
+        headers: {
+          'User-Agent': 'Mozilla/5.0',
+          Accept: 'text/html,*/*;q=0.1',
+          'Accept-Encoding': 'identity',
+          Connection: 'close',
+        },
+      },
+      (response) => {
+        const status = response.statusCode ?? 0;
+        if (custom) {
+          // Any HTTP answer proves the connection passes DPI; redirects and errors are the site's own business.
+          done(
+            status >= 100 && status < 600
+              ? { ok: true, detail: `Сервер ответил (HTTP ${status}).` }
+              : { ok: false, detail: 'Сервер ответил без корректного статуса.' },
+          );
+          return;
+        }
+        if (status < 200 || status >= 300) {
+          const detail =
+            status >= 400 && status < 600
+              ? `Ошибка HTTP ${status}. Сервис не подтвердил доступность.`
+              : `Неопределённо: HTTP ${status || 'без статуса'}, перенаправления не подтверждают доступность.`;
+          done({ ok: false, detail });
+          return;
+        }
+        if (!job.target.primary) {
+          done({ ok: true, detail: `Защищённое соединение, HTTP ${status}.` });
+          return;
+        }
+        const contentType = String(response.headers['content-type'] ?? '').toLowerCase();
+        if (!contentType.includes('text/html')) {
+          done({ ok: false, detail: `Неопределённо: HTTP ${status}, получен неожиданный тип содержимого.` });
+          return;
+        }
+        let html = '';
+        response.setEncoding('utf8');
+        response.on('data', (chunk: string) => {
+          html += chunk;
+          if (job.target.primary!.test(html))
+            done({ ok: true, detail: `HTTP ${status}, проверена сигнатура страницы.` });
+          else if (Buffer.byteLength(html) >= PROBE_MAX_BODY_BYTES)
+            done({ ok: false, detail: 'Неопределённо: сигнатура страницы не найдена в начальном фрагменте ответа.' });
+        });
+        response.on('end', () => done({ ok: false, detail: 'Неопределённо: сигнатура страницы сервиса не найдена.' }));
+        response.on('error', () => done({ ok: false, detail: 'Ошибка чтения ответа сервиса.' }));
+      },
+    );
+    request.on('error', () =>
+      done({ ok: false, detail: 'Не удалось установить проверенное TLS-соединение или получить ответ.' }),
+    );
+    const timer = setTimeout(
+      () => done({ ok: false, detail: 'Неопределённо: истекло время ожидания.' }),
+      PROBE_TIMEOUT_MS,
+    );
     signal.addEventListener('abort', onAbort, { once: true });
     if (signal.aborted) onAbort();
     else request.end();
@@ -106,28 +131,48 @@ export function httpProbe(job: Job, signal: AbortSignal): Promise<Outcome> {
 
 function pingProbe(job: Job, signal: AbortSignal): Promise<Outcome> {
   return new Promise((resolve, reject) => {
-    if (signal.aborted) { reject(abortError()); return; }
+    if (signal.aborted) {
+      reject(abortError());
+      return;
+    }
     if (process.platform !== 'win32' || !process.env.SystemRoot) {
       resolve({ ok: false, detail: 'Неопределённо: проверка ping доступна только в Windows.' });
       return;
     }
     let cancelled = false;
     const ping = path.win32.join(process.env.SystemRoot, 'System32', 'PING.EXE');
-    const child = execFile(ping, ['-n', '1', '-w', String(PROBE_TIMEOUT_MS - 500), job.target.hostname],
-      { timeout: PROBE_TIMEOUT_MS, windowsHide: true, maxBuffer: 16 * 1024 }, (error, stdout) => {
+    const child = execFile(
+      ping,
+      ['-n', '1', '-w', String(PROBE_TIMEOUT_MS - 500), job.target.hostname],
+      { timeout: PROBE_TIMEOUT_MS, windowsHide: true, maxBuffer: 16 * 1024 },
+      (error, stdout) => {
         signal.removeEventListener('abort', onAbort);
-        if (cancelled) { reject(abortError()); return; }
-        resolve(error || !/\bTTL\s*[=:]\s*\d+/i.test(stdout) ? { ok: false, detail: 'Неопределённо: ping не ответил или недоступен.' } : { ok: true, detail: 'Получен ответ ping.' });
-      });
-    const onAbort = () => { cancelled = true; child.kill(); };
+        if (cancelled) {
+          reject(abortError());
+          return;
+        }
+        resolve(
+          error || !/\bTTL\s*[=:]\s*\d+/i.test(stdout)
+            ? { ok: false, detail: 'Неопределённо: ping не ответил или недоступен.' }
+            : { ok: true, detail: 'Получен ответ ping.' },
+        );
+      },
+    );
+    const onAbort = () => {
+      cancelled = true;
+      child.kill();
+    };
     signal.addEventListener('abort', onAbort, { once: true });
     if (signal.aborted) onAbort();
   });
 }
 
 function networkAdapterPresent(): boolean {
-  try { return Object.values(os.networkInterfaces()).some((entries) => entries?.some((entry) => !entry.internal)); }
-  catch { return true; } // Failure to enumerate interfaces is not evidence of being offline.
+  try {
+    return Object.values(os.networkInterfaces()).some((entries) => entries?.some((entry) => !entry.internal));
+  } catch {
+    return true;
+  } // Failure to enumerate interfaces is not evidence of being offline.
 }
 
 export interface ProbePlan {
@@ -139,7 +184,10 @@ export interface ProbePlan {
 /** Built-in default: Discord and YouTube with the fixed target list. */
 export const DEFAULT_PROBE_PLAN: ProbePlan = {
   targets: PROBE_TARGETS,
-  checked: [{ id: 'discord', name: 'Discord' }, { id: 'youtube', name: 'YouTube' }],
+  checked: [
+    { id: 'discord', name: 'Discord' },
+    { id: 'youtube', name: 'YouTube' },
+  ],
 };
 
 const jobsFor = (target: ProbeTarget): Job[] => {
@@ -166,15 +214,22 @@ export async function runServiceProbes(
       const job = jobs[index];
       const started = Date.now();
       let outcome: Outcome;
-      try { outcome = await transport(job, signal); }
-      catch (error) {
+      try {
+        outcome = await transport(job, signal);
+      } catch (error) {
         if (signal.aborted || (error as Error)?.name === 'AbortError') throw abortError();
         outcome = { ok: false, detail: 'Неопределённо: ошибка проверки.' };
       }
       if (signal.aborted) throw abortError();
       results[index] = {
-        serviceId: job.target.serviceId, service: job.target.service, decisive: job.target.decisive === true,
-        target: job.target.hostname, protocol: job.protocol, ok: outcome.ok, latencyMs: outcome.ok ? Date.now() - started : null, detail: outcome.detail,
+        serviceId: job.target.serviceId,
+        service: job.target.service,
+        decisive: job.target.decisive === true,
+        target: job.target.hostname,
+        protocol: job.protocol,
+        ok: outcome.ok,
+        latencyMs: outcome.ok ? Date.now() - started : null,
+        detail: outcome.detail,
       };
     }
     throw abortError();
@@ -186,7 +241,9 @@ export async function runServiceProbes(
   const isDecisive = (result: ProbeResult) => result.decisive && result.protocol === 'HTTP/1.1';
   const supplementary = results.filter((result) => !isDecisive(result));
   // An empty supplementary set must not divide by zero (NaN would leak into the UI).
-  const supplementaryShare = supplementary.length ? supplementary.filter((result) => result.ok).length / supplementary.length : 0;
+  const supplementaryShare = supplementary.length
+    ? supplementary.filter((result) => result.ok).length / supplementary.length
+    : 0;
   const decisiveShare = checkedIds.length ? available.length / checkedIds.length : 0;
   const score = Math.round(60 * decisiveShare + 40 * supplementaryShare);
   const offline = !adapterPresent() && !results.some((result) => result.ok);
@@ -195,15 +252,23 @@ export async function runServiceProbes(
     ok: allAvailable,
     score,
     offline,
-    summary: offline ? 'Сетевой интерфейс не обнаружен, ответы от контрольных адресов не получены.'
-      : !checkedIds.length ? 'Нет включённых сервисов для проверки.'
-      : allAvailable ? `Доступны все проверяемые сервисы: ${names}. Работа видео и голосовой связи отдельно не проверена.`
-      : `Доступность сервисов (${names}) полностью не подтверждена. Ошибки и ограничения указаны в результатах.`,
+    summary: offline
+      ? 'Сетевой интерфейс не обнаружен, ответы от контрольных адресов не получены.'
+      : !checkedIds.length
+        ? 'Нет включённых сервисов для проверки.'
+        : allAvailable
+          ? `Доступны все проверяемые сервисы: ${names}. Работа видео и голосовой связи отдельно не проверена.`
+          : `Доступность сервисов (${names}) полностью не подтверждена. Ошибки и ограничения указаны в результатах.`,
     results,
   };
 }
 
 /** Uses only the planned targets and system networking, without shell scripts or downloaded code. */
 export function probeServices(signal: AbortSignal, plan: ProbePlan = DEFAULT_PROBE_PLAN): Promise<ProbeReport> {
-  return runServiceProbes(signal, (job, abortSignal) => job.protocol === 'ping' ? pingProbe(job, abortSignal) : httpProbe(job, abortSignal), networkAdapterPresent, plan);
+  return runServiceProbes(
+    signal,
+    (job, abortSignal) => (job.protocol === 'ping' ? pingProbe(job, abortSignal) : httpProbe(job, abortSignal)),
+    networkAdapterPresent,
+    plan,
+  );
 }

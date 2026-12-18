@@ -12,32 +12,48 @@ describe('Flowseal-inspired service probes', () => {
   it('requires both primary services and limits parallelism', async () => {
     let active = 0;
     let peak = 0;
-    const report = await runServiceProbes(new AbortController().signal, async () => {
-      active++;
-      peak = Math.max(peak, active);
-      await new Promise((resolve) => setTimeout(resolve, 1));
-      active--;
-      return { ok: true, detail: 'fixture' };
-    }, () => true);
+    const report = await runServiceProbes(
+      new AbortController().signal,
+      async () => {
+        active++;
+        peak = Math.max(peak, active);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        active--;
+        return { ok: true, detail: 'fixture' };
+      },
+      () => true,
+    );
     expect(peak).toBeLessThanOrEqual(6);
     expect(report.ok).toBe(true);
     expect(report.score).toBe(100);
     expect(report.offline).toBe(false);
     expect(report.results).toHaveLength(42);
-    expect(new Set(report.results.map((result) => result.protocol))).toEqual(new Set(['HTTP/1.1', 'TLS 1.2', 'TLS 1.3', 'ping']));
+    expect(new Set(report.results.map((result) => result.protocol))).toEqual(
+      new Set(['HTTP/1.1', 'TLS 1.2', 'TLS 1.3', 'ping']),
+    );
   });
 
   it('keeps the score finite when there is nothing to probe', async () => {
-    const report = await runServiceProbes(new AbortController().signal, async () => ({ ok: true, detail: 'fixture' }), () => true, { targets: [], checked: [] });
+    const report = await runServiceProbes(
+      new AbortController().signal,
+      async () => ({ ok: true, detail: 'fixture' }),
+      () => true,
+      { targets: [], checked: [] },
+    );
     expect(report.score).toBe(0);
     expect(report.ok).toBe(false);
     expect(report.results).toHaveLength(0);
   });
 
   it('does not present a single reachable service as full success', async () => {
-    const report = await runServiceProbes(new AbortController().signal, async (job) => ({
-      ok: job.target.service === 'Discord', detail: 'fixture',
-    }), () => true);
+    const report = await runServiceProbes(
+      new AbortController().signal,
+      async (job) => ({
+        ok: job.target.service === 'Discord',
+        detail: 'fixture',
+      }),
+      () => true,
+    );
     expect(report.ok).toBe(false);
     expect(report.score).toBeGreaterThan(0);
     expect(report.score).toBeLessThan(100);
@@ -45,7 +61,9 @@ describe('Flowseal-inspired service probes', () => {
   });
 
   it('treats failures and unavailable control targets as inconclusive while adapter exists', async () => {
-    const failing = vi.fn(async () => { throw new Error('timeout'); });
+    const failing = vi.fn(async () => {
+      throw new Error('timeout');
+    });
     const report = await runServiceProbes(new AbortController().signal, failing, () => true);
     expect(report.ok).toBe(false);
     expect(report.offline).toBe(false);
@@ -57,9 +75,19 @@ describe('Flowseal-inspired service probes', () => {
   it('rejects on cancellation without scheduling the rest of the jobs', async () => {
     const controller = new AbortController();
     let aborted = 0;
-    const transport = vi.fn((_job: Parameters<Parameters<typeof runServiceProbes>[1]>[0], signal: AbortSignal) => new Promise<never>((_, reject) => {
-      signal.addEventListener('abort', () => { aborted++; reject(new DOMException('aborted', 'AbortError')); }, { once: true });
-    }));
+    const transport = vi.fn(
+      (_job: Parameters<Parameters<typeof runServiceProbes>[1]>[0], signal: AbortSignal) =>
+        new Promise<never>((_, reject) => {
+          signal.addEventListener(
+            'abort',
+            () => {
+              aborted++;
+              reject(new DOMException('aborted', 'AbortError'));
+            },
+            { once: true },
+          );
+        }),
+    );
     const promise = runServiceProbes(controller.signal, transport, () => true);
     controller.abort();
     await expect(promise).rejects.toMatchObject({ name: 'AbortError' });
@@ -71,7 +99,9 @@ describe('Flowseal-inspired service probes', () => {
     const controller = new AbortController();
     controller.abort();
     const transport = vi.fn(async () => ({ ok: true, detail: 'fixture' }));
-    await expect(runServiceProbes(controller.signal, transport, () => true)).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(runServiceProbes(controller.signal, transport, () => true)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
     expect(transport).not.toHaveBeenCalled();
   });
 });
@@ -84,9 +114,16 @@ describe('HTTP identity verification', () => {
   ])('assesses HTTP status %i and service identity', async (status, html, expected) => {
     const request = new EventEmitter() as EventEmitter & { end: () => void; destroy: () => void };
     request.destroy = vi.fn();
-    const mock = vi.spyOn(https, 'request').mockImplementation(((_options: unknown, callback: (response: unknown) => void) => {
+    const mock = vi.spyOn(https, 'request').mockImplementation(((
+      _options: unknown,
+      callback: (response: unknown) => void,
+    ) => {
       request.end = () => {
-        const response = new EventEmitter() as EventEmitter & { statusCode: number; headers: object; setEncoding: () => void };
+        const response = new EventEmitter() as EventEmitter & {
+          statusCode: number;
+          headers: object;
+          setEncoding: () => void;
+        };
         response.statusCode = status;
         response.headers = { 'content-type': 'text/html' };
         response.setEncoding = vi.fn();
@@ -96,16 +133,26 @@ describe('HTTP identity verification', () => {
       };
       return request;
     }) as typeof https.request);
-    try { expect((await probeServiceSmoke(new AbortController().signal)).ok).toBe(expected); }
-    finally { mock.mockRestore(); }
+    try {
+      expect((await probeServiceSmoke(new AbortController().signal)).ok).toBe(expected);
+    } finally {
+      mock.mockRestore();
+    }
   });
 
   it('rejects a 200 response from a captive portal', async () => {
     const request = new EventEmitter() as EventEmitter & { end: () => void; destroy: () => void };
     request.destroy = vi.fn();
-    const mock = vi.spyOn(https, 'request').mockImplementation(((_options: unknown, callback: (response: unknown) => void) => {
+    const mock = vi.spyOn(https, 'request').mockImplementation(((
+      _options: unknown,
+      callback: (response: unknown) => void,
+    ) => {
       request.end = () => {
-        const response = new EventEmitter() as EventEmitter & { statusCode: number; headers: object; setEncoding: () => void };
+        const response = new EventEmitter() as EventEmitter & {
+          statusCode: number;
+          headers: object;
+          setEncoding: () => void;
+        };
         response.statusCode = 200;
         response.headers = { 'content-type': 'text/html' };
         response.setEncoding = vi.fn();
@@ -117,7 +164,9 @@ describe('HTTP identity verification', () => {
     }) as typeof https.request);
     try {
       expect((await probeServiceSmoke(new AbortController().signal)).ok).toBe(false);
-    } finally { mock.mockRestore(); }
+    } finally {
+      mock.mockRestore();
+    }
   });
 
   it('destroys its own request when cancelled', async () => {
@@ -131,7 +180,9 @@ describe('HTTP identity verification', () => {
       controller.abort();
       await expect(promise).rejects.toMatchObject({ name: 'AbortError' });
       expect(request.destroy).toHaveBeenCalledOnce();
-    } finally { mock.mockRestore(); }
+    } finally {
+      mock.mockRestore();
+    }
   });
 
   it('returns an inconclusive result on timeout', async () => {
@@ -145,19 +196,34 @@ describe('HTTP identity verification', () => {
       await vi.advanceTimersByTimeAsync(3000);
       expect((await promise).detail).toContain('время ожидания');
       expect(request.destroy).toHaveBeenCalledOnce();
-    } finally { mock.mockRestore(); vi.useRealTimers(); }
+    } finally {
+      mock.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });
 
 describe('custom service probes', () => {
   const custom = (overrides = {}) => ({
-    target: { serviceId: 'svc-x', service: 'Steam', hostname: 'steampowered.com', decisive: true, reachOnly: true, scheme: 'https' as const, path: '/', ...overrides },
+    target: {
+      serviceId: 'svc-x',
+      service: 'Steam',
+      hostname: 'steampowered.com',
+      decisive: true,
+      reachOnly: true,
+      scheme: 'https' as const,
+      path: '/',
+      ...overrides,
+    },
     protocol: 'HTTP/1.1' as const,
   });
   function mockTransport(module: typeof https | typeof http, status: number) {
     const request = new EventEmitter() as EventEmitter & { end: () => void; destroy: () => void };
     request.destroy = vi.fn();
-    const spy = vi.spyOn(module, 'request').mockImplementation(((_options: unknown, callback: (response: unknown) => void) => {
+    const spy = vi.spyOn(module, 'request').mockImplementation(((
+      _options: unknown,
+      callback: (response: unknown) => void,
+    ) => {
       request.end = () => {
         const response = new EventEmitter() as EventEmitter & { statusCode: number; headers: object };
         response.statusCode = status;
@@ -171,8 +237,11 @@ describe('custom service probes', () => {
 
   it.each([200, 301, 403, 404])('counts any HTTP answer (%i) as reachable', async (status) => {
     const spy = mockTransport(https, status);
-    try { expect((await httpProbe(custom(), new AbortController().signal)).ok).toBe(true); }
-    finally { spy.mockRestore(); }
+    try {
+      expect((await httpProbe(custom(), new AbortController().signal)).ok).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('uses fixed ports: 443 for https and 80 for http, and passes the planned path', async () => {
@@ -180,27 +249,38 @@ describe('custom service probes', () => {
     try {
       await httpProbe(custom({ path: '/status?x=1' }), new AbortController().signal);
       expect(secure.mock.calls[0][0]).toMatchObject({ hostname: 'steampowered.com', port: 443, path: '/status?x=1' });
-    } finally { secure.mockRestore(); }
+    } finally {
+      secure.mockRestore();
+    }
     const plain = mockTransport(http, 200);
     try {
       await httpProbe(custom({ scheme: 'http' }), new AbortController().signal);
       expect(plain.mock.calls[0][0]).toMatchObject({ hostname: 'steampowered.com', port: 80 });
-    } finally { plain.mockRestore(); }
+    } finally {
+      plain.mockRestore();
+    }
   });
 
-  it.each(['steampowered.com/../x', 'Steam.com', '127.0.0.1', 'a b.com', 'a.com\r\nHost: evil'])('never contacts the invalid host %j', async (hostname) => {
-    const spy = mockTransport(https, 200);
-    try {
-      expect((await httpProbe(custom({ hostname }), new AbortController().signal)).ok).toBe(false);
-      expect(spy).not.toHaveBeenCalled();
-    } finally { spy.mockRestore(); }
-  });
+  it.each(['steampowered.com/../x', 'Steam.com', '127.0.0.1', 'a b.com', 'a.com\r\nHost: evil'])(
+    'never contacts the invalid host %j',
+    async (hostname) => {
+      const spy = mockTransport(https, 200);
+      try {
+        expect((await httpProbe(custom({ hostname }), new AbortController().signal)).ok).toBe(false);
+        expect(spy).not.toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
 
   it('falls back to "/" for an unsafe path', async () => {
     const spy = mockTransport(https, 200);
     try {
       await httpProbe(custom({ path: '/a b\r\nX: y' }), new AbortController().signal);
       expect(spy.mock.calls[0][0]).toMatchObject({ path: '/' });
-    } finally { spy.mockRestore(); }
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

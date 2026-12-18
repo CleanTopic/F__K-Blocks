@@ -15,17 +15,27 @@ export function isElevatedGroupsOutput(output: string): boolean {
 let cached: Promise<boolean> | undefined;
 
 /** Reports whether this process is elevated. Windows only; resolves false elsewhere or on any failure. */
-export function isProcessElevated(platform: NodeJS.Platform = process.platform, execFile: ExecFile = defaultExecFile): Promise<boolean> {
+export function isProcessElevated(
+  platform: NodeJS.Platform = process.platform,
+  execFile: ExecFile = defaultExecFile,
+): Promise<boolean> {
   if (platform !== 'win32') return Promise.resolve(false);
   if (execFile === defaultExecFile && cached) return cached;
-  const result = new Promise<boolean>(resolve => {
+  const result = new Promise<boolean>((resolve) => {
     try {
       // Fixed built-in command, no shell and no user-controlled arguments.
       const root = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
-      execFile(path.win32.join(root, 'System32', 'whoami.exe'), ['/groups', '/fo', 'csv', '/nh'], { windowsHide: true, encoding: 'utf8', timeout: 10_000 }, (error, stdout) => {
-        resolve(!error && isElevatedGroupsOutput(String(stdout)));
-      });
-    } catch { resolve(false); }
+      execFile(
+        path.win32.join(root, 'System32', 'whoami.exe'),
+        ['/groups', '/fo', 'csv', '/nh'],
+        { windowsHide: true, encoding: 'utf8', timeout: 10_000 },
+        (error, stdout) => {
+          resolve(!error && isElevatedGroupsOutput(String(stdout)));
+        },
+      );
+    } catch {
+      resolve(false);
+    }
   });
   if (execFile === defaultExecFile) cached = result;
   return result;

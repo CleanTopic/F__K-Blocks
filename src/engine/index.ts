@@ -7,14 +7,22 @@ export async function inspectBundledInstallation(resourcesDirectory: string): Pr
   const root = path.resolve(resourcesDirectory, 'zapret2');
   const executable = path.join(root, 'winws2.exe');
   let winws2Path: string | null = null;
-  try { if ((await stat(executable)).isFile()) winws2Path = executable; } catch { /* reported by diagnostics */ }
+  try {
+    if ((await stat(executable)).isFile()) winws2Path = executable;
+  } catch {
+    /* reported by diagnostics */
+  }
   let luaFiles: string[] = [];
   try {
     const directory = path.join(root, 'lua');
     const entries = await readdir(directory, { withFileTypes: true });
-    luaFiles = entries.filter(entry => entry.isFile() && /\.lua(?:\.gz)?$/i.test(entry.name))
-      .map(entry => path.join(directory, entry.name)).sort();
-  } catch { /* reported by diagnostics */ }
+    luaFiles = entries
+      .filter((entry) => entry.isFile() && /\.lua(?:\.gz)?$/i.test(entry.name))
+      .map((entry) => path.join(directory, entry.name))
+      .sort();
+  } catch {
+    /* reported by diagnostics */
+  }
   return { root, winws2Path, luaFiles, source: 'bundled' };
 }
 
@@ -26,6 +34,8 @@ export function buildLuaInitArgs(installation: Installation): string[] {
     const key = name.replace(/\.gz$/, '');
     if (!files.has(key) || name === key) files.set(key, file);
   }
-  return ['zapret-lib.lua', 'zapret-antidpi.lua'].map(name => files.get(name))
-    .filter((file): file is string => Boolean(file)).map(file => `--lua-init=@${file}`);
+  return ['zapret-lib.lua', 'zapret-antidpi.lua']
+    .map((name) => files.get(name))
+    .filter((file): file is string => Boolean(file))
+    .map((file) => `--lua-init=@${file}`);
 }

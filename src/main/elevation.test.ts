@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { isElevatedGroupsOutput, isProcessElevated } from './elevation';
 
-const high = '"Mandatory Label\\High Mandatory Level","Label","S-1-16-12288","Mandatory group, Enabled by default, Enabled group"\n"BUILTIN\\Administrators","Alias","S-1-5-32-544","Group used for deny only"';
-const medium = '"BUILTIN\\Administrators","Alias","S-1-5-32-544","Group used for deny only"\n"Mandatory Label\\Medium Mandatory Level","Label","S-1-16-8192","Mandatory group"';
+const high =
+  '"Mandatory Label\\High Mandatory Level","Label","S-1-16-12288","Mandatory group, Enabled by default, Enabled group"\n"BUILTIN\\Administrators","Alias","S-1-5-32-544","Group used for deny only"';
+const medium =
+  '"BUILTIN\\Administrators","Alias","S-1-5-32-544","Group used for deny only"\n"Mandatory Label\\Medium Mandatory Level","Label","S-1-16-8192","Mandatory group"';
 
 describe('elevation detection', () => {
   it('uses the integrity level, not mere Administrators membership', () => {
@@ -18,14 +20,20 @@ describe('elevation detection', () => {
     expect(exec).not.toHaveBeenCalled();
   });
   it('runs a fixed whoami without a shell and fails closed on errors', async () => {
-    const ok = vi.fn((_f: string, _a: string[], _o: object, cb: (e: Error | null, out: string) => void) => cb(null, high));
+    const ok = vi.fn((_f: string, _a: string[], _o: object, cb: (e: Error | null, out: string) => void) =>
+      cb(null, high),
+    );
     await expect(isProcessElevated('win32', ok as never)).resolves.toBe(true);
     expect(ok.mock.calls[0][0]).toMatch(/whoami\.exe$/i);
     expect(ok.mock.calls[0][1]).toEqual(['/groups', '/fo', 'csv', '/nh']);
     expect(ok.mock.calls[0][2]).not.toHaveProperty('shell');
-    const fail = vi.fn((_f: string, _a: string[], _o: object, cb: (e: Error | null, out: string) => void) => cb(new Error('x'), high));
+    const fail = vi.fn((_f: string, _a: string[], _o: object, cb: (e: Error | null, out: string) => void) =>
+      cb(new Error('x'), high),
+    );
     await expect(isProcessElevated('win32', fail as never)).resolves.toBe(false);
-    const thrown = vi.fn(() => { throw new Error('spawn'); });
+    const thrown = vi.fn(() => {
+      throw new Error('spawn');
+    });
     await expect(isProcessElevated('win32', thrown as never)).resolves.toBe(false);
   });
 });
