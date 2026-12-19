@@ -3,7 +3,8 @@ $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $pkg = Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | ConvertFrom-Json
 $version = [string]$pkg.version
-if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a numeric major.minor.patch version in package.json.' }
+# Release (X.Y.Z) or pre-release (X.Y.Z-beta.N, X.Y.Z-rc.N); scripts/release-tag.cjs has the same rule for tags.
+if ($version -notmatch '^\d+\.\d+\.\d+(-(beta|rc)\.[1-9]\d*)?$') { throw 'Expected X.Y.Z, X.Y.Z-beta.N or X.Y.Z-rc.N as the version in package.json.' }
 $releaseName = "F__K Blocks-$version-win-x64"
 $destination = Join-Path $root (Join-Path 'release' $releaseName)
 $electron = Join-Path $root 'node_modules\electron\dist'

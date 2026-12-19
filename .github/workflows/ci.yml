@@ -5,8 +5,9 @@
 #                    lint and format:check run too and block the job on failure.
 #   package-windows  windows-latest. Portable Windows x64 build via scripts/package-windows.ps1.
 #                    Runs only on workflow_dispatch or on tags v*, after check passes.
-#   release          ubuntu-latest. On tags vX.Y.Z only (tags with a hyphen, i.e. pre-releases, are rejected in check): zips the portable build (+ .sha256) and publishes a GitHub Release
-#                    (what the in-app update check looks for). The only job with contents: write.
+#   release          ubuntu-latest. On tags vX.Y.Z, vX.Y.Z-beta.N and vX.Y.Z-rc.N (rules: scripts/release-tag.cjs): zips the portable
+#                    build (+ .sha256) and publishes a GitHub Release; -beta.N / -rc.N become a GitHub pre-release, which the
+#                    in-app update check ignores (it reads /releases/latest). The only job with contents: write.
 
 name: CI
 
@@ -45,13 +46,9 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Reject unsupported tags early
+      - name: Check the release tag early
         if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          if ! printf '%s' "${GITHUB_REF_NAME}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::Unsupported tag ${GITHUB_REF_NAME}: only vX.Y.Z tags are released (pre-releases such as -beta.1 are not supported yet)." >&2
-            exit 1
-          fi
+        run: node scripts/release-tag.cjs "${GITHUB_REF_NAME}"
 
       - name: Install dependencies
         run: npm ci
@@ -123,13 +120,8 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Check that the tag matches package.json
-        run: |
-          case "${GITHUB_REF_NAME}" in *-*) echo "::error::Unsupported tag ${GITHUB_REF_NAME}: only vX.Y.Z tags are released." >&2; exit 1 ;; esac
-          version="$(node -p "require('./package.json').version")"
-          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version ${version}. Bump the version (npm version X.Y.Z --no-git-tag-version), commit, and re-tag." >&2
-            exit 1
-          fi
+        id: tag
+        run: node scripts/release-tag.cjs "${GITHUB_REF_NAME}" | tee -a "$GITHUB_OUTPUT"
 
       - name: Download portable build
         uses: actions/download-artifact@v8
@@ -152,19 +144,29 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Prepare release notes
+        env:
+          PRERELEASE: ${{ steps.tag.outputs.prerelease }}
         run: |
           set -e
           sed -e "s|{{ASSET}}|${ZIP_NAME}|g" \
               -e "s|{{SHA256}}|${ZIP_SHA256}|g" \
               -e "s|{{REPO}}|${GITHUB_REPOSITORY}|g" \
               .github/release-notes.md > release-notes.md
+          if [ "${PRERELEASE}" = "true" ]; then
+            printf '> **Пре-релиз.** Тестовая сборка: может работать нестабильно. Приложение не предлагает её как обновление.\n\n' | cat - release-notes.md > release-notes.tmp
+            mv release-notes.tmp release-notes.md
+          fi
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ steps.tag.outputs.prerelease }}
         run: |
+          # Pre-releases (-beta.N, -rc.N) are marked as such and never become "latest".
+          flags=""
+          if [ "${PRERELEASE}" = "true" ]; then flags="--prerelease"; fi
           gh release create "${GITHUB_REF_NAME}" "${ZIP_NAME}" "${ZIP_NAME}.sha256" \
             --repo "${GITHUB_REPOSITORY}" \
             --title "F__K Blocks ${GITHUB_REF_NAME#v}" \
             --notes-file release-notes.md \
-            --generate-notes
+            --generate-notes ${flags}
