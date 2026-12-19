@@ -1,4 +1,4 @@
-import { spawn as defaultSpawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn as defaultSpawn, type ChildProcess } from 'node:child_process';
 import { access, realpath, lstat } from 'node:fs/promises';
 import { createConnection, createServer } from 'node:net';
 import path from 'node:path';
@@ -57,6 +57,11 @@ export interface EngineProcessOptions {
   logLines?: number;
   macos?: boolean;
   macProxyPort?: number;
+  /** Waits for a polite kill before force-killing, and for the force-kill to take effect (ms). */
+  stopTimeoutMs?: number;
+  forceTimeoutMs?: number;
+  /** Force-kills a process by pid (Windows: taskkill); injectable for tests. */
+  forceKill?: (pid: number | undefined) => Promise<void>;
   /** Expected SHA-256 of every engine file (relative path -> hex), checked right before each spawn. */
   integrity?: Readonly<Record<string, string>>;
   /** macOS: file recording the tpws pid so a leftover from a crashed run can be ended at the next start. */
@@ -83,32 +88,45 @@ export function createEngineProcessWith(
   let stopping: Promise<void> | null = null;
   const exits = new Set<(code: number | null) => void>();
   const log = new LogBuffer({ maxLines: options.logLines });
+  const stopTimeoutMs = options.stopTimeoutMs ?? 5000;
+  const forceTimeoutMs = options.forceTimeoutMs ?? 3000;
   const stopped = (): Error => new Error('Запуск движка отменён.');
 
+  const exited = (target: ChildProcess) => target.exitCode !== null || target.signalCode !== null;
+  const waitForExit = (target: ChildProcess, ms: number) =>
+    new Promise<boolean>((resolve) => {
+      if (exited(target)) return resolve(true);
+      const done = () => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      const timer = setTimeout(() => {
+        target.removeListener('exit', done);
+        resolve(exited(target));
+      }, ms);
+      target.once('exit', done);
+    });
+
+  /**
+   * Ends the child. The child stays tracked until it has really exited: after a polite kill that is ignored the
+   * process is force-killed, and only a process that still lives after that makes stop() fail (a later start()
+   * then refuses instead of launching a second engine next to the survivor).
+   */
   async function stop(): Promise<void> {
     if (stopping) return stopping;
     const process = child;
     if (!process) return;
     stopping = (async () => {
-      if (process.exitCode === null && process.signalCode === null) {
+      if (!exited(process)) {
         process.kill();
-        await new Promise<void>((resolve) => {
-          if (process.exitCode !== null || process.signalCode !== null) return resolve();
-          const done = () => {
-            clearTimeout(timer);
-            resolve();
-          };
-          const timer = setTimeout(() => {
-            if (options.macos && process.exitCode === null && process.signalCode === null) process.kill('SIGKILL');
-            process.removeListener('exit', done);
-            resolve();
-          }, 5000);
-          process.once('exit', done);
-        });
+        if (!(await waitForExit(process, stopTimeoutMs))) {
+          process.kill('SIGKILL');
+          await (options.forceKill ?? defaultForceKill)(process.pid).catch(() => undefined);
+          if (!(await waitForExit(process, forceTimeoutMs)))
+            throw new Error('Не удалось остановить процесс движка. Завершите его вручную в диспетчере задач.');
+        }
       }
-      if (child === process) {
-        child = null;
-      }
+      if (child === process) child = null;
     })().finally(() => {
       stopping = null;
     });
@@ -179,7 +197,9 @@ export function createEngineProcessWith(
             error ? reject(error) : resolve();
           };
           const abort = () => {
-            void stop().finally(() => finish(stopped()));
+            void stop()
+              .catch(() => undefined)
+              .finally(() => finish(stopped()));
           };
           signal.addEventListener('abort', abort, { once: true });
           try {
@@ -202,14 +222,19 @@ export function createEngineProcessWith(
             });
             process.once('spawn', () => {
               if (current !== generation || signal.aborted) {
-                void stop().finally(() => finish(stopped()));
+                void stop()
+                  .catch(() => undefined)
+                  .finally(() => finish(stopped()));
                 return;
               }
               if (options.macos) {
                 void waitForPort(macPort, signal, () => child === process).then(
                   () => finish(),
                   (error) => {
-                    if (!settled && child === process) void stop().finally(() => finish(error));
+                    if (!settled && child === process)
+                      void stop()
+                        .catch(() => undefined)
+                        .finally(() => finish(error));
                   },
                 );
               } else finish();
@@ -261,6 +286,15 @@ export function createEngineProcessWith(
       return log.onLine(listener);
     },
   };
+}
+
+/** `taskkill /PID <pid> /T /F` with fixed arguments (no shell); other systems are covered by SIGKILL already. */
+function defaultForceKill(pid: number | undefined): Promise<void> {
+  if (!pid || process.platform !== 'win32') return Promise.resolve();
+  const taskkill = path.join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32', 'taskkill.exe');
+  return new Promise((resolve) => {
+    execFile(taskkill, ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 5000 }, () => resolve());
+  });
 }
 
 function assertPortFree(port: number): Promise<void> {

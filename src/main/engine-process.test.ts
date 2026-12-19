@@ -32,8 +32,14 @@ class FakeChild extends EventEmitter {
   exitCode: number | null = null;
   signalCode: NodeJS.Signals | null = null;
   killed = false;
-  kill() {
+  ignoreKill = false;
+  signals: Array<NodeJS.Signals | undefined> = [];
+  pid = 4242;
+  kill(signal?: NodeJS.Signals) {
     this.killed = true;
+    this.signals.push(signal);
+    if (this.ignoreKill && signal !== 'SIGKILL') return true;
+    if (this.ignoreKill) queueMicrotask(() => this.exit(137));
     return true;
   }
   spawn() {
@@ -90,6 +96,48 @@ describe('engine integrity check', () => {
     const { engine, spawn } = harness(root, { integrity: { 'winws2.exe': sum('original') } });
     await expect(engine.start('mock-a', new AbortController().signal)).rejects.toThrow(/проверку целостности/);
     expect(spawn).not.toHaveBeenCalled();
+  });
+});
+
+describe('engine stop', () => {
+  async function running(options: Parameters<typeof createEngineProcessWith>[3] = {}) {
+    const h = harness(await fixture(), {
+      stopTimeoutMs: 10,
+      forceTimeoutMs: 10,
+      forceKill: async () => {},
+      ...options,
+    });
+    const started = h.engine.start('mock-a', new AbortController().signal);
+    await vi.waitFor(() => expect(h.children.length).toBe(1));
+    h.children[0].ignoreKill = true;
+    h.children[0].spawn();
+    await started;
+    return h;
+  }
+
+  it('force-kills a process that ignores the first kill, then allows a new start', async () => {
+    const h = await running();
+    await h.engine.stop();
+    expect(h.children[0].signals).toEqual([undefined, 'SIGKILL']);
+    expect(h.engine.isRunning()).toBe(false);
+    const again = h.engine.start('mock-a', new AbortController().signal);
+    await vi.waitFor(() => expect(h.children.length).toBe(2));
+    h.children[1].spawn();
+    await again;
+    expect(h.spawn).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps tracking a process that survives the force-kill and never starts a second one', async () => {
+    const forceKill = vi.fn(async () => {});
+    const h = await running({ forceKill });
+    h.children[0].kill = () => true; // survives everything
+    await expect(h.engine.stop()).rejects.toThrow(/Не удалось остановить/);
+    expect(forceKill).toHaveBeenCalledWith(4242);
+    expect(h.engine.isRunning()).toBe(true);
+    await expect(h.engine.start('mock-a', new AbortController().signal)).rejects.toThrow(/уже запущен/);
+    expect(h.spawn).toHaveBeenCalledTimes(1);
+    h.children[0].exit(0); // it finally dies: the engine is free again
+    expect(h.engine.isRunning()).toBe(false);
   });
 });
 
