@@ -6,12 +6,13 @@ import { appFileName } from '../../../shared/vpn';
 import { useVpn } from '../hooks/useVpn';
 import type { VpnHandle } from '../hooks/useVpn';
 import { strings } from '../strings';
+import { InstalledTiles } from './InstalledTiles';
 import { Switch } from './Switch';
 
 const t = strings.vpn;
 
 /** Screen "VPN": experimental switch, connection, profiles and the per-program lists. */
-export function VpnPanel() {
+export function VpnPanel({ sandbox = false }: { sandbox?: boolean }) {
   const { state, loading, error, reload, run } = useVpn();
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -58,6 +59,99 @@ export function VpnPanel() {
           ? t.needsProfile
           : null;
   const awg = active?.kind === 'awg';
+
+  if (sandbox) {
+    return (
+      <div className="services-screen vpn-screen">
+        <section className="block" aria-labelledby="sandbox-title">
+          <div className="section-head">
+            <h2 id="sandbox-title" tabIndex={-1}>
+              {strings.sidebar.navSandbox}
+            </h2>
+          </div>
+          <p className="section-hint">{t.sandboxHint}</p>
+          <p className="section-hint" role="status">
+            {t.phase[state.phase]}. {state.killSwitchActive ? t.killSwitchOn : t.killSwitchOff}
+          </p>
+          {!state.supported && <div className="notice notice-warning">{t.unsupported}</div>}
+          {message && (
+            <div className="form-errors" role="alert">
+              <p>{message}</p>
+            </div>
+          )}
+        </section>
+        <InstalledTiles
+          apps={state.settings.selectedApps}
+          busy={busy || connected || switching || !state.supported}
+          exec={exec}
+        />
+        <section className="block" aria-labelledby="vpn-mode-title">
+          <div className="section-head">
+            <h2 id="vpn-mode-title">{t.modeTitle}</h2>
+          </div>
+          <div className="vpn-controls" role="group" aria-label={t.modeLabel}>
+            {(['all', 'selected'] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                className={`btn${state.settings.routingMode === mode ? ' btn-primary' : ''}`}
+                aria-pressed={state.settings.routingMode === mode}
+                disabled={busy || state.killSwitchActive}
+                onClick={() => void exec((api) => api.setRoutingMode(mode))}
+              >
+                {mode === 'all' ? t.modeAll : t.modeSelected}
+              </button>
+            ))}
+          </div>
+          <p className="section-hint">{selectedMode ? t.modeSelectedHint : t.modeAllHint}</p>
+          <div className="vpn-controls">
+            <Switch
+              checked={selectedMode && state.settings.killSwitch}
+              disabled={!selectedMode || busy || state.killSwitchActive}
+              onChange={(checked) => void exec((api) => api.setKillSwitch(checked))}
+              label={t.killSwitchLabel}
+              ariaLabel={t.killSwitchAria}
+            />
+          </div>
+          <p className="section-hint">{selectedMode ? t.killSwitchHint : t.killSwitchNeedsSelected}</p>
+        </section>
+
+        {awg && (
+          <div className="notice notice-warning" role="status">
+            <p>{selectedMode ? t.awgSelected : t.awgNoRules}</p>
+          </div>
+        )}
+        {!selectedMode && (
+          <AppsSection
+            list="bypass"
+            title={t.bypassTitle}
+            hint={t.bypassHint}
+            apps={state.settings.bypassApps}
+            busy={busy}
+            exec={exec}
+          />
+        )}
+        <AppsSection
+          list="blocked"
+          title={t.blockedTitle}
+          hint={t.blockedHint}
+          apps={state.settings.blockedApps}
+          busy={busy}
+          exec={exec}
+          extra={
+            <div className="vpn-controls">
+              <Switch
+                checked={state.settings.blockWithFirewall}
+                onChange={(checked) => void exec((api) => api.setBlockWithFirewall(checked))}
+                label={t.firewallLabel}
+                ariaLabel={t.firewallAria}
+              />
+            </div>
+          }
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="services-screen vpn-screen">
@@ -118,7 +212,7 @@ export function VpnPanel() {
                 type="button"
                 className="btn"
                 disabled={busy}
-                onClick={() => void exec((api) => api.disconnect())}
+                onClick={() => void exec((api) => api.disconnect(true))}
               >
                 {t.unblock}
               </button>
@@ -136,81 +230,6 @@ export function VpnPanel() {
       </section>
 
       <ProfilesSection state={state} busy={busy} exec={exec} />
-
-      <section className="block" aria-labelledby="vpn-mode-title">
-        <div className="section-head">
-          <h2 id="vpn-mode-title">{t.modeTitle}</h2>
-        </div>
-        <div className="vpn-controls" role="group" aria-label={t.modeLabel}>
-          {(['all', 'selected'] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              className={`btn${state.settings.routingMode === mode ? ' btn-primary' : ''}`}
-              aria-pressed={state.settings.routingMode === mode}
-              disabled={busy}
-              onClick={() => void exec((api) => api.setRoutingMode(mode))}
-            >
-              {mode === 'all' ? t.modeAll : t.modeSelected}
-            </button>
-          ))}
-        </div>
-        <p className="section-hint">{selectedMode ? t.modeSelectedHint : t.modeAllHint}</p>
-        {selectedMode && (
-          <div className="vpn-controls">
-            <Switch
-              checked={state.settings.killSwitch}
-              onChange={(checked) => void exec((api) => api.setKillSwitch(checked))}
-              label={t.killSwitchLabel}
-              ariaLabel={t.killSwitchAria}
-            />
-          </div>
-        )}
-        {selectedMode && <p className="section-hint">{t.killSwitchHint}</p>}
-      </section>
-
-      {awg && (
-        <div className="notice notice-warning" role="status">
-          <p>{selectedMode ? t.awgSelected : t.awgNoRules}</p>
-        </div>
-      )}
-      {selectedMode ? (
-        <AppsSection
-          list="selected"
-          title={t.selectedTitle}
-          hint={state.settings.selectedApps.length ? t.selectedHint : `${t.selectedHint} ${t.selectedEmpty}`}
-          apps={state.settings.selectedApps}
-          busy={busy}
-          exec={exec}
-        />
-      ) : (
-        <AppsSection
-          list="bypass"
-          title={t.bypassTitle}
-          hint={t.bypassHint}
-          apps={state.settings.bypassApps}
-          busy={busy}
-          exec={exec}
-        />
-      )}
-      <AppsSection
-        list="blocked"
-        title={t.blockedTitle}
-        hint={t.blockedHint}
-        apps={state.settings.blockedApps}
-        busy={busy}
-        exec={exec}
-        extra={
-          <div className="vpn-controls">
-            <Switch
-              checked={state.settings.blockWithFirewall}
-              onChange={(checked) => void exec((api) => api.setBlockWithFirewall(checked))}
-              label={t.firewallLabel}
-              ariaLabel={t.firewallAria}
-            />
-          </div>
-        }
-      />
     </div>
   );
 }
@@ -253,7 +272,7 @@ function ProfilesSection({ state, busy, exec }: SectionProps & { state: VpnState
             className="btn btn-small"
             aria-pressed={selected}
             aria-label={t.selectAria(profile.name)}
-            disabled={busy || selected || state.phase !== 'off'}
+            disabled={busy || selected || !['off', 'blocked', 'error'].includes(state.phase)}
             onClick={() => void exec((api) => api.selectProfile(profile.id))}
           >
             {selected ? t.selected : t.select}
@@ -262,7 +281,7 @@ function ProfilesSection({ state, busy, exec }: SectionProps & { state: VpnState
             type="button"
             className="btn btn-small btn-danger"
             aria-label={t.removeAria(profile.name)}
-            disabled={busy || (selected && state.phase !== 'off')}
+            disabled={busy || (selected && !['off', 'blocked', 'error'].includes(state.phase))}
             onClick={() => void exec((api) => api.removeProfile(profile.id))}
           >
             {t.remove}

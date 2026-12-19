@@ -3,6 +3,7 @@ import {
   APPLY_SCRIPT,
   buildKillSwitchPlan,
   CLEAR_SCRIPT,
+  CLOSE_SCRIPT,
   KILLSWITCH_GROUP,
   powerShellArgs,
   QUERY_SCRIPT,
@@ -75,7 +76,7 @@ describe('kill switch commands', () => {
   });
 
   it('runs PowerShell with fixed arguments: the script is only ever one encoded constant', () => {
-    for (const script of [APPLY_SCRIPT, CLEAR_SCRIPT, QUERY_SCRIPT]) {
+    for (const script of [APPLY_SCRIPT, CLEAR_SCRIPT, QUERY_SCRIPT, CLOSE_SCRIPT]) {
       const args = powerShellArgs(script);
       expect(args.slice(0, 5)).toEqual([
         '-NoProfile',
@@ -87,6 +88,24 @@ describe('kill switch commands', () => {
       expect(args).toHaveLength(6);
       expect(Buffer.from(args[5], 'base64').toString('utf16le')).toBe(script);
     }
+  });
+
+  it('only requests a graceful close of matching user windows, without changing rules', async () => {
+    const run = runner();
+    const killSwitch = new VpnKillSwitch(run);
+    await expect(killSwitch.requestClose(['*.exe'])).rejects.toThrow();
+    expect(run).not.toHaveBeenCalled();
+    const path = 'C:\\Apps\\$(calc).exe';
+    await killSwitch.requestClose([path, path.toUpperCase()]);
+    expect(run).toHaveBeenCalledWith(
+      CLOSE_SCRIPT,
+      expect.objectContaining({ programs: [path], self: process.execPath }),
+    );
+    expect(CLOSE_SCRIPT).toContain('CloseMainWindow()');
+    expect(CLOSE_SCRIPT).toContain('$targets.Contains($p.MainModule.FileName)');
+    expect(CLOSE_SCRIPT).toContain('$p.SessionId -ne $session');
+    expect(CLOSE_SCRIPT).toContain('$owner.Sid -ne $sid');
+    expect(CLOSE_SCRIPT).not.toMatch(/calc|Stop-Process|taskkill|\.Kill\(|NetFirewallRule/i);
   });
 
   it('creates rules for both address families before it removes the old ones, in one group', () => {

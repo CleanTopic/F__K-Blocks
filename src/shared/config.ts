@@ -47,7 +47,7 @@ export const ENGINE_LOG_TAIL_LINES = 20;
 /** Per-request timeout of one network probe. */
 export const PROBE_TIMEOUT_MS = 3000;
 /** Shortest timeout of the quick screen of a search candidate (see main/screen-timeout.ts). */
-export const PROBE_SCREEN_MIN_TIMEOUT_MS = 1800;
+export const PROBE_SCREEN_MIN_TIMEOUT_MS = 1200;
 /** Maximum number of probes running at the same time. */
 export const PROBE_CONCURRENCY = 6;
 /** Response body cap while looking for a page signature. */

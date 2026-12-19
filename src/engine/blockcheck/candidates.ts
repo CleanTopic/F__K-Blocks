@@ -15,7 +15,7 @@
  * is the same prefix followed by the rest of the core (the value subsets of params.ts) and then by the extended
  * candidates, which come from the complete blockcheck2 value lists.
  */
-import { BLOB_GOOGLE_QUIC, BLOB_GOOGLE_TLS } from '../blobs';
+import { BLOB_GOOGLE_QUIC, BLOB_GOOGLE_TLS } from '../blob-names';
 import { AUTO_STRATEGY_MAX_CANDIDATES } from '../../shared/config';
 import {
   ALL_AUTOTTL_DELTAS,

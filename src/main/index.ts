@@ -16,7 +16,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runDiagnostics } from '../diagnostics/index';
-import { probeExtra } from '../diagnostics/extra-probes';
 import { probeServices } from '../diagnostics/probes';
 import { inspectBundledInstallation } from '../engine/index';
 import { writeHostlists, type HostlistFiles } from '../engine/hostlists';
@@ -47,6 +46,7 @@ import { PreferencesStore } from './preferences-store';
 import { UpdateChecker } from './updates';
 import { isProcessElevated } from './elevation';
 import { createAwgBackend, createSingBoxBackend, runCommand } from './vpn-backends';
+import { installedAppCatalog, scanInstalledApps } from './installed-apps';
 import { VpnFirewall } from './vpn-firewall';
 import { powerShellArgs, VpnKillSwitch } from './vpn-killswitch';
 import { VpnManager } from './vpn-manager';
@@ -87,6 +87,8 @@ const VpnChannel = {
   importProfileFile: 'vpn:import-profile-file',
   removeProfile: 'vpn:remove-profile',
   selectProfile: 'vpn:select-profile',
+  listInstalledApps: 'vpn:list-installed-apps',
+  selectInstalledApp: 'vpn:select-installed-app',
   addApp: 'vpn:add-app',
   removeApp: 'vpn:remove-app',
   setBlockWithFirewall: 'vpn:set-block-with-firewall',
@@ -247,7 +249,6 @@ function createOrchestrator(): ZapretOrchestrator {
     probe: mac ? probeMac : probeServices,
     engine,
     autoCandidates: mac ? undefined : (protocol, mode) => generateCandidates({ protocol, mode }),
-    probeExtra: mac ? undefined : probeExtra,
     readPreferences: async () => {
       const { enabled, lastStrategy, generatedStrategy } = await store!.read();
       return { enabled, lastStrategy, generatedStrategy: mac ? null : generatedStrategy };
@@ -404,13 +405,23 @@ function registerVpnIpc(): void {
   handle(VpnChannel.importProfileFile, () => guard(() => vpn!.importProfileFile()));
   handle(VpnChannel.removeProfile, (_e, id) => guard(() => vpn!.removeProfile(text(id))));
   handle(VpnChannel.selectProfile, (_e, id) => guard(() => vpn!.selectProfile(text(id))));
+  const catalog = installedAppCatalog(() =>
+    scanInstalledApps(async (file) => (await app.getFileIcon(file, { size: 'small' })).toDataURL()),
+  );
+  handle(VpnChannel.listInstalledApps, () => catalog.list());
+  handle(VpnChannel.selectInstalledApp, (_e, file) =>
+    guard(async () => {
+      if (!catalog.accepts(file)) return { ok: false, message: 'Обновите список установленных программ.' };
+      return vpn!.addApp('selected', file);
+    }),
+  );
   handle(VpnChannel.addApp, (_e, list) => guard(() => vpn!.addApp(lists(list))));
   handle(VpnChannel.removeApp, (_e, list, appPath) => guard(() => vpn!.removeApp(lists(list), text(appPath))));
   handle(VpnChannel.setBlockWithFirewall, (_e, enabled) => guard(() => vpn!.setBlockWithFirewall(enabled === true)));
   handle(VpnChannel.setRoutingMode, (_e, mode) => guard(() => vpn!.setRoutingMode(mode as VpnRoutingMode)));
   handle(VpnChannel.setKillSwitch, (_e, enabled) => guard(() => vpn!.setKillSwitch(enabled === true)));
   handle(VpnChannel.connect, () => guard(() => vpn!.connect()));
-  handle(VpnChannel.disconnect, () => guard(() => vpn!.disconnect()));
+  handle(VpnChannel.disconnect, (_e, unblock) => guard(() => vpn!.disconnect(unblock === true)));
 }
 
 function registerIpc(): void {

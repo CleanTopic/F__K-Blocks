@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { DonateBlock } from './Sidebar';
+import { DonateBlock, Sidebar } from './Sidebar';
 
 describe('DonateBlock', () => {
   it('renders nothing when no link is configured', () => {
@@ -12,4 +12,15 @@ describe('DonateBlock', () => {
     expect(html).toContain('Boosty');
     expect(html).not.toContain('DonationAlerts');
   });
+});
+
+it('shows zapret, VPN and sandbox first and marks the active page', () => {
+  const html = renderToStaticMarkup(<Sidebar view="sandbox" onNavigate={() => {}} />);
+  expect([...html.matchAll(/<span>(.*?)<\/span>/g)].map((match) => match[1])).toEqual([
+    'zapret',
+    'VPN',
+    'sandbox',
+    'Сервисы и исключения',
+  ]);
+  expect(html).toMatch(/aria-current="page"[^]*?<span>sandbox<\/span>/);
 });

@@ -14,6 +14,7 @@ import { PhaseStatus } from './PhaseStatus';
 import { PowerButton } from './PowerButton';
 import { ProbeDetails } from './ProbeDetails';
 import { RestartBanner } from './RestartBanner';
+import { SearchPanel } from './SearchPanel';
 import { ServiceList } from './ServiceList';
 import { ServicesPanel } from './ServicesPanel';
 import { Sidebar } from './Sidebar';
@@ -37,7 +38,9 @@ export function App() {
   const [restartError, setRestartError] = useState<string | null>(null);
   const main = useRef<HTMLElement>(null);
   const [commandError, setCommandError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
+  const [pendingCommand, setPendingCommand] = useState<'start' | 'stop' | null>(null);
+  const pending = pendingCommand !== null;
+  const powerRequest = useRef(0);
   const [maximized, setMaximized] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
@@ -50,7 +53,7 @@ export function App() {
   const canCancel = checking || state.phase === 'on' || state.enabled;
   const stopping = state.phase === 'stopping';
   const p = strings.power;
-  const action = stopping ? p.stopping : checking ? p.cancelCheck : state.phase === 'on' ? p.turnOff : p.turnOn;
+  const action = stopping ? p.stopping : state.phase === 'on' ? p.turnOff : p.turnOn;
 
   const protectionActive = state.phase === 'on' || checking;
   // The restart offer only makes sense while protection runs; drop it otherwise (derived state).
@@ -126,16 +129,20 @@ export function App() {
 
   const togglePower = async () => {
     const api = window.zapret;
-    if (pending || stopping || !api?.setEnabled) return;
-    setPending(true);
+    // Starting resolves after the entire search. A cancellation supersedes its pending response.
+    if ((pending && !(checking && pendingCommand === 'start')) || stopping || !api?.setEnabled) return;
+    const request = ++powerRequest.current;
+    setPendingCommand(canCancel ? 'stop' : 'start');
     setCommandError(null);
     setSettingsChanged(false);
     try {
-      applyState(await api.setEnabled(!canCancel));
+      const next = await api.setEnabled(!canCancel);
+      if (request === powerRequest.current) applyState(next);
     } catch (error) {
-      setCommandError(error instanceof Error ? error.message : strings.errors.actionFailed);
+      if (request === powerRequest.current)
+        setCommandError(error instanceof Error ? error.message : strings.errors.actionFailed);
     } finally {
-      setPending(false);
+      if (request === powerRequest.current) setPendingCommand(null);
     }
   };
 
@@ -186,15 +193,24 @@ export function App() {
             )}
             {view === 'status' ? (
               <>
-                <section className={`control-panel ${state.phase}`} aria-labelledby="status-title">
-                  <PhaseStatus state={state} commandError={commandError} />
-                  <PowerButton
-                    action={action}
-                    pending={pending}
-                    disabled={pending || stopping}
-                    onClick={() => void togglePower()}
+                {checking ? (
+                  <SearchPanel
+                    state={state}
+                    error={commandError}
+                    cancelling={pendingCommand === 'stop'}
+                    onCancel={() => void togglePower()}
                   />
-                </section>
+                ) : (
+                  <section className={`control-panel ${state.phase}`} aria-labelledby="status-title">
+                    <PhaseStatus state={state} commandError={commandError} />
+                    <PowerButton
+                      action={action}
+                      pending={pending}
+                      disabled={pending || stopping}
+                      onClick={() => void togglePower()}
+                    />
+                  </section>
+                )}
                 {macPort && (
                   <section className="mac-proxy" aria-label={strings.mac.ariaLabel}>
                     <div>
@@ -257,8 +273,8 @@ export function App() {
                 <ServiceList results={state.results} settings={settingsHandle.settings ?? DEFAULT_SETTINGS} />
                 <ProbeDetails state={state} />
               </>
-            ) : view === 'vpn' ? (
-              <VpnPanel />
+            ) : view === 'vpn' || view === 'sandbox' ? (
+              <VpnPanel sandbox={view === 'sandbox'} />
             ) : (
               <ServicesPanel
                 settings={settingsHandle.settings}

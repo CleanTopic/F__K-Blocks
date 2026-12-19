@@ -20,8 +20,10 @@ describe('screenTimeoutMs', () => {
   });
 
   it('shortens the timeout on a fast network, but not below the minimum', () => {
-    expect(screenTimeoutMs([control(300), control(280), control(900)])).toBe(2000);
-    expect(screenTimeoutMs([control(50), control(60)])).toBe(1800);
+    expect(screenTimeoutMs([control(300), control(280), control(900)])).toBe(1400);
+    expect(screenTimeoutMs([control(50), control(60)])).toBe(1200);
+    expect(screenTimeoutMs([control(50)])).toBe(1800);
+    expect(screenTimeoutMs([control(50), control(700)])).toBe(2600);
   });
 
   it('keeps the regular timeout on a slow network and ignores other services', () => {

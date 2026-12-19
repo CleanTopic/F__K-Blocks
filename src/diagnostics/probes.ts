@@ -4,6 +4,7 @@ import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  CONTROL_SERVICE_ID,
   PROBE_CONCURRENCY,
   PROBE_MAX_BODY_BYTES,
   PROBE_TARGETS,
@@ -24,6 +25,8 @@ type Transport = (job: Job, signal: AbortSignal, timeoutMs: number) => Promise<O
 export interface ProbeOptions {
   /** Per-request timeout; defaults to PROBE_TIMEOUT_MS. */
   timeoutMs?: number;
+  /** Measure control hosts once during the no-engine baseline. */
+  includeControls?: boolean;
   /** Stop the remaining requests as soon as one decisive request fails (the verdict can no longer become "ok"). */
   failFast?: boolean;
 }
@@ -47,6 +50,7 @@ export function httpProbe(job: Job, signal: AbortSignal, timeoutMs: number = PRO
     }
     let finished = false;
     let address = '';
+    let stage = 'DNS';
     /** The failure reason that matters for a log: the address the name resolved to and what the socket reported. */
     const where = () => {
       if (!address) return '';
@@ -96,6 +100,7 @@ export function httpProbe(job: Job, signal: AbortSignal, timeoutMs: number = PRO
         },
       },
       (response) => {
+        stage = 'чтение ответа HTTP';
         const status = response.statusCode ?? 0;
         if (custom) {
           // Any HTTP answer proves the connection passes DPI; redirects and errors are the site's own business.
@@ -138,8 +143,19 @@ export function httpProbe(job: Job, signal: AbortSignal, timeoutMs: number = PRO
     );
     request.on('socket', (socket) => {
       socket.once('lookup', (error, ip) => {
-        if (!error && typeof ip === 'string') address = ip;
+        if (!error && typeof ip === 'string') {
+          address = ip;
+          stage = 'подключение TCP';
+        }
       });
+      socket.once('connect', () => {
+        address = socket.remoteAddress ?? address;
+        stage = plain ? 'заголовки HTTP' : 'рукопожатие TLS';
+      });
+      if (!plain)
+        socket.once('secureConnect', () => {
+          stage = 'заголовки HTTP';
+        });
     });
     request.on('error', (error: NodeJS.ErrnoException) =>
       done({
@@ -148,7 +164,7 @@ export function httpProbe(job: Job, signal: AbortSignal, timeoutMs: number = PRO
       }),
     );
     const timer = setTimeout(
-      () => done({ ok: false, detail: `Неопределённо: истекло время ожидания (${timeoutMs} мс).` }),
+      () => done({ ok: false, detail: `Неопределённо: истекло время ожидания (${timeoutMs} мс), этап — ${stage}.` }),
       timeoutMs,
     );
     signal.addEventListener('abort', onAbort, { once: true });
@@ -238,7 +254,11 @@ export async function runServiceProbes(
   const jobs: Job[] =
     mode === 'web'
       ? plan.targets
-          .filter((target) => target.decisive && !target.pingOnly)
+          .filter(
+            (target) =>
+              !target.pingOnly &&
+              (target.decisive || (options.includeControls && target.serviceId === CONTROL_SERVICE_ID)),
+          )
           .map((target) => ({ target, protocol: target.scheme === 'http' ? 'HTTP' : 'HTTPS' }))
       : plan.targets.flatMap(jobsFor);
   // Requests run under a local signal so a failed decisive request can cancel the others without being

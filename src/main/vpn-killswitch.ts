@@ -38,6 +38,20 @@ export interface KillSwitchPlan {
  * own addresses ("172.19.0.1", "10.8.0.2/32"); programs are validated again here because the result goes to PowerShell.
  */
 export function buildKillSwitchPlan(programs: readonly string[], tunnelAddresses: readonly string[]): KillSwitchPlan {
+  const checked = checkedPrograms(programs);
+  const own = (family: 4 | 6) =>
+    tunnelAddresses.filter((address) => familyOf(address) === family).map((address) => address.split('/')[0]);
+  return {
+    group: KILLSWITCH_GROUP,
+    programs: checked,
+    local4: complementRanges(own(4), 4),
+    remote4: complementRanges(LOCAL_ONLY[4], 4),
+    local6: complementRanges(own(6), 6),
+    remote6: complementRanges(LOCAL_ONLY[6], 6),
+  };
+}
+
+function checkedPrograms(programs: readonly string[]): string[] {
   const seen = new Set<string>();
   const checked: string[] = [];
   for (const program of programs) {
@@ -49,16 +63,7 @@ export function buildKillSwitchPlan(programs: readonly string[], tunnelAddresses
     }
   }
   if (!checked.length) throw new TypeError('Нет программ для блокировки.');
-  const own = (family: 4 | 6) =>
-    tunnelAddresses.filter((address) => familyOf(address) === family).map((address) => address.split('/')[0]);
-  return {
-    group: KILLSWITCH_GROUP,
-    programs: checked,
-    local4: complementRanges(own(4), 4),
-    remote4: complementRanges(LOCAL_ONLY[4], 4),
-    local6: complementRanges(own(6), 6),
-    remote6: complementRanges(LOCAL_ONLY[6], 6),
-  };
+  return checked;
 }
 
 // The scripts are constants: the plan reaches them as JSON in the FKB_KILLSWITCH environment variable, never as text.
@@ -83,8 +88,44 @@ export const QUERY_SCRIPT = `
 if (Get-NetFirewallRule -Group '${KILLSWITCH_GROUP}' -ErrorAction SilentlyContinue) { Write-Output 'present' } else { Write-Output 'absent' }
 `;
 
+interface CloseRequest {
+  programs: string[];
+  self: string;
+  resources: string;
+  droppedAt: number;
+}
+
+// Only ask interactive applications that were already running at the drop. They may refuse or prompt to save.
+export const CLOSE_SCRIPT = String.raw`
+$ErrorActionPreference = 'Stop'
+$c = $env:FKB_KILLSWITCH | ConvertFrom-Json
+$session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$cmp = [StringComparison]::OrdinalIgnoreCase
+$targets = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+foreach ($path in $c.programs) {
+  if ($path.Equals($c.self, $cmp) -or $path.StartsWith($c.resources + '\', $cmp)) { continue }
+  if ($path.StartsWith([Environment]::GetFolderPath('Windows') + '\', $cmp)) { continue }
+  [void]$targets.Add($path)
+}
+foreach ($p in (Get-Process)) {
+  try {
+    if ($p.SessionId -ne $session -or $p.Id -eq $PID) { continue }
+    if (!$targets.Contains($p.MainModule.FileName) -or $p.MainWindowHandle -eq [IntPtr]::Zero) { continue }
+    if (([DateTimeOffset]$p.StartTime).ToUnixTimeMilliseconds() -gt $c.droppedAt) { continue }
+    $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$($p.Id)"
+    $owner = Invoke-CimMethod -InputObject $proc -MethodName GetOwnerSid
+    if ($owner.Sid -ne $sid -or $p.HasExited) { continue }
+    [void]$p.CloseMainWindow()
+  } catch { continue }
+}
+`;
+
 /** Runs one of the scripts above; `data` goes to the script through the environment. */
-export type ScriptRunner = (script: string, data?: KillSwitchPlan) => Promise<{ code: number | null; output: string }>;
+export type ScriptRunner = (
+  script: string,
+  data?: KillSwitchPlan | CloseRequest,
+) => Promise<{ code: number | null; output: string }>;
 
 export function powerShellArgs(script: string): string[] {
   return [
@@ -100,6 +141,15 @@ export function powerShellArgs(script: string): string[] {
 /** Windows Firewall block rules for the programs that must only use the VPN. They persist until `clear()`. */
 export class VpnKillSwitch {
   constructor(private readonly run: ScriptRunner) {}
+
+  async requestClose(programs: readonly string[]): Promise<void> {
+    await this.run(CLOSE_SCRIPT, {
+      programs: checkedPrograms(programs),
+      self: process.execPath,
+      resources: process.resourcesPath,
+      droppedAt: Date.now(),
+    });
+  }
 
   async apply(programs: readonly string[], tunnelAddresses: readonly string[]): Promise<void> {
     const result = await this.run(APPLY_SCRIPT, buildKillSwitchPlan(programs, tunnelAddresses));

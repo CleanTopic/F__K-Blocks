@@ -918,10 +918,14 @@ h2[tabindex='-1']:focus:not(:focus-visible),
   transform: translateX(16px);
   background: var(--accent-ink);
 }
-.switch:hover .switch-text {
+.switch:disabled {
+  cursor: not-allowed;
+  color: var(--ink-3);
+}
+.switch:hover:not(:disabled) .switch-text {
   color: var(--ink);
 }
-.switch:active .switch-thumb {
+.switch:active:not(:disabled) .switch-thumb {
   width: 20px;
 }
 .switch[aria-checked='true']:active .switch-thumb {
@@ -1216,7 +1220,7 @@ h2[tabindex='-1']:focus:not(:focus-visible),
   .power-button {
     transition: none;
   }
-  .switch:active .switch-thumb {
+  .switch:active:not(:disabled) .switch-thumb {
     width: 16px;
   }
   .switch[aria-checked='true']:active .switch-thumb {

@@ -1,0 +1,70 @@
+.installed-programs .section-head,
+.installed-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+}
+.installed-search .field {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.installed-count,
+.installed-note,
+.installed-path {
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+.installed-count {
+  margin: var(--s-3) 0;
+}
+.installed-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(224px, 100%), 1fr));
+  gap: var(--s-2);
+  max-height: 360px;
+  overflow-y: auto;
+  padding: var(--s-1);
+  margin: calc(-1 * var(--s-1));
+}
+.installed-tile {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 18px;
+  align-items: center;
+  text-align: left;
+  gap: var(--s-1) var(--s-2);
+  padding: var(--s-3);
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  color: var(--ink);
+  cursor: pointer;
+}
+.installed-tile:hover:not(:disabled) {
+  background: var(--raised);
+}
+.installed-tile[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  color: var(--accent);
+}
+.installed-tile:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+.installed-name,
+.installed-path {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.installed-name {
+  font-weight: var(--fw-medium);
+}
+.installed-path {
+  grid-column: 1 / -1;
+  direction: rtl;
+  text-align: left;
+}
+.installed-note {
+  margin-top: var(--s-3);
+}

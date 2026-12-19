@@ -61,7 +61,7 @@ const flow = `(async () => {
   out.servicesAvailable = rows().length === 2 && rows().every((row) => row.includes('Доступен'));
   out.detailsListed = document.querySelectorAll('.probe').length === 2;
 
-  out.navStatusCurrent = document.querySelector('.nav-item[aria-current=page]')?.innerText.trim() === 'Состояние';
+  out.navStatusCurrent = document.querySelector('.nav-item[aria-current=page]')?.innerText.trim() === 'zapret';
   const [minimize, maximize, close] = document.querySelectorAll('.window-controls button');
   out.windowButtonsLabelled = [minimize, maximize, close].every((b) => b?.getAttribute('aria-label'));
   minimize.click(); maximize.click(); close.click();
@@ -158,11 +158,11 @@ const flow = `(async () => {
   out.noRestartForReset = !banner();
 
   // Back to the status screen: the disabled services are shown as not checked.
-  button('Состояние').click();
-  out.statusScreen = await waitFor(() => document.querySelector('h1')?.innerText === 'Состояние' && !!power());
+  button('zapret').click();
+  out.statusScreen = await waitFor(() => document.querySelector('h1')?.innerText === 'zapret' && !!power());
   out.protectionKept = await waitFor(() => text().includes('Включено'));
   out.disabledRows = rows().length === 2 && rows().every((row) => row.includes('Не проверяется'));
-  out.windowTitleBack = document.title === 'F__K Blocks · Состояние';
+  out.windowTitleBack = document.title === 'F__K Blocks · zapret';
 
   power().click();
   out.turnedOff = await waitFor(() => text().includes('Выключено'));
@@ -183,12 +183,16 @@ const flow = `(async () => {
   out.vpnProfileAdded = await waitFor(() => text().includes('Мой сервер') && text().includes('Reality · xtls-rprx-vision'));
   out.vpnSecretCleared = document.getElementById('vpn-import-text').value === '';
   out.vpnSelected = await waitFor(() => !!button('Выбрать профиль Мой сервер')?.disabled);
+  button('sandbox').click();
+  await waitFor(() => !!document.getElementById('sandbox-title'));
   const addButtons = () => [...document.querySelectorAll('button')].filter((b) => b.innerText.trim() === 'Добавить программу');
-  addButtons()[0].click();
-  out.vpnBypassAdded = await waitFor(() => text().includes('Game.exe') && text().includes('Games'));
   addButtons()[1].click();
+  out.vpnBypassAdded = await waitFor(() => text().includes('Game.exe') && text().includes('Games'));
+  addButtons()[2].click();
   out.vpnBlockedAdded = await waitFor(() => text().includes('Tracker.exe'));
   out.vpnRemoveLabelled = !!button('Убрать программу Tracker.exe из списка');
+  button('VPN').click();
+  await waitFor(() => !!document.getElementById('vpn-status-title'));
   out.vpnConnectEnabled = button('Подключить')?.disabled === false;
   button('Подключить').click();
   out.vpnConnected = await waitFor(() => text().includes('VPN включён') && !!button('Отключить'));
@@ -197,20 +201,26 @@ const flow = `(async () => {
   out.vpnDisconnected = await waitFor(() => text().includes('VPN выключен') && !!button('Подключить'));
 
   // Routing mode: "only the selected programs", the kill switch (armed by default) and the blocked state.
-  const killSwitchSwitch = () => document.querySelector('[role=switch][aria-label="Не выпускать выбранные программы в сеть без VPN"]');
-  out.vpnModeAllDefault = button('Весь трафик')?.getAttribute('aria-pressed') === 'true' && !killSwitchSwitch() && text().includes('Мимо VPN');
+  button('sandbox').click();
+  await waitFor(() => !!document.getElementById('sandbox-title'));
+  const killSwitchSwitch = () => document.querySelector('[role=switch][aria-label="Kill switch для выбранных программ"]');
+  out.vpnModeAllDefault = button('Весь трафик')?.getAttribute('aria-pressed') === 'true' && killSwitchSwitch()?.disabled === true && text().includes('Мимо VPN');
   button('Только выбранные программы').click();
   out.vpnModeSelected = await waitFor(() => button('Только выбранные программы')?.getAttribute('aria-pressed') === 'true' && text().includes('Программы через VPN'));
   out.vpnBypassHidden = !text().includes('Мимо VPN');
   out.vpnKillSwitchDefaultOn = killSwitchSwitch()?.getAttribute('aria-checked') === 'true';
   addButtons()[0].click();
   out.vpnSelectedAdded = await waitFor(() => text().includes('Chat.exe'));
+  button('VPN').click();
+  await waitFor(() => !!document.getElementById('vpn-status-title'));
   button('Подключить').click();
   out.vpnKillSwitchActive = await waitFor(() => text().includes('Kill switch включён: выбранные программы не выйдут'));
   window.smokeProbe.vpnBlocked();
-  out.vpnBlockedState = await waitFor(() => text().includes('Интернет для программ заблокирован') && !!button('Переподключить') && !!button('Снять блокировку'));
-  button('Снять блокировку').click();
+  out.vpnBlockedState = await waitFor(() => text().includes('Интернет для программ заблокирован') && !!button('Переподключить') && !!button('Очистить sandbox и снять блокировку'));
+  button('Очистить sandbox и снять блокировку').click();
   out.vpnUnblocked = await waitFor(() => text().includes('VPN выключен') && !!button('Подключить'));
+  button('sandbox').click();
+  await waitFor(() => !!document.getElementById('sandbox-title'));
   killSwitchSwitch().click();
   out.vpnKillSwitchOff = await waitFor(() => killSwitchSwitch()?.getAttribute('aria-checked') === 'false');
 
@@ -262,7 +272,7 @@ app
       'vpn:setRoutingMode:selected',
       'vpn:addApp:selected',
       'vpn:connect',
-      'vpn:disconnect', // "Снять блокировку"
+      'vpn:disconnect', // "Очистить sandbox и снять блокировку"
       'vpn:setKillSwitch:false',
     ];
     const payloadsOk = (payloads) =>

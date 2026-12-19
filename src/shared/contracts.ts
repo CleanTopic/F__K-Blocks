@@ -177,7 +177,7 @@ export interface VpnSettings {
   selectedApps: string[];
   /**
    * In `selected` mode: while connecting and after the VPN dies, those programs get no network except through the
-   * tunnel, until the user disconnects (Windows Firewall rules that outlive the app).
+   * tunnel, until explicitly unblocked (Windows Firewall rules that outlive the app).
    */
   killSwitch: boolean;
   /** Programs whose traffic goes around the VPN (direct); used in `all` mode. */
@@ -199,7 +199,7 @@ export interface VpnState {
   supported: boolean;
   /** Whether the engine binary of the active profile is installed (see scripts/fetch-engines). */
   engineInstalled: boolean;
-  /** Kill-switch firewall rules are installed right now (they outlive the app until the user disconnects). */
+  /** Kill-switch firewall rules are installed right now (they outlive the app until explicitly unblocked). */
   killSwitchActive: boolean;
   settings: VpnSettings;
   profiles: VpnProfileInfo[];
@@ -209,7 +209,16 @@ export interface VpnState {
 
 export type VpnResult = { ok: true; state: VpnState } | { ok: false; message: string };
 
+export interface InstalledApp {
+  name: string;
+  path: string;
+  /** A small PNG data URL or null if Windows has no icon. */
+  icon: string | null;
+}
+
 export interface VpnApi {
+  listInstalledApps(): Promise<InstalledApp[]>;
+  selectInstalledApp(path: string): Promise<VpnResult>;
   getState(): Promise<VpnState>;
   setExperimental(enabled: boolean): Promise<VpnResult>;
   /** Parses a vless:// link or an AmneziaWG .conf text in the main process and stores it. */
@@ -227,7 +236,7 @@ export interface VpnApi {
   /** Also reconnects from the `blocked` phase. */
   connect(): Promise<VpnResult>;
   /** Also removes the kill-switch rules (the explicit "unblock" from the `blocked` phase). */
-  disconnect(): Promise<VpnResult>;
+  disconnect(unblock?: boolean): Promise<VpnResult>;
   onState(listener: (state: VpnState) => void): () => void;
 }
 

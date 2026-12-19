@@ -1,0 +1,46 @@
+import { describe, expect, it, vi } from 'vitest';
+import { installedAppCatalog, parseInstalledApps } from './installed-apps';
+
+const app = { name: 'Браузер', path: 'C:\\Apps\\Browser.exe', icon: null };
+
+describe('installed programs', () => {
+  it('keeps normalized local executables, prefers the first shortcut name and drops supplied icons', () => {
+    const rows = [
+      { name: app.name, path: 'c:/Apps/Browser.exe', icon: 'https://example.test' },
+      { name: 'other', path: app.path.toLowerCase() },
+      { name: 'share', path: '\\\\server\\app.exe' },
+      { name: 'arguments', path: app.path + ' --run' },
+      { name: 'relative', path: 'app.exe' },
+      { name: 'script', path: 'C:\\Apps\\app.cmd' },
+      { name: '', path: 'C:\\Apps\\missing.exe' },
+      null,
+    ];
+    expect(parseInstalledApps(JSON.stringify(rows))).toEqual([app]);
+  });
+
+  it('caps the number of results and label lengths', () => {
+    const rows = Array.from({ length: 310 }, (_, i) => ({ name: 'a'.repeat(250), path: 'C:/Apps/' + i + '.exe' }));
+    const apps = parseInstalledApps(JSON.stringify(rows));
+    expect(apps).toHaveLength(300);
+    expect(apps[0].name).toHaveLength(128);
+  });
+
+  it('shares in-flight discovery and only permits exact matches in the latest list', async () => {
+    const scan = vi
+      .fn()
+      .mockResolvedValueOnce([app])
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(new Error('timeout'));
+    const catalog = installedAppCatalog(scan);
+    expect(catalog.accepts(app.path)).toBe(false);
+    await Promise.all([catalog.list(), catalog.list()]);
+    expect(scan).toHaveBeenCalledTimes(1);
+    expect(catalog.accepts(app.path)).toBe(true);
+    expect(catalog.accepts(app.path.toLowerCase())).toBe(false);
+    expect(catalog.accepts([app.path])).toBe(false);
+    expect(catalog.accepts(app.path + ' --run')).toBe(false);
+    await catalog.list();
+    expect(catalog.accepts(app.path)).toBe(false);
+    await expect(catalog.list()).resolves.toEqual([]);
+  });
+});

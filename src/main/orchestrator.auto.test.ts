@@ -436,13 +436,16 @@ describe('speed of the search', () => {
     });
     await h.orchestrator.setEnabled(true);
     const calls = h.deps.probe.mock.calls as unknown as Array<[AbortSignal, unknown, string | undefined, unknown]>;
-    // a, b: built-in strategies are screened too, with the default timeout (no search has started yet)
+    // The first strategy measures the network for the rest.
     expect(calls.slice(0, 2).map((call) => [call[2], call[3]])).toEqual([
-      ['web', { failFast: true, timeoutMs: 3000 }],
-      ['web', { failFast: true, timeoutMs: 3000 }],
+      ['web', { failFast: true, timeoutMs: 3000, includeControls: true }],
+      ['web', { failFast: true, timeoutMs: 2000 }],
     ]);
+    expect(calls[2][3]).toEqual({ failFast: false, includeControls: true });
     // candidates: the screen is quick and fail-fast (control answered in 300 ms: 5 × 300 + 500 = 2000 ms)
-    const screens = calls.filter((call) => (call[3] as { timeoutMs?: number } | undefined)?.timeoutMs === 2000);
+    const screens = calls
+      .slice(3)
+      .filter((call) => (call[3] as { timeoutMs?: number } | undefined)?.timeoutMs === 2000);
     expect(screens).toHaveLength(2);
     for (const call of screens) expect(call[3]).toEqual({ failFast: true, timeoutMs: 2000 });
     expect(h.logs.join('\n')).toContain('Таймаут быстрой проверки кандидата: 2000 мс');

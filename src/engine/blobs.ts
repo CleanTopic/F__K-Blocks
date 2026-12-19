@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { BLOB_GOOGLE_QUIC, BLOB_GOOGLE_TLS, BLOB_STUN } from './blob-names';
 
 /**
  * Real fake payloads from the official zapret2 v1.0.4 release (files/fake/, MIT, bol-van), shipped in
@@ -6,11 +7,6 @@ import path from 'node:path';
  * `--blob=<name>:@<absolute path>`; the names may then be used in `blob=` and `seqovl_pattern=`.
  * The map is fixed: no path ever comes from user data or from the preferences file.
  */
-export const BLOB_GOOGLE_TLS = 'tls_google';
-export const BLOB_GOOGLE_QUIC = 'quic_google';
-export const BLOB_STUN = 'stun';
-
-/** Blob name -> file below `<zapret2 root>/fake/`. */
 export const FAKE_BLOB_FILES: Readonly<Record<string, string>> = {
   [BLOB_GOOGLE_TLS]: 'tls_clienthello_www_google_com.bin',
   [BLOB_GOOGLE_QUIC]: 'quic_initial_www_google_com.bin',

@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { DISCORD_VOICE_PORTS, HTTP_PORT, QUIC_PORTS, TCP_PORTS, UDP_PORTS } from '../shared/config';
 import { resolveStoredStrategy } from './blockcheck/composite';
-import { BLOB_GOOGLE_QUIC, BLOB_STUN, blobArgs } from './blobs';
+import { BLOB_GOOGLE_QUIC, BLOB_STUN } from './blob-names';
+import { blobArgs } from './blobs';
 import { FLOWSEAL_VARIANTS } from './flowseal';
 import type { HostlistFiles } from './hostlists';
 

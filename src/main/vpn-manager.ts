@@ -44,6 +44,7 @@ export interface VpnFirewallLike {
 
 /** Firewall rules that keep the selected programs offline unless their traffic leaves through the tunnel. */
 export interface VpnKillSwitchLike {
+  requestClose(programs: readonly string[]): Promise<void>;
   apply(programs: readonly string[], tunnelAddresses: readonly string[]): Promise<void>;
   clear(): Promise<void>;
   /** Whether rules are installed (they outlive the app, so this is asked at startup). */
@@ -92,7 +93,7 @@ export interface VpnManagerDeps {
 const fail = (message: string): VpnResult => ({ ok: false, message });
 
 const BLOCKED_DETAIL = 'Интернет для выбранных программ заблокирован: VPN не подключён.';
-const CAN_CHANGE: readonly VpnPhase[] = ['off', 'error'];
+const CAN_CHANGE: readonly VpnPhase[] = ['off', 'error', 'blocked'];
 const LISTS: readonly VpnAppList[] = ['bypass', 'blocked', 'selected'];
 const LIST_FIELD = { bypass: 'bypassApps', blocked: 'blockedApps', selected: 'selectedApps' } as const;
 
@@ -117,9 +118,7 @@ const rulesFor = (profile: StoredProfile, settings: VpnSettings): VpnRules =>
 
 /**
  * State machine of the experimental VPN. Commands are serialised and every failure is mapped to a short Russian
- * message. A failed first connection leaves the system as it was (engine stopped, rules removed). After the VPN has
- * been up, losing it is not a failure to clean up after: the watchdog reconnects with a growing delay and the
- * kill-switch rules stay until the user disconnects.
+ * message. Sandbox rules survive connection failures and disconnects until explicitly removed.
  */
 export class VpnManager {
   private phase: VpnPhase = 'off';
@@ -147,14 +146,16 @@ export class VpnManager {
    * Removes leftovers of a previous run (a crash can leave a tunnel service or firewall rules behind), except the
    * kill-switch rules: they are the point of surviving a crash. Their presence puts the VPN into `blocked`.
    */
-  async initialize(): Promise<void> {
-    if (!this.deps.supported) return;
-    await this.deps.firewall?.clear().catch(() => undefined);
-    for (const backend of Object.values(this.deps.backends)) await backend.cleanup().catch(() => undefined);
-    if (await this.deps.killSwitch?.isActive().catch(() => false)) {
-      this.killSwitchHeld = true;
-      await this.emit('blocked', BLOCKED_DETAIL);
-    }
+  initialize(): Promise<void> {
+    return this.serial(async () => {
+      if (!this.deps.supported) return;
+      await this.deps.firewall?.clear().catch(() => undefined);
+      for (const backend of Object.values(this.deps.backends)) await backend.cleanup().catch(() => undefined);
+      if (await this.deps.killSwitch?.isActive().catch(() => false)) {
+        this.killSwitchHeld = true;
+        await this.emit('blocked', BLOCKED_DETAIL);
+      }
+    });
   }
 
   async getState(): Promise<VpnState> {
@@ -204,7 +205,7 @@ export class VpnManager {
   setExperimental(enabled: boolean): Promise<VpnResult> {
     return this.serial(async () => {
       if (typeof enabled !== 'boolean') return fail('Некорректное значение.');
-      if (!enabled && !CAN_CHANGE.includes(this.phase)) return fail('Сначала отключите VPN.');
+      if (!enabled && (this.killSwitchHeld || !CAN_CHANGE.includes(this.phase))) return fail('Сначала отключите VPN.');
       await this.update((settings) => ({ ...settings, experimental: enabled }));
       return this.result();
     });
@@ -256,23 +257,25 @@ export class VpnManager {
     });
   }
 
-  addApp(list: VpnAppList): Promise<VpnResult> {
+  addApp(list: VpnAppList, installedPath?: string): Promise<VpnResult> {
     return this.serial(async () => {
       if (!LISTS.includes(list)) return fail('Неизвестный список.');
-      const picked = await this.deps.pickProgram();
+      const picked = installedPath ?? (await this.deps.pickProgram());
       if (!picked) return fail('');
       const checked = normalizeAppPath(picked);
       if (!checked.ok) return fail(checked.message);
       // A program is in one list only: the new choice replaces the old one.
-      await this.update((s) => {
+      return this.editApps((s) => {
         const next = { ...s };
+        if (list === 'selected') {
+          next.routingMode = 'selected';
+          next.killSwitch = true;
+        }
         for (const name of LISTS)
           next[LIST_FIELD[name]] =
             name === list ? withApp(s[LIST_FIELD[name]], checked.path) : withoutApp(s[LIST_FIELD[name]], checked.path);
         return next;
       });
-      this.noteRulesChanged();
-      return this.result();
     });
   }
 
@@ -281,10 +284,49 @@ export class VpnManager {
       if (!LISTS.includes(list)) return fail('Неизвестный список.');
       const key = typeof path === 'string' ? appKey(path) : '';
       const field = LIST_FIELD[list];
-      await this.update((s) => ({ ...s, [field]: s[field].filter((item) => appKey(item) !== key) }));
+      return this.editApps((s) => ({ ...s, [field]: s[field].filter((item) => appKey(item) !== key) }));
+    });
+  }
+
+  private async editApps(change: (settings: VpnSettings) => VpnSettings): Promise<VpnResult> {
+    const current = await this.deps.readSettings();
+    const next = change(current);
+    const before = protectedPrograms(current);
+    const after = protectedPrograms(next);
+    if (
+      before.length === after.length &&
+      before.every((path, i) => path === after[i]) &&
+      (!after.length || this.killSwitchHeld)
+    ) {
+      await this.deps.writeSettings(next);
       this.noteRulesChanged();
       return this.result();
-    });
+    }
+    if (!CAN_CHANGE.includes(this.phase)) return fail('Сначала отключите VPN, чтобы изменить список sandbox.');
+    const firewall = this.deps.killSwitch;
+    if (!this.deps.supported || !firewall) return fail('Для sandbox нужен брандмауэр Windows.');
+    try {
+      if (after.length) await firewall.apply(after, []);
+      else await firewall.clear();
+      await this.deps.writeSettings(next);
+    } catch (error) {
+      // Restore the last saved selection if Windows or the preferences write failed.
+      try {
+        if (before.length) await firewall.apply(before, []);
+        else if (!this.killSwitchHeld) await firewall.clear();
+      } catch {
+        this.killSwitchHeld = await firewall.isActive().catch(() => this.killSwitchHeld);
+        await this.emit(
+          this.killSwitchHeld ? 'blocked' : 'error',
+          'Не удалось восстановить правила sandbox. Проверьте брандмауэр Windows.',
+        );
+        return fail(this.detail);
+      }
+      return fail(error instanceof Error ? error.message : 'Не удалось обновить sandbox.');
+    }
+    this.killSwitchHeld = after.length > 0;
+    await this.emit(this.killSwitchHeld ? 'blocked' : 'off', this.killSwitchHeld ? BLOCKED_DETAIL : '');
+    return this.result();
   }
 
   setBlockWithFirewall(enabled: boolean): Promise<VpnResult> {
@@ -299,18 +341,16 @@ export class VpnManager {
   setRoutingMode(mode: VpnRoutingMode): Promise<VpnResult> {
     return this.serial(async () => {
       if (!isRoutingMode(mode)) return fail('Неизвестный режим.');
-      await this.update((s) => ({ ...s, routingMode: mode }));
-      this.noteRulesChanged();
-      return this.result();
+      if (mode === 'all' && this.killSwitchHeld) return fail('Сначала уберите защищённые программы из sandbox.');
+      return this.editApps((s) => ({ ...s, routingMode: mode }));
     });
   }
 
   setKillSwitch(enabled: boolean): Promise<VpnResult> {
     return this.serial(async () => {
       if (typeof enabled !== 'boolean') return fail('Некорректное значение.');
-      await this.update((s) => ({ ...s, killSwitch: enabled }));
-      this.noteRulesChanged();
-      return this.result();
+      if (!enabled && this.killSwitchHeld) return fail('Сначала уберите защищённые программы из sandbox.');
+      return this.editApps((s) => ({ ...s, killSwitch: enabled }));
     });
   }
 
@@ -337,7 +377,7 @@ export class VpnManager {
       if (!(await backend.isInstalled())) return fail('Движок VPN не установлен.');
 
       // Rules of an earlier run stay in force while we try again: a failed retry leaves the programs blocked.
-      const resumed = this.phase === 'blocked';
+
       const controller = new AbortController();
       this.abort = controller;
       this.activeKind = profile.kind;
@@ -348,9 +388,10 @@ export class VpnManager {
         const programs = protectedPrograms(settings);
         // Before the engine starts, so no program gets through while the tunnel is being set up.
         if (programs.length) {
-          await this.deps.killSwitch?.apply(programs, tunnelAddresses(profile));
+          if (!this.deps.killSwitch) throw new Error('Kill switch недоступен.');
+          await this.deps.killSwitch.apply(programs, tunnelAddresses(profile));
           this.killSwitchHeld = true;
-        } else if (this.killSwitchHeld) await this.releaseKillSwitch();
+        } else if (this.killSwitchHeld) throw new Error('Сначала снимите прежнюю блокировку sandbox.');
         if (useFirewall) await this.deps.firewall?.apply(settings.blockedApps);
         await this.startBackend(backend, profile, settings, controller.signal);
         this.session = { profile, settings };
@@ -364,8 +405,8 @@ export class VpnManager {
         this.activeKind = null;
         this.abort = null;
         this.session = null;
-        // The first connection never worked, so the programs get their network back; a retry after a restart does not.
-        if (!resumed && this.killSwitchHeld) await this.releaseKillSwitch().catch(() => undefined);
+        if (!this.killSwitchHeld && protectedPrograms(settings).length)
+          this.killSwitchHeld = (await this.deps.killSwitch?.isActive().catch(() => false)) ?? false;
         await (this.killSwitchHeld
           ? this.emit('blocked', `${message} ${BLOCKED_DETAIL}`)
           : this.emit('error', message));
@@ -419,7 +460,7 @@ export class VpnManager {
     this.probing = true;
     const ok = await this.deps.backends[session.profile.kind].probe().catch(() => false);
     this.probing = false;
-    if (this.phase !== 'on') return;
+    if (this.phase !== 'on' || session !== this.session) return;
     this.failures = ok ? 0 : this.failures + 1;
     if (this.failures >= this.timing.probeFailures) this.beginReconnect('Туннель не отвечает, переподключаем…');
   }
@@ -431,13 +472,16 @@ export class VpnManager {
     this.retryTimer = undefined;
   }
 
-  /** Not queued: it only flips the phase and arms a timer. Rules and engine files are left as they are. */
+  /** Existing firewall rules stay in force. A failed close request must never prevent recovery. */
   private beginReconnect(reason: string): void {
-    if (this.closed) return;
+    if (this.closed || this.abort?.signal.aborted) return;
     this.stopTimers();
     this.offExit?.();
     this.offExit = null;
     void this.emit('reconnecting', reason);
+    if (this.killSwitchHeld && this.session) {
+      void this.deps.killSwitch?.requestClose(protectedPrograms(this.session.settings)).catch(() => undefined);
+    }
     this.scheduleRetry();
   }
 
@@ -472,13 +516,21 @@ export class VpnManager {
     });
   }
 
-  disconnect(): Promise<VpnResult> {
+  disconnect(unblock = false): Promise<VpnResult> {
     // Not queued behind connect(): aborting a connection in progress must work.
     this.abort?.abort();
     this.stopTimers();
     return this.serial(async () => {
       if (this.phase === 'off') return this.result();
       this.stopTimers();
+      if (unblock && this.phase === 'blocked' && this.killSwitchHeld) {
+        const settings = await this.deps.readSettings();
+        if (protectedPrograms(settings).length) {
+          return this.editApps((s) => ({ ...s, selectedApps: [], routingMode: 'all' }));
+        }
+        // Rules can survive a lost preferences file. Keep a recovery path.
+        await this.releaseKillSwitch();
+      }
       const kind = this.activeKind;
       await this.emit('stopping', 'Отключаем…');
       this.offExit?.();
@@ -491,17 +543,10 @@ export class VpnManager {
       this.activeKind = null;
       this.abort = null;
       this.session = null;
-      // The only place the kill switch is lifted on purpose. If that fails the programs stay blocked, and we say so.
+      // Disconnect keeps protection. Only the separate unblock command removes the selection.
       if (this.killSwitchHeld) {
-        try {
-          await this.releaseKillSwitch();
-        } catch {
-          await this.emit(
-            'blocked',
-            'Не удалось снять блокировку брандмауэра. Повторите попытку или снимите её вручную (docs/vpn.md).',
-          );
-          return this.result();
-        }
+        await this.emit('blocked', BLOCKED_DETAIL);
+        return this.result();
       }
       await this.emit('off', '');
       return this.result();

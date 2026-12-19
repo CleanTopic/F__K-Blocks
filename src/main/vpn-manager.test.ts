@@ -102,6 +102,7 @@ function harness(
   const firewall = { apply: vi.fn(async () => undefined), clear: vi.fn(async () => undefined) };
   const rulesInstalled = { value: overrides.killSwitchActive ?? false };
   const killSwitch = {
+    requestClose: vi.fn(async (_programs: readonly string[]) => undefined),
     apply: vi.fn(async (_programs: readonly string[], _addresses: readonly string[]) => {
       rulesInstalled.value = true;
     }),
@@ -286,17 +287,20 @@ describe('VpnManager kill switch and watchdog', () => {
       const h = harness({ settings });
       await h.manager.connect();
       expect(h.killSwitch.apply).not.toHaveBeenCalled();
+      h.vless.crash();
+      expect(h.killSwitch.requestClose).not.toHaveBeenCalled();
+      await h.manager.close();
     }
     const empty = await harness({ settings: { routingMode: 'selected' } }).manager.connect();
     expect(!empty.ok && empty.message).toContain('Добавьте программы');
   });
 
-  it('removes the rules after a first connection that failed, but not the rules of an earlier run', async () => {
+  it('keeps protection on both first connection failure and retry', async () => {
     const fresh = harness({ settings: selected });
     fresh.vless.startError = new Error('Движок VPN завершился до подтверждения запуска.');
     const failed = await fresh.manager.connect();
-    expect(failed.ok && failed.state.phase).toBe('error');
-    expect(fresh.rulesInstalled.value).toBe(false);
+    expect(failed.ok && failed.state.phase).toBe('blocked');
+    expect(fresh.rulesInstalled.value).toBe(true);
 
     const restarted = harness({ settings: selected, killSwitchActive: true });
     await restarted.manager.initialize();
@@ -315,6 +319,8 @@ describe('VpnManager kill switch and watchdog', () => {
     expect(phase(h)).toBe('reconnecting');
     expect(h.rulesInstalled.value).toBe(true);
     expect(h.killSwitch.clear).not.toHaveBeenCalled();
+    expect(h.killSwitch.requestClose).toHaveBeenCalledWith(selected.selectedApps);
+    expect(h.states.at(-1)?.killSwitchActive).toBe(true);
     await tick(100); // attempt 1 fails
     expect(h.vless.calls).toHaveLength(2);
     await tick(150); // the next one is not due yet (200 ms)
@@ -323,6 +329,7 @@ describe('VpnManager kill switch and watchdog', () => {
     h.vless.startError = null;
     await tick(100);
     expect(h.vless.calls).toHaveLength(3);
+    expect(h.killSwitch.requestClose).toHaveBeenCalledTimes(1);
     expect(phase(h)).toBe('on');
     expect(h.rulesInstalled.value).toBe(true);
     await h.manager.disconnect();
@@ -330,12 +337,16 @@ describe('VpnManager kill switch and watchdog', () => {
 
   it('reconnects when the tunnel stops carrying traffic although the engine is alive', async () => {
     const h = harness({ settings: selected });
+    h.killSwitch.requestClose.mockRejectedValueOnce(new Error('PowerShell unavailable'));
     await h.manager.connect();
     h.vless.probeResult = false;
     await tick(1000); // the first failed probe is not enough
+    expect(h.killSwitch.requestClose).not.toHaveBeenCalled();
     expect(phase(h)).toBe('on');
     await tick(1000);
     expect(phase(h)).toBe('reconnecting');
+    expect(h.killSwitch.requestClose).toHaveBeenCalledWith(selected.selectedApps);
+    expect(h.rulesInstalled.value).toBe(true);
     h.vless.probeResult = true;
     await tick(100);
     expect(phase(h)).toBe('on');
@@ -354,17 +365,18 @@ describe('VpnManager kill switch and watchdog', () => {
     await tick(1000);
     expect(phase(h)).toBe('on');
     await h.manager.disconnect();
+    expect(h.killSwitch.requestClose).not.toHaveBeenCalled();
   });
 
-  it('lifts the rules only on an explicit disconnect, and stops reconnecting', async () => {
+  it('keeps rules on disconnect and stops reconnecting', async () => {
     const h = harness({ settings: selected });
     await h.manager.connect();
     h.vless.startError = new Error('нет сети');
     h.vless.crash();
     await tick(0);
     const off = await h.manager.disconnect();
-    expect(off.ok && off.state).toMatchObject({ phase: 'off', killSwitchActive: false });
-    expect(h.rulesInstalled.value).toBe(false);
+    expect(off.ok && off.state).toMatchObject({ phase: 'blocked', killSwitchActive: true });
+    expect(h.rulesInstalled.value).toBe(true);
     const attempts = h.vless.calls.length;
     await tick(5000);
     expect(h.vless.calls).toHaveLength(attempts);
@@ -376,7 +388,9 @@ describe('VpnManager kill switch and watchdog', () => {
     h.killSwitch.clear.mockRejectedValueOnce(new Error('powershell'));
     const result = await h.manager.disconnect();
     expect(result.ok && result.state).toMatchObject({ phase: 'blocked', killSwitchActive: true });
-    const retry = await h.manager.disconnect();
+    expect((await h.manager.disconnect(true)).ok).toBe(false);
+    expect(h.rulesInstalled.value).toBe(true);
+    const retry = await h.manager.disconnect(true);
     expect(retry.ok && retry.state.phase).toBe('off');
   });
 
@@ -398,19 +412,38 @@ describe('VpnManager kill switch and watchdog', () => {
 
     const other = harness({ settings: selected, killSwitchActive: true });
     await other.manager.initialize();
-    const unblocked = await other.manager.disconnect(); // "Снять блокировку"
+    const unblocked = await other.manager.disconnect(true); // "Снять блокировку"
     expect(unblocked.ok && unblocked.state).toMatchObject({ phase: 'off', killSwitchActive: false });
     expect(other.rulesInstalled.value).toBe(false);
   });
 
-  it('keeps the experimental switch while blocked but lets the mode and kill switch be edited', async () => {
+  it('keeps the experimental switch while blocked and prevents disabling the protection', async () => {
     const h = harness({ settings: selected, killSwitchActive: true });
     await h.manager.initialize();
     expect((await h.manager.setExperimental(false)).ok).toBe(false);
-    expect((await h.manager.setRoutingMode('all')).ok).toBe(true);
+    expect((await h.manager.setRoutingMode('all')).ok).toBe(false);
     expect((await h.manager.setRoutingMode('weird' as never)).ok).toBe(false);
-    expect((await h.manager.setKillSwitch(false)).ok).toBe(true);
-    expect(h.settings()).toMatchObject({ routingMode: 'all', killSwitch: false });
+    expect((await h.manager.setKillSwitch(false)).ok).toBe(false);
+    expect(h.settings()).toMatchObject({ routingMode: 'selected', killSwitch: true });
+  });
+
+  it('protects installed apps before connecting, including when there is no profile', async () => {
+    const h = harness({ settings: { killSwitch: false, activeProfileId: null } });
+    const file = 'C:\\Apps\\Chat.exe';
+    const result = await h.manager.addApp('selected', file);
+    expect(result.ok && result.state).toMatchObject({ phase: 'blocked', killSwitchActive: true });
+    expect(h.killSwitch.apply).toHaveBeenCalledWith([file], []);
+    expect(h.settings()).toMatchObject({ routingMode: 'selected', killSwitch: true, selectedApps: [file] });
+    await h.manager.removeApp('selected', file);
+    expect(h.rulesInstalled.value).toBe(false);
+  });
+
+  it('does not save or advertise a tile when firewall setup fails', async () => {
+    const h = harness();
+    h.killSwitch.apply.mockRejectedValueOnce(new Error('firewall off'));
+    expect((await h.manager.addApp('selected', 'C:\\Apps\\Chat.exe')).ok).toBe(false);
+    expect(h.settings().selectedApps).toEqual([]);
+    expect((await h.manager.getState()).killSwitchActive).toBe(false);
   });
 
   it('adds programs to the selected list and moves them between lists', async () => {

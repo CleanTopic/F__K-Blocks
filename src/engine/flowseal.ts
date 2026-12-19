@@ -12,7 +12,7 @@
  * overlaps), not byte for byte, and have not been run on Windows. The mapping is in docs/auto-strategy.md.
  */
 
-import { BLOB_GOOGLE_TLS } from './blobs';
+import { BLOB_GOOGLE_TLS } from './blob-names';
 
 export interface FlowsealVariant {
   id: string;

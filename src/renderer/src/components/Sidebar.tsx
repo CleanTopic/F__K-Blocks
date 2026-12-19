@@ -1,10 +1,10 @@
-import { Activity, ListChecks, ShieldHalf } from 'lucide-react';
+import { Activity, Box, ListChecks, ShieldHalf } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Heart } from 'lucide-react';
 import { availableDonateIds, type DonateId } from '../../../shared/donate';
 import { strings } from '../strings';
 
-export type View = 'status' | 'services' | 'vpn';
+export type View = 'status' | 'services' | 'vpn' | 'sandbox';
 
 interface SidebarProps {
   view: View;
@@ -13,8 +13,9 @@ interface SidebarProps {
 
 const ITEMS: readonly { view: View; label: string; Icon: LucideIcon }[] = [
   { view: 'status', label: strings.sidebar.navStatus, Icon: Activity },
-  { view: 'services', label: strings.sidebar.navServices, Icon: ListChecks },
   { view: 'vpn', label: strings.sidebar.navVpn, Icon: ShieldHalf },
+  { view: 'sandbox', label: strings.sidebar.navSandbox, Icon: Box },
+  { view: 'services', label: strings.sidebar.navServices, Icon: ListChecks },
 ];
 
 export function Sidebar({ view, onNavigate }: SidebarProps) {

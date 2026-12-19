@@ -1,15 +1,8 @@
-import {
-  candidateId,
-  composeStrategy,
-  type AutoCandidate,
-  type CandidateProtocol,
-  type ResolvedStrategy,
-} from '../engine/blockcheck';
+import { candidateId, type AutoCandidate, type CandidateProtocol } from '../engine/blockcheck';
 import type { Strategy } from '../engine/strategies';
 import type { ProbeOptions } from '../diagnostics/probes';
 import { describeProbe, formatAttempt, formatRemaining } from './attempt-log';
 import { screenTimeoutMs } from './screen-timeout';
-import type { ExtraProbeOutcome, ExtraProtocol } from '../diagnostics/extra-probes';
 import {
   AUTO_STRATEGY_BUDGETS,
   AUTO_STRATEGY_READY_SETTLE_MS,
@@ -46,19 +39,6 @@ export interface GeneratedLaunch {
   httpArgs?: readonly string[] | null;
   quicArgs?: readonly string[] | null;
 }
-
-const launchOf = (strategy: ResolvedStrategy): GeneratedLaunch => ({
-  name: strategy.name,
-  args: strategy.tls.args,
-  httpArgs: strategy.http?.args ?? null,
-  quicArgs: strategy.quic?.args ?? null,
-});
-
-/** Labels of the follow-up stages of the search. */
-const EXTRA_STAGES: ReadonlyArray<{ protocol: ExtraProtocol; label: string }> = [
-  { protocol: 'http', label: 'HTTP' },
-  { protocol: 'quic', label: 'QUIC' },
-];
 
 const AUTO_ADVICE =
   'Что можно сделать: отключите другой VPN или антивирус, перехватывающий трафик, попробуйте другое подключение (например, раздачу с телефона) и запустите подбор снова.';
@@ -98,16 +78,8 @@ export interface OrchestratorDependencies {
    * off and a failure of the ready-made strategies is final.
    */
   autoCandidates?(protocol: CandidateProtocol, mode: AutoSearchMode): AutoCandidate[];
-  /**
-   * Probe of the plain-HTTP or QUIC side of the engine that is running now. Without it the search ends as soon as
-   * the TLS part works; with it, a found TLS strategy is followed by an HTTP and a QUIC stage (only when the probe
-   * fails with the current profile).
-   */
-  probeExtra?(protocol: ExtraProtocol, signal: AbortSignal, plan: ServicePlan): Promise<ExtraProbeOutcome>;
   /** Hard time budget of the TLS stage of the search; defaults to AUTO_STRATEGY_BUDGETS[mode].tlsMs. */
   autoTimeoutMs?: number;
-  /** Soft time budget of each of the HTTP and QUIC stages; defaults to AUTO_STRATEGY_BUDGETS[mode]. */
-  autoExtraTimeoutMs?: number;
   /** Pause before probing a generated candidate; defaults to AUTO_STRATEGY_SETTLE_MS. */
   autoSettleMs?: number;
   /** zapret2 version recorded with a found strategy; defaults to ZAPRET2_VERSION. */
@@ -292,6 +264,7 @@ export class ZapretOrchestrator {
       );
       let lastReport: ProbeReport | null = null;
       let screenTimeout = PROBE_TIMEOUT_MS;
+      let measureNetwork = true;
 
       /** Starts one strategy and probes it. True: it works, the state is "on" and the engine keeps running. */
       const attempt = async (
@@ -336,8 +309,14 @@ export class ZapretOrchestrator {
             controller.signal,
             plan,
             screened ? 'web' : undefined,
-            screened ? { failFast: true, timeoutMs: screenTimeout } : undefined,
+            screened
+              ? { failFast: true, timeoutMs: screenTimeout, ...(measureNetwork ? { includeControls: true } : {}) }
+              : undefined,
           );
+          if (measureNetwork) {
+            screenTimeout = screenTimeoutMs(lastReport.results);
+            measureNetwork = false;
+          }
           if (screened && lastReport.ok && this.deps.engine.isRunning() && !controller.signal.aborted)
             lastReport = thisReport = await this.deps.probe(controller.signal, plan);
           probeMs = Date.now() - probeStarted;
@@ -351,27 +330,21 @@ export class ZapretOrchestrator {
             );
             this.logEngineTail(!this.deps.engine.isRunning());
           } else {
-            let found = { id: strategy.id, name: strategy.name };
             const confirmedAt = (this.deps.now?.() ?? new Date()).toISOString();
             // The saved strategy of this computer passed again: remember when.
             if (!discovered && launch && this.generated?.id === strategy.id)
               this.generated = { ...this.generated, lastSuccessAt: confirmedAt };
             if (discovered) {
-              // The TLS part works. Follow-up stages may add an HTTP and a QUIC chain; the engine keeps running.
-              const final = await refine(composeStrategy({ tls: discovered, http: null, quic: null }));
-              found = { id: final.id, name: final.name };
               this.generated = {
-                id: final.id,
-                name: final.name,
-                args: [...final.tls.args],
-                ...(final.http ? { httpArgs: [...final.http.args] } : {}),
-                ...(final.quic ? { quicArgs: [...final.quic.args] } : {}),
+                id: discovered.id,
+                name: discovered.name,
+                args: [...discovered.args],
                 createdAt: confirmedAt,
                 lastSuccessAt: confirmedAt,
                 zapretVersion: this.deps.zapretVersion ?? ZAPRET2_VERSION,
               };
             }
-            this.preferences = { enabled: true, lastStrategy: found.id };
+            this.preferences = { enabled: true, lastStrategy: strategy.id };
             // Remembering the strategy is best-effort: a write failure must not discard a working strategy.
             await this.savePreferences();
             this.publish({
@@ -379,7 +352,7 @@ export class ZapretOrchestrator {
               phase: 'on',
               enabled: true,
               detail: lastReport.summary,
-              strategy: found.name,
+              strategy: strategy.name,
               progress: null,
               results: lastReport.results,
               generatedStrategy: this.generated,
@@ -400,97 +373,6 @@ export class ZapretOrchestrator {
           active = false;
         }
         return false;
-      };
-
-      /**
-       * After a TLS candidate worked: checks plain HTTP and QUIC with the engine that is running now and, only where
-       * that fails, tries the HTTP and QUIC candidates (blockcheck2 order) on top of the found TLS chain. Each stage
-       * has a soft time budget; failing or running out of time keeps the chains found so far. The engine is left
-       * running the returned strategy.
-       */
-      const refine = async (found: ResolvedStrategy): Promise<ResolvedStrategy> => {
-        const { probeExtra, autoCandidates } = this.deps;
-        if (!probeExtra || !autoCandidates) return found;
-        const mode = plan.autoSearch;
-        const budgets = AUTO_STRATEGY_BUDGETS[mode];
-        const stageBudget = (protocol: ExtraProtocol) =>
-          this.deps.autoExtraTimeoutMs ?? (protocol === 'http' ? budgets.httpMs : budgets.quicMs);
-        // The hard timer must outlive both soft budgets.
-        clearTimeout(timer);
-        timer = startTimer(EXTRA_STAGES.reduce((sum, stage) => sum + stageBudget(stage.protocol), 0) + 60_000);
-        let current = found;
-        let running: ResolvedStrategy | null = found;
-        const run = async (target: ResolvedStrategy): Promise<void> => {
-          if (running?.id === target.id && this.deps.engine.isRunning()) return;
-          await this.deps.engine.stop();
-          active = false;
-          running = null;
-          await this.deps.engine.start(target.id, controller.signal, launchOf(target));
-          active = true;
-          running = target;
-          if (!this.deps.engine.isRunning()) throw new Error('Процесс движка завершился до проверки.');
-          await this.settle(
-            controller.signal,
-            this.deps.engine.readyConfirmed?.() ? AUTO_STRATEGY_READY_SETTLE_MS : undefined,
-          );
-        };
-        for (const { protocol, label } of EXTRA_STAGES) {
-          if (controller.signal.aborted) throw abortError();
-          const candidates = autoCandidates(protocol, mode);
-          if (!candidates.length) continue;
-          await run(current);
-          let baseline = await probeExtra(protocol, controller.signal, plan);
-          // One failure may be a lost packet: ask once more before searching.
-          if (baseline.applicable && !baseline.ok) baseline = await probeExtra(protocol, controller.signal, plan);
-          if (!baseline.applicable || baseline.ok) {
-            this.log(`Автоподбор, ${label}: поиск не нужен (${baseline.detail})`);
-            continue;
-          }
-          this.log(`Автоподбор, ${label}: не проходит, перебираем ${candidates.length} вариантов (${baseline.detail})`);
-          const deadline = Date.now() + stageBudget(protocol);
-          let accepted: ResolvedStrategy | null = null;
-          for (let index = 0; index < candidates.length; index++) {
-            if (controller.signal.aborted) throw abortError();
-            if (Date.now() > deadline) {
-              this.log(`Автоподбор, ${label}: время этапа вышло, проверено ${index} из ${candidates.length}.`);
-              break;
-            }
-            const candidate = candidates[index];
-            const trial = composeStrategy({
-              tls: current.tls,
-              http: protocol === 'http' ? candidate : current.http,
-              quic: protocol === 'quic' ? candidate : current.quic,
-            });
-            this.publish({
-              ...this.state,
-              phase: 'generating',
-              enabled: false,
-              strategy: candidate.name,
-              progress: { current: index + 1, total: candidates.length },
-              detail: `Для TLS стратегия найдена. Обход ${label}: вариант ${index + 1} из ${candidates.length}.`,
-              results: [],
-            });
-            try {
-              await run(trial);
-              if ((await probeExtra(protocol, controller.signal, plan)).ok && this.deps.engine.isRunning()) {
-                accepted = trial;
-                break;
-              }
-            } catch (error) {
-              if (controller.signal.aborted || (error as Error)?.name === 'AbortError') throw abortError();
-              this.log(
-                `Автоподбор, ${label}: «${candidate.name}» не запущен: ${error instanceof Error ? error.message : String(error)}`,
-              );
-              this.logEngineTail();
-            }
-          }
-          if (accepted) {
-            current = accepted;
-            this.log(`Автоподбор, ${label}: подошёл вариант «${accepted[protocol]?.name}».`);
-          } else this.log(`Автоподбор, ${label}: ничего не подошло, остаётся без изменений.`);
-        }
-        await run(current);
-        return current;
       };
 
       for (let index = 0; index < entries.length; index++) {
@@ -534,9 +416,9 @@ export class ZapretOrchestrator {
           this.log(
             `Готовые стратегии не подошли. Автоподбор (${plan.autoSearch === 'full' ? 'полный' : 'быстрый'}): ${autoTotal} вариантов.`,
           );
-          screenTimeout = screenTimeoutMs(probeReport.results);
+          const baseline = await this.logBaseline(controller.signal, plan);
+          screenTimeout = screenTimeoutMs(baseline?.results ?? probeReport.results);
           this.log(`Таймаут быстрой проверки кандидата: ${screenTimeout} мс (обычный ${PROBE_TIMEOUT_MS} мс).`);
-          await this.logBaseline(controller.signal, plan);
           const searchStarted = Date.now();
           let inExtended = false;
           for (const candidate of candidates) {
@@ -633,20 +515,16 @@ export class ZapretOrchestrator {
    * timeout, a fake DNS answer); if the services open without any bypass, a failing candidate means the engine itself
    * breaks the traffic.
    */
-  private async logBaseline(signal: AbortSignal, plan: ServicePlan): Promise<void> {
+  private async logBaseline(signal: AbortSignal, plan: ServicePlan): Promise<ProbeReport | undefined> {
     try {
       if (this.deps.engine.isRunning()) return;
-      const base = await this.deps.probe(signal, plan, 'web', { failFast: false });
-      this.log(
-        `Проверка без обхода (движок остановлен): ${base.results
-          .filter((result) => result.decisive)
-          .map(describeProbe)
-          .join(' | ')}`,
-      );
+      const base = await this.deps.probe(signal, plan, 'web', { failFast: false, includeControls: true });
+      this.log(`Проверка без обхода (движок остановлен): ${base.results.map(describeProbe).join(' | ')}`);
       if (base.ok)
         this.log(
           'Внимание: без обхода сервисы открываются. Если кандидаты не подходят, мешает сам движок или его перехват трафика (другой VPN, антивирус, драйвер).',
         );
+      return base;
     } catch (error) {
       if (signal.aborted) throw abortError();
       this.log(`Проверка без обхода не выполнена: ${error instanceof Error ? error.message : String(error)}`);

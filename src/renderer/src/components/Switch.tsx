@@ -1,5 +1,6 @@
 interface SwitchProps {
   checked: boolean;
+  disabled?: boolean;
   onChange: (checked: boolean) => void;
   /** Visible caption next to the switch. */
   label: string;
@@ -8,11 +9,12 @@ interface SwitchProps {
 }
 
 /** Toggle button (`role="switch"`) with a visible caption; Space / Enter toggle it natively. */
-export function Switch({ checked, onChange, label, ariaLabel }: SwitchProps) {
+export function Switch({ checked, disabled, onChange, label, ariaLabel }: SwitchProps) {
   return (
     <button
       type="button"
       role="switch"
+      disabled={disabled}
       aria-checked={checked}
       aria-label={ariaLabel}
       className="switch"

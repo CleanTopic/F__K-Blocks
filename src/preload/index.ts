@@ -31,6 +31,8 @@ const VpnChannel = {
   importProfileFile: 'vpn:import-profile-file',
   removeProfile: 'vpn:remove-profile',
   selectProfile: 'vpn:select-profile',
+  listInstalledApps: 'vpn:list-installed-apps',
+  selectInstalledApp: 'vpn:select-installed-app',
   addApp: 'vpn:add-app',
   removeApp: 'vpn:remove-app',
   setBlockWithFirewall: 'vpn:set-block-with-firewall',
@@ -48,14 +50,16 @@ const vpn: VpnApi = {
   importProfileFile: () => ipcRenderer.invoke(VpnChannel.importProfileFile),
   removeProfile: (id) => ipcRenderer.invoke(VpnChannel.removeProfile, String(id)),
   selectProfile: (id) => ipcRenderer.invoke(VpnChannel.selectProfile, String(id)),
-  // The main process shows the file dialog; the renderer never supplies a path to add.
+  listInstalledApps: () => ipcRenderer.invoke(VpnChannel.listInstalledApps),
+  selectInstalledApp: (path) => ipcRenderer.invoke(VpnChannel.selectInstalledApp, path),
+  // Manual additions still use the main process file dialog.
   addApp: (list) => ipcRenderer.invoke(VpnChannel.addApp, list),
   removeApp: (list, path) => ipcRenderer.invoke(VpnChannel.removeApp, list, String(path)),
   setBlockWithFirewall: (enabled) => ipcRenderer.invoke(VpnChannel.setBlockWithFirewall, enabled === true),
   setRoutingMode: (mode) => ipcRenderer.invoke(VpnChannel.setRoutingMode, mode),
   setKillSwitch: (enabled) => ipcRenderer.invoke(VpnChannel.setKillSwitch, enabled === true),
   connect: () => ipcRenderer.invoke(VpnChannel.connect),
-  disconnect: () => ipcRenderer.invoke(VpnChannel.disconnect),
+  disconnect: (unblock = false) => ipcRenderer.invoke(VpnChannel.disconnect, unblock),
   onState(listener) {
     const wrapped = (_event: IpcRendererEvent, state: VpnState) => listener(state);
     ipcRenderer.on(VpnChannel.state, wrapped);

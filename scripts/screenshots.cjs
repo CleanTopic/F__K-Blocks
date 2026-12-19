@@ -267,7 +267,7 @@ async function main() {
       const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       const click = (selector, text) =>
         [...document.querySelectorAll(selector)].find((el) => el.innerText.trim() === text)?.click();
-      click('.nav-item', ${JSON.stringify(shot.view === 'services' ? 'Сервисы и исключения' : 'Состояние')});
+      click('.nav-item', ${JSON.stringify(shot.view === 'services' ? 'Сервисы и исключения' : 'zapret')});
       await sleep(400);
       const details = document.querySelector('.details');
       if (details) details.open = ${shot.open ? 'true' : 'false'};

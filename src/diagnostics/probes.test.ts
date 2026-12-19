@@ -169,6 +169,31 @@ describe('HTTP identity verification', () => {
     }
   });
 
+  it.each([
+    [[], 'DNS'],
+    [['lookup'], 'подключение TCP'],
+    [['lookup', 'connect'], 'рукопожатие TLS'],
+    [['lookup', 'connect', 'secureConnect'], 'заголовки HTTP'],
+  ] as const)('reports the timeout stage after %j', async (events, stage) => {
+    const socket = Object.assign(new EventEmitter(), { remoteAddress: '1.1.1.1' });
+    const request = Object.assign(new EventEmitter(), {
+      destroy: vi.fn(),
+      end: () => {
+        request.emit('socket', socket);
+        for (const event of events) socket.emit(event, null, '8.8.8.8');
+      },
+    });
+    const mock = vi.spyOn(https, 'request').mockImplementation((() => request) as unknown as typeof https.request);
+    try {
+      const result = await httpProbe(smokeJob, new AbortController().signal, 5);
+      expect(result.ok).toBe(false);
+      expect(result.detail).toContain(stage);
+      if (events.length >= 2) expect(result.detail).toContain('1.1.1.1');
+    } finally {
+      mock.mockRestore();
+    }
+  });
+
   it('destroys its own request when cancelled', async () => {
     const request = new EventEmitter() as EventEmitter & { end: () => void; destroy: () => void };
     request.end = vi.fn();
@@ -387,4 +412,21 @@ describe('cost of a failing candidate', () => {
       vi.useRealTimers();
     }
   });
+});
+
+it('includes control HTTPS requests only when measuring the baseline', async () => {
+  for (const includeControls of [false, true]) {
+    const report = await runServiceProbes(
+      new AbortController().signal,
+      async ({ target }) => ({ ok: target.serviceId !== 'control', detail: 'fixture' }),
+      () => true,
+      undefined,
+      'web',
+      { includeControls },
+    );
+    expect(report.ok).toBe(true);
+    expect(report.results.filter((r) => r.serviceId === 'control').map((r) => r.protocol)).toEqual(
+      includeControls ? ['HTTPS', 'HTTPS'] : [],
+    );
+  }
 });
