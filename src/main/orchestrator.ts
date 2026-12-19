@@ -8,6 +8,7 @@ import {
 import type { Strategy } from '../engine/strategies';
 import type { ProbeOptions } from '../diagnostics/probes';
 import { describeProbe, formatAttempt, formatRemaining } from './attempt-log';
+import { screenTimeoutMs } from './screen-timeout';
 import type { ExtraProbeOutcome, ExtraProtocol } from '../diagnostics/extra-probes';
 import {
   AUTO_STRATEGY_BUDGETS,
@@ -290,6 +291,7 @@ export class ZapretOrchestrator {
         `Подбор стратегии: сервисы — ${checkedNames}; готовых стратегий ${entries.length} (${entries.map((entry) => entry.strategy.name).join('; ')}); автоподбор: ${plan.autoSearch === 'full' ? 'полный' : 'быстрый'}.`,
       );
       let lastReport: ProbeReport | null = null;
+      let screenTimeout = PROBE_TIMEOUT_MS;
 
       /** Starts one strategy and probes it. True: it works, the state is "on" and the engine keeps running. */
       const attempt = async (
@@ -311,13 +313,13 @@ export class ZapretOrchestrator {
               startMs,
               ready,
               probeMs,
-              results: lastReport?.results ?? [],
+              results: thisReport?.results ?? [],
               error,
               ok,
               totalMs: Date.now() - began,
             }),
           );
-        lastReport = null;
+        let thisReport: ProbeReport | null = null;
         try {
           await this.deps.engine.start(strategy.id, controller.signal, launch);
           startMs = Date.now() - began;
@@ -328,9 +330,15 @@ export class ZapretOrchestrator {
           // A candidate of the search is screened with the decisive pages only (one 3 s wave instead of ~40 probes);
           // only a candidate that passes the screen gets the complete set of probes.
           const probeStarted = Date.now();
-          lastReport = await this.deps.probe(controller.signal, plan, discovered ? 'web' : undefined);
+          // The screen gives up on a candidate as soon as one key request fails, and after a timeout that fits this network.
+          lastReport = thisReport = await this.deps.probe(
+            controller.signal,
+            plan,
+            discovered ? 'web' : undefined,
+            discovered ? { failFast: true, timeoutMs: screenTimeout } : undefined,
+          );
           if (discovered && lastReport.ok && this.deps.engine.isRunning() && !controller.signal.aborted)
-            lastReport = await this.deps.probe(controller.signal, plan);
+            lastReport = thisReport = await this.deps.probe(controller.signal, plan);
           probeMs = Date.now() - probeStarted;
           this.publish({ ...this.state, results: lastReport.results });
           if (controller.signal.aborted) throw abortError();
@@ -525,6 +533,8 @@ export class ZapretOrchestrator {
           this.log(
             `Готовые стратегии не подошли. Автоподбор (${plan.autoSearch === 'full' ? 'полный' : 'быстрый'}): ${autoTotal} вариантов.`,
           );
+          screenTimeout = screenTimeoutMs(probeReport.results);
+          this.log(`Таймаут быстрой проверки кандидата: ${screenTimeout} мс (обычный ${PROBE_TIMEOUT_MS} мс).`);
           await this.logBaseline(controller.signal, plan);
           const searchStarted = Date.now();
           let inExtended = false;

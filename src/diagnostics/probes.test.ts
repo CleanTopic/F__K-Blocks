@@ -343,3 +343,48 @@ describe('fail-fast screening probes', () => {
     for (const address of ['142.250.1.1', '172.32.0.1', '2a00:1450::1']) expect(isBogonAddress(address)).toBe(false);
   });
 });
+
+describe('cost of a failing candidate', () => {
+  it('ends the screen at the first failure instead of waiting for the slowest key request', async () => {
+    vi.useFakeTimers();
+    try {
+      const plan = {
+        targets: PROBE_TARGETS,
+        checked: [
+          { id: 'discord', name: 'Discord' },
+          { id: 'youtube', name: 'YouTube' },
+        ],
+      };
+      const slowTimeout = (signal: AbortSignal, ms: number) =>
+        new Promise<{ ok: boolean; detail: string }>((resolve, reject) => {
+          const timer = setTimeout(() => resolve({ ok: false, detail: 'timeout' }), ms);
+          signal.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer);
+              reject(Object.assign(new Error('x'), { name: 'AbortError' }));
+            },
+            { once: true },
+          );
+        });
+      const run = (failFast: boolean) => {
+        const started = Date.now();
+        // Discord is reset after 150 ms; YouTube hangs until the 1800 ms timeout.
+        const done = runServiceProbes(
+          new AbortController().signal,
+          (job, signal, timeoutMs) => slowTimeout(signal, job.target.serviceId === 'discord' ? 150 : timeoutMs),
+          () => true,
+          plan,
+          'web',
+          { failFast, timeoutMs: 1800 },
+        ).then(() => Date.now() - started);
+        void vi.advanceTimersByTimeAsync(2000);
+        return done;
+      };
+      expect(await run(false)).toBe(1800);
+      expect(await run(true)).toBe(150);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

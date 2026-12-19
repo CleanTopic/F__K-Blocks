@@ -416,3 +416,48 @@ describe('journal of the selection', () => {
     expect(lines).toMatch(/\[1 из 2\] «Built-in a».*итог: не подошла/);
   });
 });
+
+describe('speed of the search', () => {
+  const control = {
+    serviceId: 'control',
+    service: 'Контроль',
+    decisive: false,
+    target: 'www.google.com',
+    protocol: 'HTTP/1.1',
+    ok: true,
+    latencyMs: 300,
+    detail: '',
+  };
+
+  it('screens candidates with fail-fast probes and a timeout that fits the network; built-in ones keep the regular probes', async () => {
+    const h = harness({
+      working: [CANDIDATES[1].id],
+      probeImpl: async (_signal, id) => probe(id === CANDIDATES[1].id, { results: [control] }),
+    });
+    await h.orchestrator.setEnabled(true);
+    const calls = h.deps.probe.mock.calls as unknown as Array<[AbortSignal, unknown, string | undefined, unknown]>;
+    // a, b: complete probes without options
+    expect(calls.slice(0, 2).map((call) => [call[2], call[3]])).toEqual([
+      [undefined, undefined],
+      [undefined, undefined],
+    ]);
+    // candidates: the screen is quick and fail-fast (control answered in 300 ms: 5 × 300 + 500 = 2000 ms)
+    const screens = calls.filter((call) => (call[3] as { failFast?: boolean } | undefined)?.failFast === true);
+    expect(screens).toHaveLength(2);
+    for (const call of screens) expect(call[3]).toEqual({ failFast: true, timeoutMs: 2000 });
+    expect(h.logs.join('\n')).toContain('Таймаут быстрой проверки кандидата: 2000 мс');
+  });
+
+  it('keeps searching when the last built-in strategy failed to start (the earlier probe report decides)', async () => {
+    const h = harness({ working: [CANDIDATES[0].id] });
+    let calls = 0;
+    const start = h.engine.start.bind(h.engine);
+    h.engine.start = async (id, signal, generated) => {
+      if (++calls === 2) throw new Error('engine does not start');
+      return start(id, signal, generated);
+    };
+    const state = await h.orchestrator.setEnabled(true);
+    expect(state.phase).toBe('on');
+    expect(state.strategy).toBe(CANDIDATES[0].name);
+  });
+});
