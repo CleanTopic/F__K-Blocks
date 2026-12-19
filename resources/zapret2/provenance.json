@@ -90,6 +90,53 @@
       "path": "fake/tls_clienthello_www_google_com.bin",
       "sha256": "936c2bee4cfb80aa3c426b2dcbcc834b3fbcd1adb17172959dc569c73a14275c",
       "size": 681
+    },
+    {
+      "path": "LICENSE-FLOWSEAL.txt",
+      "sha256": "516389ea83806dea54dddab9a8c4d40f341a1a4da6e4d91ee8a5059963405e13",
+      "size": 2087
+    },
+    {
+      "path": "fake/tls_clienthello_www_google_com_3.bin",
+      "sha256": "05e92aa4d8648b0a9ed29cbab02cb9ac495cb84c07b321715207c13c80489cbc",
+      "size": 600
+    },
+    {
+      "path": "fake/stun2.bin",
+      "sha256": "b7c2497496039c541f7337ac8536813f0a1cf52363ab2faa5213b7816d458813",
+      "size": 120
+    },
+    {
+      "path": "fake/tls_clienthello_www_sferum_ru.bin",
+      "sha256": "e6dd8d724eecc6a7340bf64e2ebec81c60bc4e078c6f702b4b6ba9bf184180ad",
+      "size": 661
+    },
+    {
+      "path": "fake/ACTIVE_DISCORD_UDP.bin",
+      "sha256": "2fe18b3bd20807d36704d0b072092ee49ae84edca907a4420ab9a0f0f28fddcf",
+      "size": 1200
+    },
+    {
+      "path": "fake/quic_initial_www_google_com_2.bin",
+      "sha256": "0a396c1cc4114927e543a708cb674cffcf8d88147df5f4871fd7d83d4a3fc1cd",
+      "size": 1250
+    },
+    {
+      "path": "fake/quic_initial_www_google_com_3.bin",
+      "sha256": "790ebc8b60f2cf0c84ba6ed3c8ab2573353e4771fb44cb43185b7ef9ba372ce8",
+      "size": 1200
     }
-  ]
+  ],
+  "flowseal": {
+    "archive": "https://github.com/Flowseal/zapret-discord-youtube/releases/download/2.0.0/zapret-discord-youtube-2.0.0.zip",
+    "archiveSha256": "d684dd566ff286a4c4fc5615e06455058859f01e98142e2853468a9509ac3d70",
+    "files": [
+      "tls_clienthello_www_google_com_3.bin",
+      "stun2.bin",
+      "tls_clienthello_www_sferum_ru.bin",
+      "ACTIVE_DISCORD_UDP.bin",
+      "quic_initial_www_google_com_2.bin",
+      "quic_initial_www_google_com_3.bin"
+    ]
+  }
 }

@@ -4,10 +4,7 @@
  * the zapret2 scripts it builds on are MIT, Copyright (c) 2016-2026 bol-van (see THIRD_PARTY_NOTICES.md).
  *
  * Flowseal 2.x runs the same engine as this app (winws2 with Lua desync), so the techniques carry over directly.
- * Fake payloads: Flowseal loads its own `.bin` files; this app uses the same-content files of the official zapret2
- * v1.0.4 release instead (`tls_clienthello_www_google_com.bin` is the 681-byte `tls_google`, see blobs.ts).
- * Flowseal's 4pda/sferum/sochi and its Discord UDP blobs have no counterpart in that release and are not ported
- * (voice uses the release's `stun.bin`). `syndata` is not ported: it needs the experimental `--ipcache-hostname`.
+ * Selected Flowseal payloads are pinned in provenance.json.
  * The ALT variants are ported at the level of technique (the same fooling parameters, split positions and
  * overlaps), not byte for byte, and have not been run on Windows. The mapping is in docs/auto-strategy.md.
  */
@@ -19,6 +16,9 @@ export interface FlowsealVariant {
   name: string;
   /** TLS desync chain (Flowseal's Discord/YouTube/domain profiles share one). */
   tls: string[];
+  youtubeTls?: string[];
+  quic?: string[];
+  voice?: string;
   /** Repeats of the QUIC fake (`fake:blob=quic_google:repeats=N` in Flowseal). */
   quicRepeats: number;
 }
@@ -29,6 +29,37 @@ const fake = (params: string) => `--lua-desync=fake:blob=${FAKE_TLS}:${params}`;
 const desync = (chain: string) => `--lua-desync=${chain}`;
 
 export const FLOWSEAL_VARIANTS: readonly FlowsealVariant[] = [
+  {
+    id: 'flowseal-alt8',
+    voice: 'fs_voice',
+    name: 'Flowseal ALT8 (TLS)',
+    tls: [desync('fake:blob=fake_default_tls:tcp_seq=2:tcp_ack=-66000:tcp_ts_up:repeats=6')],
+    youtubeTls: [desync('fake:blob=fake_default_tls:tcp_seq=2:tcp_ack=-66000:tcp_ts_up:ip_id=zero:repeats=6')],
+    quicRepeats: 6,
+  },
+  {
+    id: 'flowseal-alt11',
+    name: 'Flowseal ALT11 (TLS)',
+    tls: [
+      desync('fake:blob=fs_stun:tcp_ts=-600000:repeats=8'),
+      desync('fake:blob=fs_sferum:tcp_ts=-600000:repeats=8'),
+      desync('multisplit:pos=1:seqovl=661:seqovl_pattern=fs_sferum'),
+    ],
+    youtubeTls: [
+      desync('fake:blob=0x00000000:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=7'),
+      desync(
+        'fake:blob=fake_default_tls:tls_mod=rnd,dupsid,sni=www.google.com:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=6',
+      ),
+      desync('multisplit:pos=sld,sld+3,endhost-1:seqovl=600:seqovl_pattern=fs_google:ip_id=zero'),
+    ],
+    quicRepeats: 4,
+    quic: [
+      desync('fake:blob=fs_quic_a:repeats=4'),
+      desync('fake:blob=fs_quic_b:repeats=1'),
+      desync('udplen:increment=32:min=1200:max=1300'),
+    ],
+    voice: 'fs_voice',
+  },
   {
     // general.bat: multisplit at 1 with a 681-byte overlap from a Google ClientHello.
     id: 'flowseal-general',

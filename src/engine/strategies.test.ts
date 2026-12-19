@@ -8,6 +8,7 @@ import { buildGeneratedStrategy, buildStrategies } from './strategies';
 
 const root = path.resolve('resources', 'zapret2');
 const hostlists: HostlistFiles = {
+  youtube: path.resolve('userData', 'hostlists', 'include-youtube.txt'),
   tls: path.resolve('userData', 'hostlists', 'include-tls.txt'),
   quic: path.resolve('userData', 'hostlists', 'include-quic.txt'),
   exclude: path.resolve('userData', 'hostlists', 'exclude.txt'),
@@ -57,7 +58,9 @@ describe('buildStrategies', () => {
       const quic = strategy.args.indexOf('--name=services-quic');
       expect(strategy.args).toContain(`--hostlist=${hostlists.tls}`);
       expect(strategy.args).toContain(`--hostlist=${hostlists.quic}`);
-      expect(strategy.args.filter((arg) => arg === `--hostlist-exclude=${hostlists.exclude}`)).toHaveLength(2);
+      expect(strategy.args.filter((arg) => arg === `--hostlist-exclude=${hostlists.exclude}`)).toHaveLength(
+        strategy.args.includes('--name=youtube-tls') ? 3 : 2,
+      );
       // Each profile gets its own list, and the exclude list sits inside the same profile.
       expect(strategy.args.indexOf(`--hostlist=${hostlists.tls}`)).toBeGreaterThan(tls);
       expect(strategy.args.indexOf(`--hostlist=${hostlists.quic}`)).toBeGreaterThan(quic);
@@ -68,6 +71,30 @@ describe('buildStrategies', () => {
       expect(strategy.args).not.toContain('--wf-udp-out=*');
       expect(strategy.args).not.toContain('--wf-tcp-out=*');
     }
+  });
+
+  it('tries ALT8 first with a separate YouTube profile before the common rules', () => {
+    const [first] = buildStrategies(root, luaArgs, hostlists);
+    expect(first.id).toBe('flowseal-alt8');
+    const split = first.args.indexOf('--name=services-tls');
+    const video = first.args.slice(0, split);
+    expect(video).toContain('--hostlist=' + hostlists.youtube);
+    expect(video).toContain('--hostlist-exclude=' + hostlists.exclude);
+    expect(video).toContain(
+      '--lua-desync=fake:blob=fake_default_tls:tcp_seq=2:tcp_ack=-66000:tcp_ts_up:ip_id=zero:repeats=6',
+    );
+    expect(first.args.slice(split)).toContain(
+      '--lua-desync=fake:blob=fake_default_tls:tcp_seq=2:tcp_ack=-66000:tcp_ts_up:repeats=6',
+    );
+  });
+
+  it('uses the pinned ALT11 payloads and keeps YouTube overrides inside its profile', () => {
+    const [, alt] = buildStrategies(root, luaArgs, hostlists);
+    expect(alt.id).toBe('flowseal-alt11');
+    const split = alt.args.indexOf('--name=services-tls');
+    expect(alt.args.slice(0, split).join(' ')).toContain('seqovl=600:seqovl_pattern=fs_google:ip_id=zero');
+    expect(alt.args.slice(split).join(' ')).toContain('seqovl=661:seqovl_pattern=fs_sferum');
+    expect(alt.args.slice(split).join(' ')).not.toContain('ip_id=zero');
   });
 
   it('omits --hostlist-exclude when there are no exclusions', () => {
@@ -99,14 +126,15 @@ describe('buildStrategies', () => {
 describe('Flowseal ports', () => {
   it('pass the argument grammar of the allowlist and fit its length limit', () => {
     for (const variant of FLOWSEAL_VARIANTS) {
+      if (variant.youtubeTls) expect(matchesArgumentGrammar(variant.youtubeTls)).toBe(true);
       expect(matchesArgumentGrammar(variant.tls), variant.id).toBe(true);
     }
   });
 
   it('reference only declared blobs and no Flowseal-only blob names', () => {
-    const declared = new Set(['fake_default_tls', 'fake_default_quic', ...Object.keys(FAKE_BLOB_FILES)]);
+    const declared = new Set(['0x00000000', 'fake_default_tls', 'fake_default_quic', ...Object.keys(FAKE_BLOB_FILES)]);
     for (const strategy of buildStrategies(root, luaArgs, hostlists)) {
-      const text = strategy.args.join(' ');
+      const text = strategy.args.filter((arg) => arg.startsWith('--lua-desync=')).join(' ');
       expect(text).not.toMatch(/tls_4pda|tls_sferum|ACTIVE_|stun2/);
       for (const arg of strategy.args.filter((item) => item.startsWith('--lua-desync=')))
         for (const match of arg.matchAll(/(?:blob|seqovl_pattern)=([^:]+)/g)) expect(declared.has(match[1])).toBe(true);
@@ -116,8 +144,9 @@ describe('Flowseal ports', () => {
   it('keep the QUIC chain per variant and the Discord voice profile on discord,stun', () => {
     for (const variant of FLOWSEAL_VARIANTS) {
       const strategy = buildStrategies(root, luaArgs, hostlists).find(({ id }) => id === variant.id)!;
-      expect(strategy.args).toContain(`--lua-desync=fake:blob=quic_google:repeats=${variant.quicRepeats}`);
-      expect(strategy.args).toContain('--lua-desync=fake:blob=stun:repeats=6');
+      if (variant.quic) expect(strategy.args).toEqual(expect.arrayContaining(variant.quic));
+      else expect(strategy.args).toContain(`--lua-desync=fake:blob=quic_google:repeats=${variant.quicRepeats}`);
+      expect(strategy.args).toContain('--lua-desync=fake:blob=' + (variant.voice ?? 'stun') + ':repeats=6');
       expect(strategy.args).toContain('--filter-l7=discord,stun');
       // Like Flowseal, the TLS, HTTP and QUIC profiles are selected by port and hostlist, not by --filter-l7.
       expect(strategy.args.filter((arg) => arg.startsWith('--filter-l7='))).toEqual(['--filter-l7=discord,stun']);

@@ -16,6 +16,7 @@ type ProfileVariant = {
   id: string;
   name: string;
   tls: string[];
+  youtubeTls?: string[];
   quicRepeats: number;
   discordVoice: string[];
   quic?: string[];
@@ -57,9 +58,10 @@ const variants: ProfileVariant[] = [
     id: variant.id,
     name: variant.name,
     tls: variant.tls,
+    youtubeTls: variant.youtubeTls,
     quicRepeats: variant.quicRepeats,
-    quic: [`--lua-desync=fake:blob=${BLOB_GOOGLE_QUIC}:repeats=${variant.quicRepeats}`],
-    discordVoice: [`--lua-desync=fake:blob=${BLOB_STUN}:repeats=6`],
+    quic: variant.quic ?? [`--lua-desync=fake:blob=${BLOB_GOOGLE_QUIC}:repeats=${variant.quicRepeats}`],
+    discordVoice: [`--lua-desync=fake:blob=${variant.voice ?? BLOB_STUN}:repeats=6`],
   })),
   ...legacyVariants,
 ];
@@ -68,7 +70,7 @@ function checkInputs(root: string, hostlists: HostlistFiles): void {
   if (!path.isAbsolute(root)) {
     throw new TypeError('zapret2 root must be an absolute path');
   }
-  for (const file of [hostlists.tls, hostlists.quic, hostlists.exclude]) {
+  for (const file of [hostlists.tls, hostlists.youtube, hostlists.quic, hostlists.exclude]) {
     if (file !== null && !path.isAbsolute(file)) throw new TypeError('hostlist files must be absolute paths');
   }
 }
@@ -76,6 +78,7 @@ function checkInputs(root: string, hostlists: HostlistFiles): void {
 /** Desync chains that replace the defaults of a profile set; the HTTP profile exists only when `http` is given. */
 interface ProfileChains {
   tls: string[];
+  youtubeTls?: string[];
   quicRepeats: number;
   discordVoice: string[];
   /** Replaces the QUIC `fake` chain of the variant. */
@@ -95,6 +98,17 @@ function buildArgs(root: string, luaArgs: string[], hostlists: HostlistFiles, ch
     `--wf-udp-out=${UDP_PORTS}`,
     ...blobArgs(resolvedRoot),
     ...luaArgs,
+    ...(chains.youtubeTls
+      ? [
+          '--new',
+          '--name=youtube-tls',
+          '--filter-tcp=443',
+          '--hostlist=' + hostlists.youtube,
+          ...exclude,
+          '--payload=tls_client_hello',
+          ...chains.youtubeTls,
+        ]
+      : []),
     '--new',
     '--name=services-tls',
     `--filter-tcp=${TCP_PORTS}`,

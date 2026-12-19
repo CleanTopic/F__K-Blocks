@@ -429,7 +429,7 @@ describe('speed of the search', () => {
     detail: '',
   };
 
-  it('screens built-in strategies and candidates with fail-fast probes; a timeout that fits the network applies to the candidates', async () => {
+  it('checks all services for presets and uses fail-fast probes for generated candidates; a timeout that fits the network applies to the candidates', async () => {
     const h = harness({
       working: [CANDIDATES[1].id],
       probeImpl: async (_signal, id) => probe(id === CANDIDATES[1].id, { results: [control] }),
@@ -438,8 +438,8 @@ describe('speed of the search', () => {
     const calls = h.deps.probe.mock.calls as unknown as Array<[AbortSignal, unknown, string | undefined, unknown]>;
     // The first strategy measures the network for the rest.
     expect(calls.slice(0, 2).map((call) => [call[2], call[3]])).toEqual([
-      ['web', { failFast: true, timeoutMs: 3000, includeControls: true }],
-      ['web', { failFast: true, timeoutMs: 2000 }],
+      ['web', { failFast: false, timeoutMs: 3000, includeControls: true }],
+      ['web', { failFast: false, timeoutMs: 2000 }],
     ]);
     expect(calls[2][3]).toEqual({ failFast: false, includeControls: true });
     // candidates: the screen is quick and fail-fast (control answered in 300 ms: 5 × 300 + 500 = 2000 ms)

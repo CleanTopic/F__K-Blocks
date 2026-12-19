@@ -35,19 +35,28 @@ describe('hostlistContent', () => {
 });
 
 describe('writeHostlists', () => {
-  it('creates the three files and returns absolute paths', async () => {
+  it('creates the files and returns absolute paths', async () => {
     const dir = path.join(await tempDir(), 'nested');
     const files = await writeHostlists(dir, plan);
     expect(files).toEqual({
+      youtube: path.join(dir, HOSTLIST_FILE_NAMES.youtube),
       tls: path.join(dir, HOSTLIST_FILE_NAMES.tls),
       quic: path.join(dir, HOSTLIST_FILE_NAMES.quic),
       exclude: path.join(dir, HOSTLIST_FILE_NAMES.exclude),
     });
     expect(await readFile(files.tls, 'utf8')).toBe('discord.com\nsteampowered.com\n');
+    expect(await readFile(files.youtube, 'utf8')).toBe('');
     expect(await readFile(files.quic, 'utf8')).toBe('youtube.com\nsteampowered.com\n');
     expect(await readFile(files.exclude!, 'utf8')).toBe('gosuslugi.ru\n');
   });
 
+  it('separates YouTube TLS from Discord and custom domains', async () => {
+    const files = await writeHostlists(await tempDir(), {
+      ...plan,
+      tlsDomains: ['discord.com', 'youtube.com', 'example.org', 'googlevideo.com'],
+    });
+    expect(await readFile(files.youtube, 'utf8')).toBe('youtube.com\ngooglevideo.com\n');
+  });
   it('removes a stale exclude file and returns null when there are no exclusions', async () => {
     const dir = await tempDir();
     await writeHostlists(dir, plan);

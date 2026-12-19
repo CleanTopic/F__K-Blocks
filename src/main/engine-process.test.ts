@@ -71,7 +71,12 @@ function harness(root: string, options: Parameters<typeof createEngineProcessWit
   });
   return {
     engine: createEngineProcessWith(root, ['--lua-init=@fixture.lua'], spawn as never, {
-      hostlists: () => ({ tls: path.resolve('tls.txt'), quic: path.resolve('quic.txt'), exclude: null }),
+      hostlists: () => ({
+        tls: path.resolve('tls.txt'),
+        youtube: path.resolve('youtube.txt'),
+        quic: path.resolve('quic.txt'),
+        exclude: null,
+      }),
       ...options,
     }),
     children,
@@ -174,7 +179,7 @@ describe('engine process lifecycle', () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     if (!addr || typeof addr === 'string') throw new Error('Missing test port');
     const engine = createEngineProcessWith(root, [], spawnChild, {
-      hostlists: () => ({ tls: hostlist, quic: hostlist, exclude }),
+      hostlists: () => ({ tls: hostlist, youtube: hostlist, quic: hostlist, exclude }),
       macos: true,
       macProxyPort: addr.port,
       pidFile,
@@ -210,7 +215,7 @@ describe('engine process lifecycle', () => {
       { stdio: 'ignore' },
     );
     const engine = createEngineProcessWith(root, [], spawnChild, {
-      hostlists: () => ({ tls: hostlist, quic: hostlist, exclude: null }),
+      hostlists: () => ({ tls: hostlist, youtube: hostlist, quic: hostlist, exclude: null }),
       macos: true,
       macProxyPort: port,
       pidFile,

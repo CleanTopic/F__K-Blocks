@@ -304,13 +304,17 @@ export class ZapretOrchestrator {
           // ~40 probes); only a strategy that passes the screen gets the complete set of probes.
           const screened = discovered !== null || !launch;
           const probeStarted = Date.now();
-          // The screen gives up on a candidate as soon as one key request fails, and after a timeout that fits this network.
+          // Keep both service results for presets. Only short-circuit the large generated search.
           lastReport = thisReport = await this.deps.probe(
             controller.signal,
             plan,
             screened ? 'web' : undefined,
             screened
-              ? { failFast: true, timeoutMs: screenTimeout, ...(measureNetwork ? { includeControls: true } : {}) }
+              ? {
+                  failFast: discovered !== null,
+                  timeoutMs: screenTimeout,
+                  ...(measureNetwork ? { includeControls: true } : {}),
+                }
               : undefined,
           );
           if (measureNetwork) {

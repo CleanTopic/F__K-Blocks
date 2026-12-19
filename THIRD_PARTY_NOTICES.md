@@ -60,8 +60,8 @@ next to the binaries (`resources/zapret2/`, `resources/macos/`, `resources/vpn/*
 - Copyright (c) 2024-2026 Flowseal (the repository's LICENSE.txt also carries Copyright (c) 2016-2026 bol-van).
   Source: https://github.com/Flowseal/zapret-discord-youtube
 - The built-in strategies `flowseal-*` (`src/engine/flowseal.ts`) are the techniques of its `general.bat` and
-  `general (ALT*).bat` translated into winws2 arguments with this app's own blobs; no script, `.bin` file or
-  binary of that repository is copied, bundled or run. The list of probe addresses is adapted from its tests.
+  `general (ALT*).bat` translated into winws2 arguments. Six data files from Flowseal 2.0.0 are bundled for ALT8 and ALT11.
+  See resources/zapret2/LICENSE-FLOWSEAL.txt and provenance.json. The list of probe addresses is adapted from its tests.
 
 ## npm dependencies
 
