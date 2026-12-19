@@ -99,6 +99,21 @@ describe('engine integrity check', () => {
   });
 });
 
+describe('engine orphan cleanup', () => {
+  it('ends an orphaned winws2 before spawning and records the new pid', async () => {
+    const root = await fixture();
+    const pidFile = path.join(root, 'winws2.pid');
+    const reapOrphan = vi.fn(async () => true);
+    const { engine, children } = harness(root, { pidFile, reapOrphan });
+    const started = engine.start('mock-a', new AbortController().signal);
+    await vi.waitFor(() => expect(children.length).toBe(1));
+    children[0].spawn();
+    await started;
+    expect(reapOrphan).toHaveBeenCalledWith(pidFile, path.join(root, 'winws2.exe'));
+    await vi.waitFor(async () => expect((await readFile(pidFile, 'utf8')).trim()).toBe('4242'));
+  });
+});
+
 describe('engine stop', () => {
   async function running(options: Parameters<typeof createEngineProcessWith>[3] = {}) {
     const h = harness(await fixture(), {

@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { readFile, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 /** Command line of a running process, or null when there is no such process. */
@@ -59,6 +60,78 @@ export async function reapOrphan(
     await sleep(200);
   } catch {
     /* already gone or not ours to signal */
+  }
+  return true;
+}
+
+/** Full image path of a running process, or null when there is no such process (Windows). */
+export type ImageOf = (pid: number) => Promise<string | null>;
+
+/**
+ * The pid goes through the environment, never into the script text, so nothing can be injected into the command.
+ */
+export function windowsImageOf(pid: number): Promise<string | null> {
+  return new Promise((resolve) => {
+    const root = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
+    execFile(
+      path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        '$p = Get-Process -Id ([int]$env:FKB_ORPHAN_PID) -ErrorAction SilentlyContinue; if ($p) { $p.Path }',
+      ],
+      { timeout: 10_000, windowsHide: true, env: { ...process.env, FKB_ORPHAN_PID: String(pid) } },
+      (error, stdout) => {
+        const text = String(stdout).trim();
+        resolve(error || !text ? null : text);
+      },
+    );
+  });
+}
+
+/** `taskkill /PID <pid> /F` with fixed arguments and no shell. */
+export function windowsKill(pid: number): Promise<void> {
+  return new Promise((resolve) => {
+    const root = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
+    execFile(
+      path.join(root, 'System32', 'taskkill.exe'),
+      ['/PID', String(pid), '/F'],
+      { windowsHide: true, timeout: 10_000 },
+      () => resolve(),
+    );
+  });
+}
+
+const sameImage = (a: string, b: string): boolean =>
+  path.win32.normalize(a).toLowerCase() === path.win32.normalize(b).toLowerCase();
+
+/**
+ * After a crash of the app its winws2.exe keeps running and holds the WinDivert handle; a second instance would
+ * then fight it for the same traffic. The previous run's pid file names it; it is ended only when that pid still
+ * runs exactly our winws2.exe (a reused pid belonging to another program is left alone).
+ * Returns true when an orphan was ended.
+ */
+export async function reapOrphanImage(
+  pidFile: string,
+  expectedImage: string,
+  imageOf: ImageOf = windowsImageOf,
+  kill: (pid: number) => Promise<void> = windowsKill,
+): Promise<boolean> {
+  let pid: number;
+  try {
+    pid = Number((await readFile(pidFile, 'utf8')).trim());
+  } catch {
+    return false;
+  }
+  await forgetPid(pidFile);
+  if (!Number.isInteger(pid) || pid <= 4 || pid === process.pid) return false;
+  const image = await imageOf(pid);
+  if (!image || !sameImage(image, expectedImage)) return false;
+  await kill(pid);
+  for (let i = 0; i < 20; i++) {
+    if (!(await imageOf(pid))) return true;
+    await sleep(100);
   }
   return true;
 }

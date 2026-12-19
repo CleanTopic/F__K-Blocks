@@ -267,7 +267,12 @@ function createEngineProcessLazy(): EngineProcess {
         const report = await inspectBundled();
         if (!report.installation.root || report.luaInitArgs.length < 2)
           throw new Error('Встроенный комплект не прошёл локальную проверку.');
-        inner = createEngineProcess(report.installation.root, report.luaInitArgs, currentHostlists);
+        inner = createEngineProcess(
+          report.installation.root,
+          report.luaInitArgs,
+          currentHostlists,
+          path.join(app.getPath('userData'), 'winws2.pid'),
+        );
         for (const listener of exits) unsubscribers.push(inner.onExit(listener));
         for (const listener of logListeners) unsubscribers.push(inner.onLog(listener));
       }

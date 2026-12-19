@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isOurTpws, reapOrphan } from './orphan-process';
+import { isOurTpws, reapOrphan, reapOrphanImage } from './orphan-process';
 
 const ours =
   '/Applications/F__K Blocks.app/Contents/Resources/macos/tpws --tlsrec=midsld --socks --bind-addr=127.0.0.1 --port=19876 --hostlist=/x/include-tls.txt';
@@ -68,6 +68,40 @@ describe('orphaned tpws', () => {
       const file = await pidFile(content);
       expect(await reapOrphan(file, 19876, async () => (content === '99999999' ? null : ours), kill)).toBe(false);
     }
+    expect(kill).not.toHaveBeenCalled();
+  });
+});
+
+describe('orphaned winws2', () => {
+  const image = 'C:\\Program Files\\F__K Blocks\\resources\\zapret2\\winws2.exe';
+
+  it('ends a leftover winws2 whose image is exactly ours and forgets the pid file', async () => {
+    const file = await pidFile('4242\n');
+    let alive = true;
+    const imageOf = vi.fn(async () => (alive ? image.toUpperCase() : null)); // paths compare case-insensitively
+    const kill = vi.fn(async () => {
+      alive = false;
+    });
+    expect(await reapOrphanImage(file, image, imageOf, kill)).toBe(true);
+    expect(kill).toHaveBeenCalledWith(4242);
+    expect(await exists(file)).toBe(false);
+  });
+
+  it('leaves a process with a reused pid and another image alone', async () => {
+    const file = await pidFile('4242\n');
+    const kill = vi.fn(async () => {});
+    expect(await reapOrphanImage(file, image, async () => 'C:\\Windows\\notepad.exe', kill)).toBe(false);
+    expect(await reapOrphanImage(file, image, async () => image, kill)).toBe(false); // pid file already consumed
+    expect(kill).not.toHaveBeenCalled();
+  });
+
+  it('ignores a missing, garbage or tiny pid', async () => {
+    const kill = vi.fn(async () => {});
+    for (const text of ['', 'abc', '0', '4', '-7', '12; calc']) {
+      const file = await pidFile(text);
+      expect(await reapOrphanImage(file, image, async () => image, kill)).toBe(false);
+    }
+    expect(await reapOrphanImage('/nonexistent/winws2.pid', image, async () => image, kill)).toBe(false);
     expect(kill).not.toHaveBeenCalled();
   });
 });

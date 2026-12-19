@@ -7,7 +7,7 @@ import { buildGeneratedStrategy, buildStrategies } from '../engine/strategies';
 import { isProcessElevated } from './elevation';
 import { LogBuffer } from './log-buffer';
 import { MAC_PROXY_PORT, macStrategies } from '../engine/macos';
-import { forgetPid, reapOrphan, recordPid } from './orphan-process';
+import { forgetPid, reapOrphan, reapOrphanImage, recordPid } from './orphan-process';
 import { verifyPinnedFiles } from './integrity';
 import { ZAPRET2_HASHES } from './integrity.generated';
 
@@ -44,9 +44,19 @@ export const NOT_ELEVATED_MESSAGE =
  * The packaged exe carries a requireAdministrator manifest (scripts/set-admin-manifest.ps1), so the
  * child inherits an elevated token; on Windows start() still fails closed with a clear message if not elevated.
  */
-export function createEngineProcess(root: string, luaArgs: string[], hostlists: () => HostlistFiles): EngineProcess {
+export function createEngineProcess(
+  root: string,
+  luaArgs: string[],
+  hostlists: () => HostlistFiles,
+  pidFile?: string,
+): EngineProcess {
   const ensureElevated = process.platform === 'win32' ? () => isProcessElevated() : undefined;
-  return createEngineProcessWith(root, luaArgs, defaultSpawn, { ensureElevated, hostlists, integrity: ZAPRET2_HASHES });
+  return createEngineProcessWith(root, luaArgs, defaultSpawn, {
+    ensureElevated,
+    hostlists,
+    integrity: ZAPRET2_HASHES,
+    pidFile,
+  });
 }
 
 export interface EngineProcessOptions {
@@ -64,8 +74,10 @@ export interface EngineProcessOptions {
   forceKill?: (pid: number | undefined) => Promise<void>;
   /** Expected SHA-256 of every engine file (relative path -> hex), checked right before each spawn. */
   integrity?: Readonly<Record<string, string>>;
-  /** macOS: file recording the tpws pid so a leftover from a crashed run can be ended at the next start. */
+  /** File recording the engine pid so a leftover from a crashed run can be ended at the next start (tpws / winws2). */
   pidFile?: string;
+  /** Windows: ends an orphaned winws2 named by the pid file when it runs exactly `image`; injectable for tests. */
+  reapOrphan?: (pidFile: string, image: string) => Promise<boolean>;
 }
 
 type SpawnFn = typeof defaultSpawn;
@@ -184,7 +196,12 @@ export function createEngineProcessWith(
         });
         if (options.ensureElevated && !(await options.ensureElevated())) throw new Error(NOT_ELEVATED_MESSAGE);
         if (options.integrity) await verifyPinnedFiles(canonicalRoot, options.integrity, [executableName]);
-        if (options.macos && options.pidFile) await reapOrphan(options.pidFile, macPort).catch(() => false);
+        if (options.pidFile) {
+          const reap = options.macos
+            ? reapOrphan(options.pidFile, macPort)
+            : (options.reapOrphan ?? reapOrphanImage)(options.pidFile, canonicalExe);
+          await reap.catch(() => false);
+        }
         if (options.macos) await assertPortFree(macPort);
         if (signal.aborted || disposed) throw stopped();
         const current = ++generation;
@@ -213,7 +230,7 @@ export function createEngineProcessWith(
             process.stdout?.on('data', (chunk: Buffer | string) => log.write('stdout', chunk));
             process.stderr?.on('data', (chunk: Buffer | string) => log.write('stderr', chunk));
             child = process;
-            if (options.macos && options.pidFile) void recordPid(options.pidFile, process.pid).catch(() => undefined);
+            if (options.pidFile) void recordPid(options.pidFile, process.pid).catch(() => undefined);
             process.once('error', () => {
               if (child === process) {
                 child = null;
@@ -244,7 +261,7 @@ export function createEngineProcessWith(
               if (child === process) {
                 child = null;
               }
-              if (options.macos && options.pidFile) void forgetPid(options.pidFile).catch(() => undefined);
+              if (options.pidFile) void forgetPid(options.pidFile).catch(() => undefined);
               log.flush();
               log.note(`--- движок завершился, код ${code === null ? 'нет' : code} ---`);
               for (const listener of exits) {
