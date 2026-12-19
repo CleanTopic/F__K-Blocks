@@ -2,7 +2,7 @@
  * VPN settings: validation of the program lists and of the stored VPN preferences.
  * Pure module (no Node/Electron imports); the main process is the only authority that persists it.
  */
-import type { VpnSettings } from './contracts';
+import type { VpnRoutingMode, VpnSettings } from './contracts';
 
 export const MAX_VPN_APPS = 100;
 export const MAX_VPN_PROFILES = 20;
@@ -11,6 +11,9 @@ const MAX_APP_PATH_LENGTH = 260;
 export const defaultVpnSettings = (): VpnSettings => ({
   experimental: false,
   activeProfileId: null,
+  routingMode: 'all',
+  selectedApps: [],
+  killSwitch: true,
   bypassApps: [],
   blockedApps: [],
   blockWithFirewall: false,
@@ -49,6 +52,8 @@ export function normalizeAppPath(input: unknown): AppPathResult {
 }
 
 /** Case-insensitive comparison key: Windows file names are case-insensitive. */
+export const isRoutingMode = (value: unknown): value is VpnRoutingMode => value === 'all' || value === 'selected';
+
 export const appKey = (path: string): string => path.toLowerCase();
 
 /** The file name of a validated path, for display. */
@@ -74,8 +79,8 @@ function parseAppList(raw: unknown): string[] {
 }
 
 /**
- * Reads stored (untrusted) VPN settings. Invalid pieces fall back to defaults. A program present in both
- * lists stays only in the block list (denying is the safer reading). `knownProfileIds` drops a dangling
+ * Reads stored (untrusted) VPN settings. Invalid pieces fall back to defaults. A program present in the block list and
+ * another one stays only in the block list (denying is the safer reading). `knownProfileIds` drops a dangling
  * `activeProfileId`.
  */
 export function parseVpnSettings(raw: unknown, knownProfileIds?: ReadonlySet<string>): VpnSettings {
@@ -83,10 +88,12 @@ export function parseVpnSettings(raw: unknown, knownProfileIds?: ReadonlySet<str
   if (!isRecord(raw)) return result;
   if (typeof raw.experimental === 'boolean') result.experimental = raw.experimental;
   if (typeof raw.blockWithFirewall === 'boolean') result.blockWithFirewall = raw.blockWithFirewall;
+  if (isRoutingMode(raw.routingMode)) result.routingMode = raw.routingMode;
+  if (typeof raw.killSwitch === 'boolean') result.killSwitch = raw.killSwitch;
   result.blockedApps = parseAppList(raw.blockedApps);
-  result.bypassApps = parseAppList(raw.bypassApps).filter(
-    (path) => !result.blockedApps.some((item) => appKey(item) === appKey(path)),
-  );
+  const notBlocked = (path: string) => !result.blockedApps.some((item) => appKey(item) === appKey(path));
+  result.bypassApps = parseAppList(raw.bypassApps).filter(notBlocked);
+  result.selectedApps = parseAppList(raw.selectedApps).filter(notBlocked);
   if (typeof raw.activeProfileId === 'string' && /^vpn-[a-z0-9]{6,32}$/.test(raw.activeProfileId))
     if (!knownProfileIds || knownProfileIds.has(raw.activeProfileId)) result.activeProfileId = raw.activeProfileId;
   return result;

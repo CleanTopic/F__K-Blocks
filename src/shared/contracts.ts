@@ -161,12 +161,26 @@ export interface VpnProfileInfo {
   summary: string;
 }
 
-/** Stored in preferences (v5). App lists hold absolute Windows paths of .exe files. */
+/**
+ * `all`: everything goes through the VPN except the bypass list; `selected`: only the programs in `selectedApps` do
+ * (sing-box); with AmneziaWG the whole tunnel carries everything and `selectedApps` is only the kill-switch scope.
+ */
+export type VpnRoutingMode = 'all' | 'selected';
+
+/** Stored in preferences (v5, extended without a version bump: missing fields read as the defaults). App lists hold absolute Windows paths of .exe files. */
 export interface VpnSettings {
   /** The experimental mode switch; the VPN cannot be connected while it is off (default). */
   experimental: boolean;
   activeProfileId: string | null;
-  /** Programs whose traffic goes around the VPN (direct). */
+  routingMode: VpnRoutingMode;
+  /** Programs that use the VPN in `selected` mode. */
+  selectedApps: string[];
+  /**
+   * In `selected` mode: while connecting and after the VPN dies, those programs get no network except through the
+   * tunnel, until the user disconnects (Windows Firewall rules that outlive the app).
+   */
+  killSwitch: boolean;
+  /** Programs whose traffic goes around the VPN (direct); used in `all` mode. */
   bypassApps: string[];
   /** Programs that are denied network access. */
   blockedApps: string[];
@@ -174,8 +188,9 @@ export interface VpnSettings {
   blockWithFirewall: boolean;
 }
 
-export type VpnPhase = 'off' | 'starting' | 'on' | 'stopping' | 'error';
-export type VpnAppList = 'bypass' | 'blocked';
+/** `reconnecting`: the VPN dropped and is being restored; `blocked`: kill-switch rules are active but there is no VPN. */
+export type VpnPhase = 'off' | 'starting' | 'on' | 'stopping' | 'error' | 'reconnecting' | 'blocked';
+export type VpnAppList = 'bypass' | 'blocked' | 'selected';
 
 export interface VpnState {
   phase: VpnPhase;
@@ -184,6 +199,8 @@ export interface VpnState {
   supported: boolean;
   /** Whether the engine binary of the active profile is installed (see scripts/fetch-engines). */
   engineInstalled: boolean;
+  /** Kill-switch firewall rules are installed right now (they outlive the app until the user disconnects). */
+  killSwitchActive: boolean;
   settings: VpnSettings;
   profiles: VpnProfileInfo[];
   /** Last redacted engine log lines. */
@@ -205,7 +222,11 @@ export interface VpnApi {
   addApp(list: VpnAppList): Promise<VpnResult>;
   removeApp(list: VpnAppList, path: string): Promise<VpnResult>;
   setBlockWithFirewall(enabled: boolean): Promise<VpnResult>;
+  setRoutingMode(mode: VpnRoutingMode): Promise<VpnResult>;
+  setKillSwitch(enabled: boolean): Promise<VpnResult>;
+  /** Also reconnects from the `blocked` phase. */
   connect(): Promise<VpnResult>;
+  /** Also removes the kill-switch rules (the explicit "unblock" from the `blocked` phase). */
   disconnect(): Promise<VpnResult>;
   onState(listener: (state: VpnState) => void): () => void;
 }

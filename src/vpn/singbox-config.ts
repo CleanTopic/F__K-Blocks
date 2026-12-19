@@ -3,7 +3,10 @@
  *
  * - `blockedApps`  -> `action: reject` by `process_path` (first rule: a blocked program gets nothing, not even DNS);
  * - `bypassApps`   -> `outbound: direct` by `process_path`, and its DNS goes through the system resolver;
- * - everything else goes to the VLESS outbound; private networks stay direct.
+ * - mode `all`: everything else goes to the VLESS outbound; private networks stay direct;
+ * - mode `selected`: only `selectedApps` go to the VLESS outbound, the rest (and private networks) is direct. All DNS
+ *   goes through the tunnel: Windows resolves names in the DNS Client service (svchost.exe), not in the program, so
+ *   DNS cannot be split by program without leaking the names of the selected ones.
  *
  * Paths come from `normalizeAppPath` and are matched exactly. Windows paths are case-insensitive, so both the
  * stored spelling and a lower-cased one are listed (sing-box compares the strings as they are).
@@ -17,6 +20,16 @@ export const TUN_ADDRESS = ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'] as const;
 export interface SingBoxRules {
   bypassApps: readonly string[];
   blockedApps: readonly string[];
+  /** Defaults to `all`. */
+  routingMode?: 'all' | 'selected';
+  selectedApps?: readonly string[];
+}
+
+/** A password-protected local HTTP proxy the watchdog uses to test the tunnel; it always routes to the VLESS outbound. */
+export interface SingBoxProbe {
+  port: number;
+  username: string;
+  password: string;
 }
 
 type Json = Record<string, unknown>;
@@ -56,10 +69,13 @@ function transportSettings(profile: VlessProfile): Json | undefined {
   }
 }
 
-export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules): Json {
+export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, probe?: SingBoxProbe): Json {
+  const selectedMode = rules.routingMode === 'selected';
   const blocked = pathVariants(rules.blockedApps);
-  const bypass = pathVariants(rules.bypassApps);
-  const hasProcessRules = blocked.length > 0 || bypass.length > 0;
+  // Only the list of the current mode takes part: `bypass` is meaningless when everything else is direct anyway.
+  const bypass = selectedMode ? [] : pathVariants(rules.bypassApps);
+  const selected = selectedMode ? pathVariants(rules.selectedApps ?? []) : [];
+  const hasProcessRules = blocked.length > 0 || bypass.length > 0 || selected.length > 0;
 
   const outbound: Json = {
     type: 'vless',
@@ -82,9 +98,11 @@ export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules): 
   const routeRules: Json[] = [];
   // Blocked programs first: nothing of theirs may reach the sniffing, DNS or proxy rules below.
   if (blocked.length) routeRules.push({ process_path: blocked, action: 'reject' });
+  if (probe) routeRules.push({ inbound: ['probe-in'], action: 'route', outbound: 'proxy' });
   routeRules.push({ action: 'sniff' }, { protocol: 'dns', action: 'hijack-dns' });
   if (bypass.length) routeRules.push({ process_path: bypass, action: 'route', outbound: 'direct' });
   routeRules.push({ ip_is_private: true, action: 'route', outbound: 'direct' });
+  if (selected.length) routeRules.push({ process_path: selected, action: 'route', outbound: 'proxy' });
 
   return {
     log: { level: 'warn', timestamp: true },
@@ -105,14 +123,26 @@ export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules): 
         address: [...TUN_ADDRESS],
         mtu: 1400,
         auto_route: true,
-        strict_route: false,
+        // Windows: also stops the DNS Client from asking the physical adapters' servers in parallel (a name leak).
+        strict_route: selectedMode,
         stack: 'mixed',
       },
+      ...(probe
+        ? [
+            {
+              type: 'mixed',
+              tag: 'probe-in',
+              listen: '127.0.0.1',
+              listen_port: probe.port,
+              users: [{ username: probe.username, password: probe.password }],
+            },
+          ]
+        : []),
     ],
     outbounds: [outbound, { type: 'direct', tag: 'direct' }],
     route: {
       rules: routeRules,
-      final: 'proxy',
+      final: selectedMode ? 'direct' : 'proxy',
       auto_detect_interface: true,
       default_domain_resolver: 'dns-direct',
       // Needed for process_path rules; harmless when there are none.

@@ -331,6 +331,9 @@ describe('parsePreferences (migration)', () => {
       vpn: {
         experimental: true,
         activeProfileId: 'vpn-abc123def456',
+        routingMode: 'selected' as const,
+        selectedApps: ['C:\\Apps\\chat.exe'],
+        killSwitch: false,
         bypassApps: ['C:\\Games\\game.exe'],
         blockedApps: ['C:\\Tools\\tracker.exe'],
         blockWithFirewall: true,
@@ -477,6 +480,9 @@ describe('VPN preferences (v5)', () => {
       expect(parsed.vpn).toEqual({
         experimental: false,
         activeProfileId: null,
+        routingMode: 'all',
+        selectedApps: [],
+        killSwitch: true,
         bypassApps: [],
         blockedApps: [],
         blockWithFirewall: false,

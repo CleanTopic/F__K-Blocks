@@ -1,10 +1,13 @@
 import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { access, mkdir, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import path from 'node:path';
 import { serializeAwgConfig } from '../vpn/awg';
 import { buildSingBoxConfig, serializeSingBoxConfig } from '../vpn/singbox-config';
 import type { VpnBackend, VpnRules } from './vpn-manager';
 import type { StoredProfile } from './vpn-store';
+import { probeTunnel, type ProbeProxy } from './vpn-probe';
 import type { VpnEngineProcess } from './vpn-process';
 
 export const SINGBOX_EXECUTABLE = 'sing-box.exe';
@@ -47,20 +50,39 @@ export interface SingBoxBackendOptions {
   runDirectory: string;
   engine: VpnEngineProcess;
   files?: VpnFiles;
+  /** A free local TCP port for the probe inbound. */
+  pickPort?: () => Promise<number>;
+  probe?: (proxy: ProbeProxy) => Promise<boolean>;
 }
+
+export const freePort = (): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as { port: number };
+      server.close(() => resolve(port));
+    });
+  });
 
 /** VLESS through sing-box in TUN mode with per-program rules. */
 export function createSingBoxBackend(options: SingBoxBackendOptions): VpnBackend {
   const files = options.files ?? nodeVpnFiles;
   const configFile = path.join(options.runDirectory, 'sing-box.json');
   const engine = options.engine;
+  let proxy: ProbeProxy | null = null;
   return {
     isInstalled: () => files.exists(path.join(options.engineRoot, SINGBOX_EXECUTABLE)),
     async start(profile: StoredProfile, rules: VpnRules, signal) {
       if (profile.kind !== 'vless') throw new Error('Этот профиль запускается другим движком.');
       const vless = profile.vless;
-      const secrets = [vless.uuid, vless.publicKey ?? '', vless.shortId];
-      const config = buildSingBoxConfig(vless, rules);
+      proxy = {
+        port: await (options.pickPort ?? freePort)(),
+        username: randomBytes(8).toString('hex'),
+        password: randomBytes(16).toString('hex'),
+      };
+      const secrets = [vless.uuid, vless.publicKey ?? '', vless.shortId, proxy.username, proxy.password];
+      const config = buildSingBoxConfig(vless, rules, proxy);
       // Level "info" prints the "started" marker; everything but warnings is dropped by SINGBOX_KEEP.
       (config.log as Record<string, unknown>).level = 'info';
       await files.write(configFile, serializeSingBoxConfig(config));
@@ -89,10 +111,12 @@ export function createSingBoxBackend(options: SingBoxBackendOptions): VpnBackend
       }
     },
     async stop() {
+      proxy = null;
       await engine.stop();
       await files.remove(configFile).catch(() => undefined);
     },
     isRunning: () => engine.isRunning(),
+    probe: () => (proxy ? (options.probe ?? probeTunnel)(proxy) : Promise.resolve(false)),
     onExit: (listener) => engine.onExit(() => listener()),
     getLog: () => engine.getLog(),
     async cleanup() {
@@ -107,12 +131,20 @@ export type CommandRunner = (
   file: string,
   args: string[],
   timeoutMs: number,
+  /** Added to the environment of the child (data for a fixed script goes here, never into the command line). */
+  env?: Record<string, string>,
 ) => Promise<{ code: number | null; output: string }>;
 
-export const runCommand: CommandRunner = (file, args, timeoutMs) =>
+export const runCommand: CommandRunner = (file, args, timeoutMs, env) =>
   new Promise((resolve) => {
     try {
-      execFile(file, args, { windowsHide: true, timeout: timeoutMs, shell: false }, (error, stdout) => {
+      const options = {
+        windowsHide: true,
+        timeout: timeoutMs,
+        shell: false,
+        ...(env ? { env: { ...process.env, ...env } } : {}),
+      };
+      execFile(file, args, options, (error, stdout) => {
         const code = error
           ? typeof (error as { code?: unknown }).code === 'number'
             ? (error as { code: number }).code
@@ -137,6 +169,7 @@ export interface AwgBackendOptions {
   /** How often a running tunnel is checked for having stopped. */
   pollMs?: number;
   waitUpMs?: number;
+  probe?: () => Promise<boolean>;
 }
 
 /**
@@ -221,6 +254,7 @@ export function createAwgBackend(options: AwgBackendOptions): VpnBackend {
       await files.remove(confFile).catch(() => undefined);
     },
     isRunning: () => running,
+    probe: () => (options.probe ?? probeTunnel)(),
     onExit(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
