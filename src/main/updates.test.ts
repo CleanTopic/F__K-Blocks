@@ -272,3 +272,41 @@ describe('UpdateChecker: opening the release page', () => {
     expect(t.openExternal).not.toHaveBeenCalled();
   });
 });
+
+describe('UpdateChecker: concurrency', () => {
+  it('a manual check during a failing automatic check still reports the error', async () => {
+    let calls = 0;
+    const t = setup({
+      fetch: async () => {
+        calls++;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        throw new Error('offline');
+      },
+    });
+    const automatic = t.checker.checkOnStartup();
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    const manual = t.checker.checkNow();
+    expect((await automatic).status).toBe('none');
+    expect(await manual).toEqual({ status: 'error' });
+    expect(calls).toBe(2);
+  });
+
+  it('keeps the dismissal made while a check was finishing', async () => {
+    let release_!: () => void;
+    const gate = new Promise<void>((resolve) => (release_ = resolve));
+    const t = setup({
+      updates: { latest: { version: '1.1.0', url: releaseUrl('1.1.0'), notes: '' } as never },
+      fetch: async () => {
+        await gate;
+        return reply(200, release('1.1.0'));
+      },
+    });
+    await t.checker.refresh();
+    expect(t.checker.getState().status).toBe('available');
+    const check = t.checker.checkOnStartup();
+    const dismissed = t.checker.dismiss();
+    release_();
+    await Promise.all([check, dismissed]);
+    expect(t.stored().dismissedVersion).toBe('1.1.0');
+  });
+});

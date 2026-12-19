@@ -50,7 +50,9 @@ type FetchOutcome =
  */
 export class UpdateChecker {
   private state: UpdateState = NONE;
-  private inflight: Promise<UpdateState> | null = null;
+  private inflight: { manual: boolean; promise: Promise<UpdateState> } | null = null;
+  /** Read-modify-write of the stored bookkeeping runs one at a time (dismiss vs. a finishing check). */
+  private storage: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly deps: UpdateCheckerDeps) {}
 
@@ -83,8 +85,11 @@ export class UpdateChecker {
   /** Hides the announced version until a newer one appears. */
   async dismiss(): Promise<UpdateState> {
     if (this.state.status !== 'available') return this.state;
-    const { updates } = await this.deps.read();
-    await this.deps.write({ ...updates, dismissedVersion: this.state.version });
+    const version = this.state.version;
+    await this.locked(async () => {
+      const { updates } = await this.deps.read();
+      await this.deps.write({ ...updates, dismissedVersion: version });
+    });
     return this.setState(NONE);
   }
 
@@ -95,12 +100,23 @@ export class UpdateChecker {
     return true;
   }
 
-  private run(manual: boolean): Promise<UpdateState> {
-    // One request at a time: a manual click during the automatic check shares its result.
-    this.inflight ??= this.execute(manual).finally(() => {
-      this.inflight = null;
-    });
-    return this.inflight;
+  private locked<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.storage.then(task);
+    this.storage = run.catch(() => undefined);
+    return run;
+  }
+
+  private async run(manual: boolean): Promise<UpdateState> {
+    // One request at a time. A second caller shares the running check, except that a manual click must still get
+    // its own result (errors are reported, a hidden version is shown again), so it waits for an automatic one first.
+    while (this.inflight && manual && !this.inflight.manual) await this.inflight.promise.catch(() => undefined);
+    if (!this.inflight) {
+      const promise = this.execute(manual).finally(() => {
+        this.inflight = null;
+      });
+      this.inflight = { manual, promise };
+    }
+    return this.inflight.promise;
   }
 
   private async execute(manual: boolean): Promise<UpdateState> {
@@ -109,17 +125,20 @@ export class UpdateChecker {
       this.deps.log(`[updates] check failed: ${outcome.reason}`);
       return manual ? { status: 'error' } : this.state;
     }
-    const { updates } = await this.deps.read();
-    const latest =
-      outcome.kind === 'release' && isNewerVersion(outcome.release.version, this.deps.currentVersion)
-        ? outcome.release
-        : null;
-    const next: UpdatePreferences = {
-      lastCheckedAt: this.deps.now(),
-      dismissedVersion: manual && latest?.version === updates.dismissedVersion ? null : updates.dismissedVersion,
-      latest,
-    };
-    await this.deps.write(next);
+    const next = await this.locked(async () => {
+      const { updates } = await this.deps.read();
+      const latest =
+        outcome.kind === 'release' && isNewerVersion(outcome.release.version, this.deps.currentVersion)
+          ? outcome.release
+          : null;
+      const stored: UpdatePreferences = {
+        lastCheckedAt: this.deps.now(),
+        dismissedVersion: manual && latest?.version === updates.dismissedVersion ? null : updates.dismissedVersion,
+        latest,
+      };
+      await this.deps.write(stored);
+      return stored;
+    });
     if (outcome.kind === 'no-releases') this.deps.log('[updates] the project has no releases yet');
     return this.setState(this.visibleRelease(next));
   }
