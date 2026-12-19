@@ -76,6 +76,9 @@ try {
     if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw 'Version branding failed.' }
     & (Join-Path $root 'scripts\set-admin-manifest.ps1') -ExePath $exe
     if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw 'Administrator manifest update failed.' }
+    # The app runs elevated: switch off ELECTRON_RUN_AS_NODE, NODE_OPTIONS and --inspect so the exe cannot be used as a Node shell.
+    & node (Join-Path $root 'scripts\flip-fuses.cjs') $exe
+    if ($LASTEXITCODE -ne 0) { throw 'Switching off Electron fuses failed.' }
     # Integrity: the engines run elevated, so the copied files must equal the sums embedded in the application code
     # (src/main/integrity.generated.ts, generated from provenance.json) and the committed VPN pins.
     $generatedModule = Get-Content -LiteralPath (Join-Path $root 'src\main\integrity.generated.ts') -Raw
