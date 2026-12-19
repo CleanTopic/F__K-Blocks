@@ -376,7 +376,8 @@ function hardenSession(): void {
 function shutdownOnce(): Promise<void> {
   if (updateTimer) clearTimeout(updateTimer);
   shutdown ??= (async () => {
-    await browsers?.stop();
+    // Never let a stuck network helper block quitting: BrowserProxy kills it after 20 s, this is the backstop.
+    if (browsers) await Promise.race([browsers.stop(), new Promise<void>((resolve) => setTimeout(resolve, 30_000))]);
     try {
       await orchestrator?.close();
     } catch {

@@ -121,11 +121,54 @@ func restore(_ auth: AuthorizationRef, lease: Lease, file: URL) throws {
   throw last
 }
 
+func authorize() throws -> AuthorizationRef {
+  var reference: AuthorizationRef?
+  let status = AuthorizationCreate(nil, nil, [], &reference)
+  guard status == errAuthorizationSuccess, let auth = reference else {
+    print("CREATE \(status)")
+    throw Problem.denied
+  }
+  let rightsStatus = "system.preferences.network".withCString { name in
+    var item = AuthorizationItem(name: name, valueLength: 0, value: nil, flags: 0)
+    return withUnsafeMutablePointer(to: &item) { pointer in
+      var rights = AuthorizationRights(count: 1, items: pointer)
+      return AuthorizationCopyRights(auth, &rights, nil, [.extendRights, .interactionAllowed], nil)
+    }
+  }
+  guard rightsStatus == errAuthorizationSuccess else {
+    print("AUTH \(rightsStatus)")
+    AuthorizationFree(auth, [])
+    throw Problem.denied
+  }
+  return auth
+}
+
+// Rolls back a lease left by a helper that was killed. Does nothing when no lease file exists.
+func restoreLeftover(file: URL) throws {
+  guard FileManager.default.fileExists(atPath: file.path) else { return }
+  let auth = try authorize()
+  defer { AuthorizationFree(auth, []) }
+  try restore(auth, lease: JSONDecoder().decode(Lease.self, from: Data(contentsOf: file)), file: file)
+}
+
 func run() throws {
   let args = CommandLine.arguments
-  guard args.count == 2, args[1] == "--check" || matches(args[1]) else { throw Problem.invalid }
+  let file = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(
+    "browser-proxy.json")
+  if args.count == 2, args[1] == "--restore" {
+    try restoreLeftover(file: file)
+    return
+  }
+  // The PAC address carries a secret path, so it comes through stdin and not through argv (visible in `ps`).
+  var pacUrl = ""
+  if args.count == 1 {
+    pacUrl = readLine(strippingNewline: true) ?? ""
+    guard matches(pacUrl) else { throw Problem.invalid }
+  } else {
+    guard args.count == 2, args[1] == "--check" else { throw Problem.invalid }
+  }
   let id = try primary()
-  if args[1] == "--check" {
+  if args.count == 2 {
     let prefs = try preferences(nil)
     let proxy = try serviceProxy(prefs, id)
     try validate(SCNetworkProtocolGetConfiguration(proxy) as? Config ?? [:])
@@ -133,8 +176,6 @@ func run() throws {
     return
   }
 
-  let file = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(
-    "browser-proxy.json")
   if !FileManager.default.fileExists(atPath: file.path) {
     let proxy = try serviceProxy(preferences(nil), id)
     try validate(SCNetworkProtocolGetConfiguration(proxy) as? Config ?? [:])
@@ -145,26 +186,8 @@ func run() throws {
   let cancellation = DispatchSource.makeReadSource(fileDescriptor: STDIN_FILENO, queue: queue)
   cancellation.setEventHandler { _exit(0) }
   cancellation.resume()
-  var reference: AuthorizationRef?
-  let status = AuthorizationCreate(nil, nil, [], &reference)
-  guard status == errAuthorizationSuccess,
-    let auth = reference
-  else {
-    print("CREATE \(status)")
-    throw Problem.denied
-  }
+  let auth = try authorize()
   defer { AuthorizationFree(auth, []) }
-  let rightsStatus = "system.preferences.network".withCString { name in
-    var item = AuthorizationItem(name: name, valueLength: 0, value: nil, flags: 0)
-    return withUnsafeMutablePointer(to: &item) { pointer in
-      var rights = AuthorizationRights(count: 1, items: pointer)
-      return AuthorizationCopyRights(auth, &rights, nil, [.extendRights, .interactionAllowed], nil)
-    }
-  }
-  guard rightsStatus == errAuthorizationSuccess else {
-    print("AUTH \(rightsStatus)")
-    throw Problem.denied
-  }
   cancellation.cancel()
   queue.sync {}
   var fd = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
@@ -180,16 +203,16 @@ func run() throws {
       guard try primary() == id else { throw Problem.changed }
       try validate(config)
       let saved = Lease(
-        service: id, url: args[1], oldEnable: config[enableKey] as? Int,
+        service: id, url: pacUrl, oldEnable: config[enableKey] as? Int,
         oldURL: config[urlKey] as? String)
       try JSONEncoder().encode(saved).write(to: file, options: .atomic)
       lease = saved
       config[enableKey] = 1
-      config[urlKey] = args[1]
+      config[urlKey] = pacUrl
     }
     var active = false
     for _ in 0..<100 {
-      if let state = SCDynamicStoreCopyProxies(nil) as? Config, state[urlKey] as? String == args[1],
+      if let state = SCDynamicStoreCopyProxies(nil) as? Config, state[urlKey] as? String == pacUrl,
         (state[enableKey] as? NSNumber)?.boolValue == true
       {
         active = true
@@ -201,7 +224,7 @@ func run() throws {
       if let store = SCDynamicStoreCreate(nil, "F__K Blocks" as CFString, nil, nil),
         let setup = SCDynamicStoreCopyValue(
           store, "Setup:/Network/Service/\(id)/Proxies" as CFString) as? Config,
-        setup[urlKey] as? String == args[1]
+        setup[urlKey] as? String == pacUrl
       {
         throw Problem.scoped
       }
@@ -212,7 +235,7 @@ func run() throws {
     // The parent closes stdin on stop. EOF also works when Electron exits unexpectedly.
     while poll(&fd, 1, 1500) == 0 {
       guard try primary() == id,
-        let state = SCDynamicStoreCopyProxies(nil) as? Config, state[urlKey] as? String == args[1],
+        let state = SCDynamicStoreCopyProxies(nil) as? Config, state[urlKey] as? String == pacUrl,
         (state[enableKey] as? NSNumber)?.boolValue == true
       else { throw Problem.changed }
     }

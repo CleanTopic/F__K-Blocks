@@ -35,7 +35,7 @@ describe.skipIf(process.platform === 'win32')('BrowserProxy', () => {
     expect(await readdir(directory)).toEqual(['helper']);
   });
   it('keeps one helper per connection and releases its PAC endpoint on exit', async () => {
-    const proxy = await fixture('echo "$1" >> urls; echo READY; cat >/dev/null');
+    const proxy = await fixture('read url; echo "$url" >> urls; echo READY; cat >/dev/null');
     const done = proxy.connect([]);
     await proxy.started;
     expect(proxy.state.phase).toBe('on');
@@ -94,5 +94,52 @@ describe.skipIf(process.platform === 'win32')('BrowserProxy', () => {
     const proxy = await fixture('echo ERROR existing; exit 1');
     await proxy.connect([]);
     expect(proxy.state.detail).toContain('другой прокси');
+  });
+  it('passes the secret PAC address on stdin, never in argv', async () => {
+    const proxy = await fixture('echo "argc=$#" > argc; read url; echo "$url" > url; echo READY; cat >/dev/null');
+    const done = proxy.connect([]);
+    await proxy.started;
+    await proxy.stop();
+    await done;
+    expect((await readFile(join(directory, 'argc'), 'utf8')).trim()).toBe('argc=0');
+    expect((await readFile(join(directory, 'url'), 'utf8')).trim()).toMatch(
+      /^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{32}\.pac$/,
+    );
+  });
+  it('rolls the system settings back when the helper is killed while the app keeps running', async () => {
+    const proxy = await fixture(
+      'if [ "$1" = --restore ]; then echo restored > restored; rm -f browser-proxy.json; exit 0; fi; ' +
+        'read url; echo lease > browser-proxy.json; echo READY; kill -9 $$',
+    );
+    await proxy.connect([]);
+    expect(proxy.state.phase).toBe('error');
+    expect(proxy.state.detail).toContain('завершился неожиданно');
+    expect(await readdir(directory)).toEqual(['helper', 'restored']);
+  });
+  it('reports a failed rollback after the helper is killed', async () => {
+    const proxy = await fixture(
+      'if [ "$1" = --restore ]; then exit 1; fi; read url; echo lease > browser-proxy.json; echo READY; kill -9 $$',
+    );
+    await proxy.connect([]);
+    expect(proxy.state.phase).toBe('error');
+    expect(proxy.state.detail).toContain('восстановить');
+  });
+  it('does not try a rollback when the helper itself reported why it stopped', async () => {
+    const proxy = await fixture(
+      'if [ "$1" = --restore ]; then echo restored > restored; exit 0; fi; read url; echo ERROR changed; exit 1',
+    );
+    await proxy.connect([]);
+    expect(proxy.state.detail).toContain('Настройки сети изменились');
+    expect(await readdir(directory)).toEqual(['helper']);
+  });
+  it('kills a helper that does not restore in time so quitting cannot hang', async () => {
+    const proxy = await fixture('read url; echo READY; exec sleep 30');
+    const done = proxy.connect([]);
+    await proxy.started;
+    const started = Date.now();
+    await proxy.stop(200);
+    await done;
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(proxy.state.phase).toBe('error');
   });
 });
