@@ -3,7 +3,7 @@
 # Jobs:
 #   check            ubuntu-latest. npm ci, then typecheck, test, build.
 #                    lint and format:check run too and block the job on failure.
-#   package-windows  windows-latest. Fetches the pinned VPN engines (scripts/fetch-engines.ps1), then builds the
+#   package-windows  windows-latest. Fetches the pinned VPN engines (scripts/fetch-engines.ps1), derives their embedded hashes (pin:vpn), then builds the
 #                    portable Windows x64 package via scripts/package-windows.ps1.
 #                    Runs only on workflow_dispatch or on tags v*, after check passes.
 #   release          ubuntu-latest. On tags vX.Y.Z, vX.Y.Z-beta.N and vX.Y.Z-rc.N (rules: scripts/release-tag.cjs): zips the portable
@@ -113,6 +113,13 @@ jobs:
       # The step fails on any checksum mismatch; the binaries are never committed.
       - name: Fetch VPN engines
         run: npm run fetch-engines
+        shell: pwsh
+
+      # Trust anchor = the archive SHA-256 verified above. The hashes of the extracted engine files are computed here
+      # and embedded into the application code (src/main/integrity.generated.ts) by the build; the app never reads
+      # hashes from its own folder. Order: fetch-engines -> pin:vpn -> build (prebuild regenerates) -> package (verifies).
+      - name: Pin VPN engine hashes
+        run: npm run pin:vpn
         shell: pwsh
 
       - name: Build

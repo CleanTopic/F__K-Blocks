@@ -84,7 +84,7 @@ try {
     & node (Join-Path $root 'scripts\flip-fuses.cjs') $exe
     if ($LASTEXITCODE -ne 0) { throw 'Switching off Electron fuses failed.' }
     # Integrity: the engines run elevated, so the copied files must equal the sums embedded in the application code
-    # (src/main/integrity.generated.ts, generated from provenance.json) and the committed VPN pins.
+    # (src/main/integrity.generated.ts, generated from provenance.json) and the VPN pins derived in this build (resources\vpn-pins.json, from archives verified against the SHA-256 in fetch-engines.ps1).
     $generatedModule = Get-Content -LiteralPath (Join-Path $root 'src\main\integrity.generated.ts') -Raw
     $provenance = Get-Content -LiteralPath (Join-Path $zapret 'provenance.json') -Raw | ConvertFrom-Json
     foreach ($component in $provenance.components) {
@@ -95,10 +95,12 @@ try {
         if (-not $generatedModule.Contains($component.sha256)) { throw "integrity.generated.ts is stale for $($component.path). Run npm run gen:integrity and rebuild." }
     }
     if ($vpnPresent) {
-        $pins = Get-Content -LiteralPath (Join-Path $root 'scripts\vpn-pins.json') -Raw | ConvertFrom-Json
+        $pinsFile = Join-Path $root 'resources\vpn-pins.json'
+        if (-not (Test-Path -LiteralPath $pinsFile)) { throw 'resources\vpn-pins.json is missing. Run npm run fetch-engines, npm run pin:vpn and rebuild.' }
+        $pins = Get-Content -LiteralPath $pinsFile -Raw | ConvertFrom-Json
         foreach ($engineName in @('sing-box', 'amneziawg')) {
             $enginePins = $pins.$engineName
-            if (-not $enginePins) { throw "No pinned SHA-256 for the $engineName engine. Run npm run pin:vpn, review and commit scripts/vpn-pins.json, rebuild." }
+            if (-not $enginePins) { throw "No pinned SHA-256 for the $engineName engine. Run npm run pin:vpn and rebuild." }
             foreach ($pin in $enginePins.PSObject.Properties) {
                 $copied = Join-Path (Join-Path (Join-Path $appResources 'vpn') $engineName) $pin.Name
                 if (-not (Test-Path -LiteralPath $copied)) { throw "VPN engine file is missing: $engineName\$($pin.Name)" }

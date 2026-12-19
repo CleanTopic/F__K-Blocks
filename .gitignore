@@ -10,3 +10,5 @@ coverage/
 
 # VPN engines downloaded by scripts/fetch-engines (never committed)
 resources/vpn/
+# VPN engine hashes derived on the build machine by `npm run pin:vpn` (embedded into the build)
+resources/vpn-pins.json
