@@ -7,6 +7,7 @@ import { buildGeneratedStrategy, buildStrategies } from '../engine/strategies';
 import { isProcessElevated } from './elevation';
 import { LogBuffer } from './log-buffer';
 import { MAC_PROXY_PORT, macStrategies } from '../engine/macos';
+import { forgetPid, reapOrphan, recordPid } from './orphan-process';
 
 export interface EngineProcess {
   /**
@@ -45,6 +46,8 @@ export interface EngineProcessOptions {
   logLines?: number;
   macos?: boolean;
   macProxyPort?: number;
+  /** macOS: file recording the tpws pid so a leftover from a crashed run can be ended at the next start. */
+  pidFile?: string;
 }
 
 type SpawnFn = typeof defaultSpawn;
@@ -149,6 +152,7 @@ export function createEngineProcessWith(
           throw new Error(`Нет доступа к встроенному ${executableName}.`);
         });
         if (options.ensureElevated && !(await options.ensureElevated())) throw new Error(NOT_ELEVATED_MESSAGE);
+        if (options.macos && options.pidFile) await reapOrphan(options.pidFile, macPort).catch(() => false);
         if (options.macos) await assertPortFree(macPort);
         if (signal.aborted || disposed) throw stopped();
         const current = ++generation;
@@ -175,6 +179,7 @@ export function createEngineProcessWith(
             process.stdout?.on('data', (chunk: Buffer | string) => log.write('stdout', chunk));
             process.stderr?.on('data', (chunk: Buffer | string) => log.write('stderr', chunk));
             child = process;
+            if (options.macos && options.pidFile) void recordPid(options.pidFile, process.pid).catch(() => undefined);
             process.once('error', () => {
               if (child === process) {
                 child = null;
@@ -200,6 +205,7 @@ export function createEngineProcessWith(
               if (child === process) {
                 child = null;
               }
+              if (options.macos && options.pidFile) void forgetPid(options.pidFile).catch(() => undefined);
               log.flush();
               log.note(`--- движок завершился, код ${code === null ? 'нет' : code} ---`);
               for (const listener of exits) {
@@ -287,10 +293,12 @@ export function createMacEngineProcess(
   root: string,
   hostlists: () => HostlistFiles,
   macProxyPort?: number,
+  pidFile?: string,
 ): EngineProcess {
   return createEngineProcessWith(root, [], defaultSpawn, {
     macos: true,
     hostlists,
     macProxyPort,
+    pidFile,
   });
 }

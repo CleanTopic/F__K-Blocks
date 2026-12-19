@@ -170,7 +170,12 @@ function createOrchestrator(): ZapretOrchestrator {
     });
   }
   engine = mac
-    ? createMacEngineProcess(path.join(resourcesDirectory(), 'macos'), currentHostlists)
+    ? createMacEngineProcess(
+        path.join(resourcesDirectory(), 'macos'),
+        currentHostlists,
+        undefined,
+        path.join(app.getPath('userData'), 'tpws.pid'),
+      )
     : createEngineProcessLazy();
   return new ZapretOrchestrator({
     inspect: inspectBundled,

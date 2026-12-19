@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { spawn as spawnChild } from 'node:child_process';
 import { createServer } from 'node:net';
 import { PassThrough } from 'node:stream';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -77,6 +77,7 @@ describe('engine process lifecycle', () => {
     const root = path.resolve('resources/macos');
     const hostlist = path.join(os.tmpdir(), `tpws-host-${process.pid}.txt`);
     const exclude = path.join(os.tmpdir(), `tpws-exclude-${process.pid}.txt`);
+    const pidFile = path.join(os.tmpdir(), `tpws-pid-${process.pid}.txt`);
     await writeFile(hostlist, 'example.com\n');
     await writeFile(exclude, 'excluded.example\n');
     // Let the application keep using its normal port while the test runs.
@@ -92,16 +93,57 @@ describe('engine process lifecycle', () => {
       hostlists: () => ({ tls: hostlist, quic: hostlist, exclude }),
       macos: true,
       macProxyPort: addr.port,
+      pidFile,
     });
     try {
       await engine.start('mac-tlsrec-3', new AbortController().signal);
       expect(engine.isRunning()).toBe(true);
+      await vi.waitFor(async () => expect(Number((await readFile(pidFile, 'utf8')).trim())).toBeGreaterThan(1));
       await engine.stop();
       expect(engine.isRunning()).toBe(false);
+      await vi.waitFor(async () => expect(await readFile(pidFile).catch(() => null)).toBeNull());
     } finally {
       await engine.dispose();
       await rm(hostlist, { force: true });
       await rm(exclude, { force: true });
+      await rm(pidFile, { force: true });
+    }
+  });
+  it.skipIf(process.platform !== 'darwin')('ends tpws orphaned by a crashed run before taking its port', async () => {
+    const root = path.resolve('resources/macos');
+    const hostlist = path.join(os.tmpdir(), `tpws-orphan-host-${process.pid}.txt`);
+    const pidFile = path.join(os.tmpdir(), `tpws-orphan-pid-${process.pid}.txt`);
+    await writeFile(hostlist, 'example.com\n');
+    const probe = createServer();
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+    const address = probe.address();
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+    if (!address || typeof address === 'string') throw new Error('Missing test port');
+    const port = address.port;
+    const orphan = spawnChild(
+      path.join(root, 'tpws'),
+      ['--tlsrec=midsld', '--socks', '--bind-addr=127.0.0.1', `--port=${port}`, `--hostlist=${hostlist}`],
+      { stdio: 'ignore' },
+    );
+    const engine = createEngineProcessWith(root, [], spawnChild, {
+      hostlists: () => ({ tls: hostlist, quic: hostlist, exclude: null }),
+      macos: true,
+      macProxyPort: port,
+      pidFile,
+    });
+    try {
+      await writeFile(pidFile, `${orphan.pid}\n`);
+      await vi.waitFor(() => expect(orphan.pid).toBeGreaterThan(1));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const gone = new Promise<void>((resolve) => orphan.once('exit', () => resolve()));
+      await engine.start('mac-tlsrec-3', new AbortController().signal);
+      await gone;
+      expect(engine.isRunning()).toBe(true);
+    } finally {
+      orphan.kill('SIGKILL');
+      await engine.dispose();
+      await rm(hostlist, { force: true });
+      await rm(pidFile, { force: true });
     }
   });
   it('starts only an allowlisted strategy with fixed executable/cwd and reports exit', async () => {
