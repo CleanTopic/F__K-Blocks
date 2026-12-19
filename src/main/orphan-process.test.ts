@@ -1,0 +1,73 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { isOurTpws, reapOrphan } from './orphan-process';
+
+const ours =
+  '/Applications/F__K Blocks.app/Contents/Resources/macos/tpws --tlsrec=midsld --socks --bind-addr=127.0.0.1 --port=19876 --hostlist=/x/include-tls.txt';
+let directory = '';
+afterEach(async () => {
+  if (directory) await rm(directory, { recursive: true, force: true });
+  directory = '';
+});
+async function pidFile(content: string) {
+  directory = await mkdtemp(path.join(tmpdir(), 'orphan-'));
+  const file = path.join(directory, 'tpws.pid');
+  await writeFile(file, content);
+  return file;
+}
+const exists = (file: string) =>
+  readFile(file).then(
+    () => true,
+    () => false,
+  );
+
+describe('orphaned tpws', () => {
+  it('recognises only tpws in SOCKS mode on our port', () => {
+    expect(isOurTpws(ours, 19876)).toBe(true);
+    expect(isOurTpws(ours, 19877)).toBe(false);
+    expect(isOurTpws(ours.replace('--socks', ''), 19876)).toBe(false);
+    expect(isOurTpws('/usr/bin/python3 tpws.py --socks --port=19876', 19876)).toBe(false);
+    expect(isOurTpws('/bin/sh -c tpws-wrapper --socks --port=19876', 19876)).toBe(false);
+  });
+
+  it('ends a leftover tpws from the previous run and forgets the pid file', async () => {
+    const file = await pidFile('4242\n');
+    let alive = true;
+    const commandOf = vi.fn(async () => (alive ? ours : null));
+    const kill = vi.fn(() => {
+      alive = false;
+    });
+    expect(await reapOrphan(file, 19876, commandOf, kill)).toBe(true);
+    expect(kill).toHaveBeenCalledWith(4242, 'SIGTERM');
+    expect(kill).not.toHaveBeenCalledWith(4242, 'SIGKILL');
+    expect(await exists(file)).toBe(false);
+  });
+
+  it('uses SIGKILL when the leftover ignores SIGTERM', async () => {
+    const file = await pidFile('4242');
+    const kill = vi.fn();
+    expect(await reapOrphan(file, 19876, async () => ours, kill)).toBe(true);
+    expect(kill).toHaveBeenLastCalledWith(4242, 'SIGKILL');
+  }, 10000);
+
+  it('never touches a recycled pid that now belongs to another program', async () => {
+    const file = await pidFile('4242');
+    const kill = vi.fn();
+    expect(await reapOrphan(file, 19876, async () => '/usr/bin/node server.js --port=19876', kill)).toBe(false);
+    expect(kill).not.toHaveBeenCalled();
+    expect(await exists(file)).toBe(false);
+  });
+
+  it('ignores a missing, stale or malformed pid file', async () => {
+    const kill = vi.fn();
+    directory = await mkdtemp(path.join(tmpdir(), 'orphan-'));
+    expect(await reapOrphan(path.join(directory, 'none.pid'), 19876, async () => ours, kill)).toBe(false);
+    for (const content of ['not a number', '1', '-5', `${process.pid}`, '99999999']) {
+      const file = await pidFile(content);
+      expect(await reapOrphan(file, 19876, async () => (content === '99999999' ? null : ours), kill)).toBe(false);
+    }
+    expect(kill).not.toHaveBeenCalled();
+  });
+});

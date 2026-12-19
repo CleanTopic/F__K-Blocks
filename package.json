@@ -15,6 +15,7 @@
     "smoke:ui": "npm run build && electron scripts/smoke-ui.cjs",
     "smoke:video:webkit": "mkdir -p out/macos && xcrun swiftc -module-cache-path out/swift-cache scripts/video-webkit.swift -o out/macos/video-webkit && FKB_BROWSER=webkit npm run smoke:video:macos",
     "smoke:video:chromium": "FKB_BROWSER=chromium npm run smoke:video:macos",
+    "diag:tls": "node scripts/diag-tls.cjs",
     "smoke:video:macos": "FKB_VIDEO_SMOKE=1 vitest run src/main/firefox-playback.test.ts",
     "test": "vitest run",
     "test:watch": "vitest",

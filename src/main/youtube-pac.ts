@@ -18,15 +18,17 @@ function normalizedExclusions(exclusions: readonly string[]): string[] {
   return [
     ...new Set(
       exclusions.map((domain) => {
-        const result = normalizeDomain(domain);
-        if (!result.ok || result.domain !== domain) throw new TypeError('Invalid PAC exclusion domain.');
+        // Accept harmless spelling differences (case, one trailing dot); anything else is still refused.
+        const result = normalizeDomain(typeof domain === 'string' ? domain.replace(/\.$/, '') : domain);
+        if (!result.ok) throw new TypeError('Invalid PAC exclusion domain.');
         return result.domain;
       }),
     ),
   ].sort();
 }
 
-export function buildYoutubePac(exclusions: readonly string[]): string {
+export function buildYoutubePac(exclusions: readonly string[], port: number = MAC_PROXY_PORT): string {
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new TypeError('Invalid proxy port.');
   const excluded = normalizedExclusions(exclusions);
   const domains = JSON.stringify(YOUTUBE_DOMAINS);
   const exclusionsJson = JSON.stringify(excluded);
@@ -42,7 +44,7 @@ export function buildYoutubePac(exclusions: readonly string[]): string {
   }
   for (i = 0; i < youtube.length; i++) {
     if (host === youtube[i] || dnsDomainIs(host, '.' + youtube[i]))
-      return 'SOCKS5 127.0.0.1:${MAC_PROXY_PORT}; SOCKS 127.0.0.1:${MAC_PROXY_PORT}; DIRECT';
+      return 'SOCKS5 127.0.0.1:${port}; SOCKS 127.0.0.1:${port}; DIRECT';
   }
   return 'DIRECT';
 }
@@ -51,8 +53,9 @@ export function buildYoutubePac(exclusions: readonly string[]): string {
 
 export async function startYoutubePac(
   exclusions: readonly string[],
+  proxyPort: number = MAC_PROXY_PORT,
 ): Promise<{ url: string; close: () => Promise<void> }> {
-  const pac = buildYoutubePac(exclusions);
+  const pac = buildYoutubePac(exclusions, proxyPort);
   const pathname = `/${randomBytes(16).toString('hex')}.pac`;
   const body = Buffer.from(pac, 'utf8');
   let expectedHost = '';

@@ -95,8 +95,14 @@ async function updateSettings(input: unknown): Promise<SettingsUpdateResult> {
 let updates: UpdateChecker | null = null;
 let updateTimer: NodeJS.Timeout | null = null;
 
+/** Sends to the renderer only while the window and its web contents still exist (they can be gone during quit). */
+function sendToWindow(channel: string, payload: unknown): void {
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed())
+    mainWindow.webContents.send(channel, payload);
+}
+
 function broadcastUpdate(state: UpdateState): void {
-  mainWindow?.webContents.send(Channel.updateState, state);
+  sendToWindow(Channel.updateState, state);
 }
 
 function createUpdateChecker(): UpdateChecker {
@@ -133,7 +139,7 @@ function withBrowserState(state: ZapretState) {
 }
 function broadcast(state: ZapretState): void {
   if (state.phase !== 'on') void browsers?.stop();
-  mainWindow?.webContents.send(Channel.state, withBrowserState(state));
+  sendToWindow(Channel.state, withBrowserState(state));
 }
 
 /** Accept IPC only from the app's own main window and its main frame. */
@@ -160,11 +166,16 @@ function createOrchestrator(): ZapretOrchestrator {
       ? path.join(process.resourcesPath, 'macos', 'browser-proxy')
       : path.join(app.getAppPath(), 'out', 'macos', 'browser-proxy');
     browsers = new BrowserProxy(helper, app.getPath('userData'), () => {
-      if (orchestrator) mainWindow?.webContents.send(Channel.state, withBrowserState(orchestrator.getState()));
+      if (orchestrator) sendToWindow(Channel.state, withBrowserState(orchestrator.getState()));
     });
   }
   engine = mac
-    ? createMacEngineProcess(path.join(resourcesDirectory(), 'macos'), currentHostlists)
+    ? createMacEngineProcess(
+        path.join(resourcesDirectory(), 'macos'),
+        currentHostlists,
+        undefined,
+        path.join(app.getPath('userData'), 'tpws.pid'),
+      )
     : createEngineProcessLazy();
   return new ZapretOrchestrator({
     inspect: inspectBundled,
@@ -370,7 +381,8 @@ function hardenSession(): void {
 function shutdownOnce(): Promise<void> {
   if (updateTimer) clearTimeout(updateTimer);
   shutdown ??= (async () => {
-    await browsers?.stop();
+    // Never let a stuck network helper block quitting: BrowserProxy kills it after 20 s, this is the backstop.
+    if (browsers) await Promise.race([browsers.stop(), new Promise<void>((resolve) => setTimeout(resolve, 30_000))]);
     try {
       await orchestrator?.close();
     } catch {
