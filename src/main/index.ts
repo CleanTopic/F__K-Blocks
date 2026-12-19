@@ -1,4 +1,15 @@
-import { app, BrowserWindow, ipcMain, net, session, shell, type IpcMainInvokeEvent } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  net,
+  safeStorage,
+  session,
+  shell,
+  type IpcMainInvokeEvent,
+} from 'electron';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runDiagnostics } from '../diagnostics/index';
@@ -26,6 +37,14 @@ import { createEngineProcess, createMacEngineProcess, type EngineProcess } from 
 import { ZapretOrchestrator } from './orchestrator';
 import { PreferencesStore } from './preferences-store';
 import { UpdateChecker } from './updates';
+import { isProcessElevated } from './elevation';
+import { createAwgBackend, createSingBoxBackend, runCommand } from './vpn-backends';
+import { VpnFirewall } from './vpn-firewall';
+import { VpnManager } from './vpn-manager';
+import { createVpnEngineProcess } from './vpn-process';
+import { VpnProfileStore } from './vpn-store';
+import type { VpnAppList, VpnState } from '../shared/contracts';
+import { normalizeAppPath } from '../shared/vpn';
 
 /** IPC channel names; must stay in sync with src/preload/index.ts. */
 const Channel = {
@@ -48,6 +67,21 @@ const Channel = {
   close: 'zapret:window-close',
 } as const;
 
+const VpnChannel = {
+  getState: 'vpn:get-state',
+  setExperimental: 'vpn:set-experimental',
+  importProfile: 'vpn:import-profile',
+  importProfileFile: 'vpn:import-profile-file',
+  removeProfile: 'vpn:remove-profile',
+  selectProfile: 'vpn:select-profile',
+  addApp: 'vpn:add-app',
+  removeApp: 'vpn:remove-app',
+  setBlockWithFirewall: 'vpn:set-block-with-firewall',
+  connect: 'vpn:connect',
+  disconnect: 'vpn:disconnect',
+  state: 'vpn:state',
+} as const;
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 // electron-vite emits out/main/index.js, out/preload/index.cjs and out/renderer/index.html.
 const preloadPath = path.join(here, '../preload/index.cjs');
@@ -64,6 +98,11 @@ const preferencesFile = (): string => path.join(app.getPath('userData'), 'prefer
 const hostlistsDirectory = (): string => path.join(app.getPath('userData'), 'hostlists');
 
 let store: PreferencesStore | null = null;
+let vpn: VpnManager | null = null;
+const vpnDirectory = (): string => path.join(app.getPath('userData'), 'vpn');
+/** Engines of the experimental VPN (resources/vpn/<engine>), fetched by scripts/fetch-engines, never committed. */
+const vpnEngineRoot = (name: string): string => path.join(resourcesDirectory(), 'vpn', name);
+const MAX_CONFIG_FILE_BYTES = 64 * 1024;
 /** Hostlists of the current run; written by loadPlan() right before the engine is started. */
 let activeHostlists: HostlistFiles | null = null;
 const currentHostlists = (): HostlistFiles => {
@@ -252,7 +291,117 @@ function createEngineProcessLazy(): EngineProcess {
   };
 }
 
+function createVpnManager(): VpnManager {
+  const windows = process.platform === 'win32';
+  const runDirectory = path.join(vpnDirectory(), 'run');
+  const system32 = path.join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32');
+  const elevated = () => isProcessElevated();
+  const engineFor = (name: string) => createVpnEngineProcess(vpnEngineRoot(name), { ensureElevated: elevated });
+  const journalFile = path.join(vpnDirectory(), 'firewall-journal.json');
+  const firewall = new VpnFirewall(
+    (args) =>
+      runCommand(path.join(system32, 'netsh.exe'), args, 15_000).then(({ code }) => {
+        if (code !== 0) throw new Error('netsh завершился с ошибкой');
+      }),
+    {
+      load: async () => {
+        try {
+          const parsed = JSON.parse(await readFile(journalFile, 'utf8')) as unknown;
+          return Array.isArray(parsed)
+            ? parsed.filter((item): item is string => typeof item === 'string' && normalizeAppPath(item).ok)
+            : [];
+        } catch {
+          return [];
+        }
+      },
+      save: async (paths) => {
+        await mkdir(path.dirname(journalFile), { recursive: true });
+        await writeFile(journalFile, JSON.stringify(paths), 'utf8');
+      },
+    },
+  );
+  return new VpnManager({
+    supported: windows,
+    readSettings: async () => (await store!.read()).vpn,
+    writeSettings: async (settings) => {
+      await store!.update({ vpn: settings });
+    },
+    profiles: new VpnProfileStore(path.join(vpnDirectory(), 'profiles.json'), {
+      isAvailable: () => safeStorage.isEncryptionAvailable(),
+      encrypt: (plain) => safeStorage.encryptString(plain),
+      decrypt: (data) => safeStorage.decryptString(data),
+    }),
+    backends: {
+      vless: createSingBoxBackend({
+        engineRoot: vpnEngineRoot('sing-box'),
+        runDirectory,
+        engine: engineFor('sing-box'),
+      }),
+      awg: createAwgBackend({
+        engineRoot: vpnEngineRoot('amneziawg'),
+        runDirectory,
+        scPath: path.join(system32, 'sc.exe'),
+        engine: engineFor('amneziawg'),
+      }),
+    },
+    firewall,
+    pickProgram: async () => {
+      if (!mainWindow) return null;
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Выберите программу',
+        properties: ['openFile'],
+        filters: [{ name: 'Программы', extensions: ['exe'] }],
+      });
+      return result.canceled || !result.filePaths[0] ? null : result.filePaths[0];
+    },
+    pickConfigFile: async () => {
+      if (!mainWindow) return null;
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Выберите конфигурацию AmneziaWG',
+        properties: ['openFile'],
+        filters: [{ name: 'Конфигурация', extensions: ['conf', 'txt'] }],
+      });
+      const file = result.canceled ? undefined : result.filePaths[0];
+      if (!file) return null;
+      if ((await stat(file)).size > MAX_CONFIG_FILE_BYTES) throw new Error('Файл слишком большой для конфигурации.');
+      return { text: await readFile(file, 'utf8'), name: path.basename(file, path.extname(file)) };
+    },
+    onState: (state: VpnState) => mainWindow?.webContents.send(VpnChannel.state, state),
+  });
+}
+
+function registerVpnIpc(): void {
+  const lists = (value: unknown): VpnAppList => {
+    if (value !== 'bypass' && value !== 'blocked') throw new TypeError('Неизвестный список программ.');
+    return value;
+  };
+  const text = (value: unknown): string => {
+    if (typeof value !== 'string') throw new TypeError('Ожидалась строка.');
+    return value;
+  };
+  // Errors of the manager are already user-readable; unexpected ones become a generic message.
+  const guard = async (task: () => Promise<unknown>) => {
+    try {
+      return await task();
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : 'Не удалось выполнить действие.' };
+    }
+  };
+  handle(VpnChannel.getState, () => vpn!.getState());
+  handle(VpnChannel.setExperimental, (_e, enabled) => guard(() => vpn!.setExperimental(enabled === true)));
+  handle(VpnChannel.importProfile, (_e, value) => guard(() => vpn!.importProfile(text(value))));
+  handle(VpnChannel.importProfileFile, () => guard(() => vpn!.importProfileFile()));
+  handle(VpnChannel.removeProfile, (_e, id) => guard(() => vpn!.removeProfile(text(id))));
+  handle(VpnChannel.selectProfile, (_e, id) => guard(() => vpn!.selectProfile(text(id))));
+  handle(VpnChannel.addApp, (_e, list) => guard(() => vpn!.addApp(lists(list))));
+  handle(VpnChannel.removeApp, (_e, list, appPath) => guard(() => vpn!.removeApp(lists(list), text(appPath))));
+  handle(VpnChannel.setBlockWithFirewall, (_e, enabled) => guard(() => vpn!.setBlockWithFirewall(enabled === true)));
+  handle(VpnChannel.connect, () => guard(() => vpn!.connect()));
+  handle(VpnChannel.disconnect, () => guard(() => vpn!.disconnect()));
+}
+
 function registerIpc(): void {
+  registerVpnIpc();
   let stoppingBrowsers = 0;
   const stopBrowsers = async (change: () => Promise<ZapretState>) => {
     stoppingBrowsers++;
@@ -371,6 +520,7 @@ function shutdownOnce(): Promise<void> {
   if (updateTimer) clearTimeout(updateTimer);
   shutdown ??= (async () => {
     await browsers?.stop();
+    await vpn?.close().catch(() => undefined);
     try {
       await orchestrator?.close();
     } catch {
@@ -415,6 +565,8 @@ if (!app.requestSingleInstanceLock()) {
     hardenSession();
     store = new PreferencesStore(preferencesFile());
     orchestrator = createOrchestrator();
+    vpn = createVpnManager();
+    void vpn.initialize().catch(() => undefined);
     updates = createUpdateChecker();
     registerIpc();
     mainWindow = createWindow();

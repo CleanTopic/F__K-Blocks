@@ -18,11 +18,13 @@ import type {
   ReleaseInfo,
   SettingsIssue,
   UserSettings,
+  VpnSettings,
 } from './contracts';
 import { isSameOrSubdomain, normalizeDomain, normalizeProbeUrl } from './domains';
 import { normalizeRelease, parseVersion } from './updates';
+import { defaultVpnSettings, parseVpnSettings } from './vpn';
 
-export const PREFERENCES_VERSION = 4;
+export const PREFERENCES_VERSION = 5;
 
 /** Bookkeeping of the update check; not editable by the user and never sent to the renderer as is. */
 export interface UpdatePreferences {
@@ -42,6 +44,8 @@ export interface Preferences {
   generatedStrategy: GeneratedStrategy | null;
   settings: UserSettings;
   updates: UpdatePreferences;
+  /** Experimental VPN (v5); older files get the defaults (switched off, no programs). */
+  vpn: VpnSettings;
 }
 
 export const defaultUpdatePreferences = (): UpdatePreferences => ({
@@ -63,6 +67,7 @@ export const defaultPreferences = (): Preferences => ({
   generatedStrategy: null,
   settings: defaultSettings(),
   updates: defaultUpdatePreferences(),
+  vpn: defaultVpnSettings(),
 });
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -250,6 +255,8 @@ export function parsePreferences(raw: unknown, idFactory: IdFactory = randomId):
   if (raw.settings !== undefined) result.settings = validateSettings(raw.settings, idFactory).settings;
   // v1/v2 files have no `updates`: they keep the defaults (checking on, never checked).
   if (isRecord(raw.updates)) result.updates = parseUpdatePreferences(raw.updates);
+  // v1-v4 files have no `vpn`: the experimental VPN stays off.
+  result.vpn = parseVpnSettings(raw.vpn);
   return result;
 }
 

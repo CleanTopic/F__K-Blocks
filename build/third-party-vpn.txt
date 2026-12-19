@@ -1,0 +1,21 @@
+F__K Blocks: third-party components of the experimental VPN
+============================================================
+
+These programs are started by F__K Blocks as separate processes (command line and config files only).
+They are not part of F__K Blocks and are not modified. Each keeps its own licence.
+
+sing-box 1.14.10  (folder vpn\sing-box)
+  Licence: GNU General Public License v3.0 or later, with the additional clause that no derivative work may use the
+  name of the application or imply association with it without prior consent.
+  Licence text: https://github.com/SagerNet/sing-box/blob/v1.14.10/LICENSE (also in vpn\sing-box\ if the archive carries it)
+  Corresponding source of this exact version: https://github.com/SagerNet/sing-box/archive/refs/tags/v1.14.10.tar.gz
+  The binary is the unmodified official release asset sing-box-1.14.10-windows-amd64.zip
+  (SHA-256 d7511909646e200c4e37ca518755d9c111d890eb41db7314e88c92c5f8005a77).
+  The same source is available on request from the distributor of this package for at least three years.
+
+AmneziaWG for Windows 3.1.0  (folder vpn\amneziawg)
+  Licence: MIT (copyright WireGuard LLC and Amnezia contributors).
+  Source: https://github.com/amnezia-vpn/amneziawg-windows-client/tree/3.1.0
+  The binary is taken unmodified from the official installer amneziawg-amd64-3.1.0.msi
+  (SHA-256 a1b48ea8699cd347832a3691d832004574ef8ad65bcf887611ac8acb99b7de8b).
+  Wintun (embedded in this client): https://www.wintun.net/ - prebuilt binaries licence, shipped unmodified.

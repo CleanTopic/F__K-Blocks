@@ -1220,3 +1220,47 @@ h2[tabindex='-1']:focus:not(:focus-visible),
   padding: var(--s-2);
   user-select: text;
 }
+
+/* === VPN screen === */
+.vpn-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+  margin-top: var(--s-3);
+}
+.vpn-screen .block > .notice {
+  margin-top: var(--s-3);
+}
+.vpn-screen .svc-meta {
+  margin-left: var(--s-2);
+}
+.vpn-status.on .section-head h2 {
+  color: var(--accent);
+}
+.vpn-status.error .section-head h2 {
+  color: var(--err);
+}
+.vpn-log summary {
+  cursor: pointer;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  min-height: var(--control-h);
+  display: flex;
+  align-items: center;
+}
+.vpn-log pre {
+  margin: 0;
+  padding: var(--s-3);
+  max-height: 200px;
+  overflow: auto;
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.vpn-import {
+  margin-top: var(--s-4);
+}

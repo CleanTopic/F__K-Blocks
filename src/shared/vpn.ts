@@ -1,0 +1,93 @@
+/**
+ * VPN settings: validation of the program lists and of the stored VPN preferences.
+ * Pure module (no Node/Electron imports); the main process is the only authority that persists it.
+ */
+import type { VpnSettings } from './contracts';
+
+export const MAX_VPN_APPS = 100;
+export const MAX_VPN_PROFILES = 20;
+const MAX_APP_PATH_LENGTH = 260;
+
+export const defaultVpnSettings = (): VpnSettings => ({
+  experimental: false,
+  activeProfileId: null,
+  bypassApps: [],
+  blockedApps: [],
+  blockWithFirewall: false,
+});
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+// Windows forbids these in file names; control characters are never legitimate in a path.
+// eslint-disable-next-line no-control-regex
+const FORBIDDEN = /[\u0000-\u001f\u007f*?"<>|]/;
+
+export type AppPathResult = { ok: true; path: string } | { ok: false; message: string };
+
+/**
+ * Accepts only an absolute local Windows path to an .exe ("C:\\Games\\app.exe").
+ * Slashes are normalised to backslashes. UNC paths, relative paths, `..` segments, wildcards and
+ * device paths are rejected, because the value ends up in engine rules and firewall commands.
+ */
+export function normalizeAppPath(input: unknown): AppPathResult {
+  if (typeof input !== 'string') return { ok: false, message: 'Путь к программе должен быть строкой.' };
+  const raw = input.trim();
+  if (!raw) return { ok: false, message: 'Укажите путь к программе.' };
+  if (raw.length > MAX_APP_PATH_LENGTH) return { ok: false, message: 'Путь к программе слишком длинный.' };
+  if (FORBIDDEN.test(raw)) return { ok: false, message: 'В пути к программе есть недопустимые символы.' };
+  const path = raw.replace(/\//g, '\\');
+  if (!/^[A-Za-z]:\\/.test(path))
+    return { ok: false, message: 'Нужен полный путь на локальном диске, например C:\\Games\\app.exe.' };
+  if (path.indexOf(':', 2) !== -1) return { ok: false, message: 'В пути к программе есть недопустимые символы.' };
+  const segments = path.slice(3).split('\\');
+  if (segments.some((segment) => segment === '' || segment === '.' || segment === '..' || /[. ]$/.test(segment)))
+    return { ok: false, message: 'Путь к программе содержит недопустимые элементы.' };
+  if (!/\.exe$/i.test(path)) return { ok: false, message: 'Выберите исполняемый файл программы (.exe).' };
+  const normalized = `${path[0].toUpperCase()}${path.slice(1)}`;
+  return { ok: true, path: normalized };
+}
+
+/** Case-insensitive comparison key: Windows file names are case-insensitive. */
+export const appKey = (path: string): string => path.toLowerCase();
+
+/** The file name of a validated path, for display. */
+export const appFileName = (path: string): string => path.slice(path.lastIndexOf('\\') + 1);
+
+/** Adds `path` to `list` unless an equal one exists; returns the new list. */
+export function withApp(list: readonly string[], path: string): string[] {
+  return list.some((item) => appKey(item) === appKey(path)) ? [...list] : [...list, path];
+}
+
+export function withoutApp(list: readonly string[], path: string): string[] {
+  return list.filter((item) => appKey(item) !== appKey(path));
+}
+
+function parseAppList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const result: string[] = [];
+  for (const value of raw.slice(0, MAX_VPN_APPS)) {
+    const checked = normalizeAppPath(value);
+    if (checked.ok && !result.some((item) => appKey(item) === appKey(checked.path))) result.push(checked.path);
+  }
+  return result;
+}
+
+/**
+ * Reads stored (untrusted) VPN settings. Invalid pieces fall back to defaults. A program present in both
+ * lists stays only in the block list (denying is the safer reading). `knownProfileIds` drops a dangling
+ * `activeProfileId`.
+ */
+export function parseVpnSettings(raw: unknown, knownProfileIds?: ReadonlySet<string>): VpnSettings {
+  const result = defaultVpnSettings();
+  if (!isRecord(raw)) return result;
+  if (typeof raw.experimental === 'boolean') result.experimental = raw.experimental;
+  if (typeof raw.blockWithFirewall === 'boolean') result.blockWithFirewall = raw.blockWithFirewall;
+  result.blockedApps = parseAppList(raw.blockedApps);
+  result.bypassApps = parseAppList(raw.bypassApps).filter(
+    (path) => !result.blockedApps.some((item) => appKey(item) === appKey(path)),
+  );
+  if (typeof raw.activeProfileId === 'string' && /^vpn-[a-z0-9]{6,32}$/.test(raw.activeProfileId))
+    if (!knownProfileIds || knownProfileIds.has(raw.activeProfileId)) result.activeProfileId = raw.activeProfileId;
+  return result;
+}

@@ -135,7 +135,70 @@ export interface ReleaseInfo {
 /** `error` is only ever the result of a manual check; automatic checks fail silently. */
 export type UpdateState = { status: 'none' } | ({ status: 'available' } & ReleaseInfo) | { status: 'error' };
 
+/** Experimental VPN (sing-box / AmneziaWG). Secrets never leave the main process: the renderer only sees this metadata. */
+export type VpnProfileKind = 'vless' | 'awg';
+
+export interface VpnProfileInfo {
+  id: string;
+  name: string;
+  kind: VpnProfileKind;
+  /** "host:port" of the server. */
+  endpoint: string;
+  /** Short human description without secrets, e.g. "Reality · xtls-rprx-vision". */
+  summary: string;
+}
+
+/** Stored in preferences (v5). App lists hold absolute Windows paths of .exe files. */
+export interface VpnSettings {
+  /** The experimental mode switch; the VPN cannot be connected while it is off (default). */
+  experimental: boolean;
+  activeProfileId: string | null;
+  /** Programs whose traffic goes around the VPN (direct). */
+  bypassApps: string[];
+  /** Programs that are denied network access. */
+  blockedApps: string[];
+  /** Also add Windows Firewall rules for blocked programs while connected (needs administrator rights). */
+  blockWithFirewall: boolean;
+}
+
+export type VpnPhase = 'off' | 'starting' | 'on' | 'stopping' | 'error';
+export type VpnAppList = 'bypass' | 'blocked';
+
+export interface VpnState {
+  phase: VpnPhase;
+  detail: string;
+  /** False outside Windows: the prototype only runs there. */
+  supported: boolean;
+  /** Whether the engine binary of the active profile is installed (see scripts/fetch-engines). */
+  engineInstalled: boolean;
+  settings: VpnSettings;
+  profiles: VpnProfileInfo[];
+  /** Last redacted engine log lines. */
+  log: string[];
+}
+
+export type VpnResult = { ok: true; state: VpnState } | { ok: false; message: string };
+
+export interface VpnApi {
+  getState(): Promise<VpnState>;
+  setExperimental(enabled: boolean): Promise<VpnResult>;
+  /** Parses a vless:// link or an AmneziaWG .conf text in the main process and stores it. */
+  importProfile(text: string): Promise<VpnResult>;
+  /** Opens a file dialog for a .conf file; `ok: false` with an empty message means the user cancelled. */
+  importProfileFile(): Promise<VpnResult>;
+  removeProfile(id: string): Promise<VpnResult>;
+  selectProfile(id: string): Promise<VpnResult>;
+  /** Opens a file dialog for a .exe and adds it to the list. An empty message means the user cancelled. */
+  addApp(list: VpnAppList): Promise<VpnResult>;
+  removeApp(list: VpnAppList, path: string): Promise<VpnResult>;
+  setBlockWithFirewall(enabled: boolean): Promise<VpnResult>;
+  connect(): Promise<VpnResult>;
+  disconnect(): Promise<VpnResult>;
+  onState(listener: (state: VpnState) => void): () => void;
+}
+
 export interface ZapretApi {
+  vpn: VpnApi;
   inspect(): Promise<InspectionReport>;
   getState(): Promise<ZapretState>;
   setEnabled(enabled: boolean): Promise<ZapretState>;

@@ -93,6 +93,15 @@
 - Обход применяется только к доменам из списков; если сервис использует чужие CDN-домены, добавьте и их.
 - Настройки хранятся в `preferences.json` (версия формата 2); файл старого формата читается и переносится автоматически.
 
+## VPN (экспериментально)
+
+Раздел «VPN» в боковой панели: подключение по **VLESS** (ссылка `vless://`, в том числе Reality и XTLS Vision) или **AmneziaWG** (файл `.conf` с параметрами `Jc`, `Jmin`, `Jmax`, `S1`, `S2`, `H1`–`H4`). Режим выключен по умолчанию, работает только в Windows и только от администратора. Для VLESS можно выбрать программы, которые идут **мимо VPN**, и программы, которым **запрещена сеть** (правило движка и, по желанию, правило брандмауэра Windows на время подключения). С AmneziaWG разделения по программам нет.
+
+- Ключи профилей хранятся зашифрованными (`safeStorage`, на Windows DPAPI) в `userData/vpn/` и не показываются в интерфейсе и журнале.
+- Движки не входят в репозиторий: `npm run fetch-engines` (Windows) скачивает закреплённые версии [sing-box](https://github.com/SagerNet/sing-box) и [AmneziaWG для Windows](https://github.com/amnezia-vpn/amneziawg-windows-client) с проверкой SHA-256; в CI это шаг `package-windows`. Без них экран «VPN» сообщает, что движок не установлен.
+- Подключение на реальной Windows пока не проверялось. Обход блокировок (winws2) и VPN одновременно не тестировались и могут мешать друг другу.
+- Исследование, архитектура, ограничения и вопросы лицензий — в [docs/vpn.md](docs/vpn.md).
+
 ## Требования
 
 - Windows 10 или 11, x64.
@@ -169,11 +178,13 @@ src/
   main/          главный процесс: окно, IPC, запуск и остановка winws2, повышение прав, оркестратор подбора, хранилище настроек
   preload/       мост window.zapret между главным процессом и интерфейсом
   renderer/      интерфейс на React (компоненты, в том числе боковая панель и экран сервисов, хуки состояния и настроек, строки на русском, стили)
+  vpn/           чистые модули VPN: парсеры vless:// и AmneziaWG, генерация конфигурации sing-box, вычистка секретов
   engine/        поиск встроенного zapret2 и Lua, каталог стратегий, генерация списков доменов (hostlists)
   diagnostics/   локальная диагностика комплекта и сетевые пробы
   shared/        контракты IPC, настройки пользователя, проверка доменов, план сервисов, конфигурация (таймауты, пробы, порты, лимиты)
 resources/
   zapret2/       встроенный zapret2 v1.0.4: winws2, WinDivert, Lua, лицензии, provenance.json
+  vpn/           (не в git) движки VPN, скачиваются командой npm run fetch-engines
 scripts/         упаковка в portable-комплект, брендинг exe, mock-интерфейс для smoke-теста и скриншотов
 docs/            заметки по движку, стратегиям, диагностике, сервисам и интерфейсу; docs/screenshots — картинки для README
 build/           иконка приложения
@@ -205,6 +216,8 @@ build/           иконка приложения
 | [WinDivert](https://github.com/basil00/WinDivert) 2.2.2-A, basil00 | драйвер перехвата пакетов | LGPL v3 или GPL v2 | [`LICENSE-WINDIVERT.txt`](resources/zapret2/LICENSE-WINDIVERT.txt) |
 | [LuaJIT](https://github.com/openresty/luajit2) (OpenResty), вкомпилирован в `winws2.exe` | исполнение Lua | MIT | [`LICENSE-LUAJIT.txt`](resources/zapret2/LICENSE-LUAJIT.txt) |
 | Cygwin runtime (`cygwin1.dll`) | библиотека времени выполнения `winws2.exe` | LGPL v3+ с исключением для линковки | [`THIRD_PARTY_NOTICES.txt`](resources/zapret2/THIRD_PARTY_NOTICES.txt) |
+| [sing-box](https://github.com/SagerNet/sing-box) 1.14.10 (только для VPN, скачивается отдельно) | движок VLESS, запускается отдельным процессом без изменений | GPL-3.0-or-later с дополнением об имени | [`build/third-party-vpn.txt`](build/third-party-vpn.txt) |
+| [AmneziaWG для Windows](https://github.com/amnezia-vpn/amneziawg-windows-client) 3.1.0 (только для VPN, скачивается отдельно) | служба туннеля AmneziaWG, Wintun внутри | MIT (Wintun: отдельная лицензия готовых сборок) | [`build/third-party-vpn.txt`](build/third-party-vpn.txt) |
 | [Onest](https://github.com/googlefonts/onest), The Onest Project Authors | шрифт интерфейса | SIL OFL 1.1 | [`OFL.txt`](src/renderer/src/fonts/OFL.txt) |
 
 Общий перечень со ссылками на исходники и версиями — в [`THIRD_PARTY_NOTICES.txt`](resources/zapret2/THIRD_PARTY_NOTICES.txt). Набор адресов для проверок адаптирован из тестов проекта [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) (MIT), код его скриптов не копируется и не запускается. Интерфейс построен на [Electron](https://www.electronjs.org/), [React](https://react.dev/) и [Lucide](https://lucide.dev/), сборка — [electron-vite](https://electron-vite.org/); их лицензии указаны в соответствующих пакетах.

@@ -1,0 +1,224 @@
+import { describe, expect, it, vi } from 'vitest';
+import { parseAwgConfig } from '../vpn/awg';
+import { parseVlessLink } from '../vpn/vless';
+import {
+  AWG_EXECUTABLE,
+  AWG_SERVICE_NAME,
+  AWG_TUNNEL_NAME,
+  createAwgBackend,
+  createSingBoxBackend,
+  SINGBOX_EXECUTABLE,
+  type VpnFiles,
+} from './vpn-backends';
+import type { VpnEngineProcess } from './vpn-process';
+import type { StoredProfile } from './vpn-store';
+
+const UUID = '3f1c2a7e-9b4d-4e6a-8c11-0a2b3c4d5e6f';
+const KEY = 'aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1eF3hJ5lM7oP9s=';
+const vless = parseVlessLink(`vless://${UUID}@vpn.example.com:443?security=tls&sni=vpn.example.com`);
+const awg = parseAwgConfig(`[Interface]
+PrivateKey = ${KEY}
+Address = 10.8.1.2/32
+Jc = 5
+Jmin = 10
+Jmax = 50
+S1 = 90
+S2 = 120
+H1 = 1234567891
+H2 = 1234567892
+H3 = 1234567893
+H4 = 1234567894
+[Peer]
+PublicKey = ${KEY}
+AllowedIPs = 0.0.0.0/0
+Endpoint = awg.example.com:51820
+`);
+if (!vless.ok || !awg.ok) throw new Error('fixture');
+const vlessProfile: StoredProfile = {
+  kind: 'vless',
+  vless: vless.value,
+  info: { id: 'vpn-vless000001', name: 'v', kind: 'vless', endpoint: 'x', summary: '' },
+  source: '',
+};
+const awgProfile: StoredProfile = {
+  kind: 'awg',
+  awg: awg.value,
+  info: { id: 'vpn-awg00000001', name: 'a', kind: 'awg', endpoint: 'x', summary: '' },
+  source: '',
+};
+
+function fakeFiles() {
+  const written = new Map<string, string>();
+  const files: VpnFiles = {
+    write: async (file, text) => void written.set(file, text),
+    remove: async (file) => void written.delete(file),
+    exists: async () => true,
+  };
+  return { files, written };
+}
+
+function fakeEngine(checkCode = 0) {
+  const exits: Array<() => void> = [];
+  const engine = {
+    start: vi.fn(async () => undefined),
+    runOnce: vi.fn(async (spec: { args: string[] }) => ({
+      code: spec.args[0] === 'check' ? checkCode : 0,
+      output: checkCode ? ['FATAL decode config'] : [],
+    })),
+    stop: vi.fn(async () => undefined),
+    dispose: vi.fn(async () => undefined),
+    isRunning: () => true,
+    onExit: (listener: (code: number | null) => void) => {
+      exits.push(() => listener(1));
+      return () => undefined;
+    },
+    getLog: () => ['WARN x'],
+    onLog: () => () => undefined,
+  };
+  return { engine: engine as unknown as VpnEngineProcess & typeof engine, exits };
+}
+
+describe('sing-box backend', () => {
+  const rules = { bypassApps: ['C:\\a.exe'], blockedApps: ['C:\\b.exe'] };
+
+  it('writes the config, checks it, then starts the engine with the rules', async () => {
+    const { files, written } = fakeFiles();
+    const { engine } = fakeEngine();
+    const backend = createSingBoxBackend({ engineRoot: 'C:\\e', runDirectory: 'C:\\run', engine, files });
+    await backend.start(vlessProfile, rules, new AbortController().signal);
+    const [file, text] = [...written.entries()][0];
+    const config = JSON.parse(text) as { route: { rules: Array<Record<string, unknown>> }; log: { level: string } };
+    expect(config.route.rules[0]).toMatchObject({ action: 'reject' });
+    expect(config.log.level).toBe('info');
+    expect(engine.runOnce).toHaveBeenCalledWith(
+      expect.objectContaining({ executable: SINGBOX_EXECUTABLE, args: ['check', '-c', file] }),
+      expect.any(Number),
+    );
+    expect(engine.start).toHaveBeenCalledWith(
+      expect.objectContaining({ executable: SINGBOX_EXECUTABLE, args: ['run', '-c', file, '--disable-color'] }),
+      expect.any(AbortSignal),
+    );
+    await backend.stop();
+    expect(written.size).toBe(0); // the config with the secrets is removed
+  });
+
+  it('does not start when the check fails and removes the config', async () => {
+    const { files, written } = fakeFiles();
+    const { engine } = fakeEngine(1);
+    const backend = createSingBoxBackend({ engineRoot: 'C:\\e', runDirectory: 'C:\\run', engine, files });
+    await expect(backend.start(vlessProfile, rules, new AbortController().signal)).rejects.toThrow('проверку');
+    expect(engine.start).not.toHaveBeenCalled();
+    expect(written.size).toBe(0);
+  });
+
+  it('refuses an AmneziaWG profile', async () => {
+    const { files } = fakeFiles();
+    const backend = createSingBoxBackend({
+      engineRoot: 'C:\\e',
+      runDirectory: 'C:\\run',
+      engine: fakeEngine().engine,
+      files,
+    });
+    await expect(backend.start(awgProfile, rules, new AbortController().signal)).rejects.toThrow();
+  });
+});
+
+describe('AmneziaWG backend', () => {
+  function setup(serviceStates: string[]) {
+    const { files, written } = fakeFiles();
+    const { engine } = fakeEngine();
+    const queue = [...serviceStates];
+    const run = vi.fn(async () => ({ code: 0, output: queue.length > 1 ? queue.shift()! : (queue[0] ?? 'STOPPED') }));
+    const backend = createAwgBackend({
+      engineRoot: 'C:\\e',
+      runDirectory: 'C:\\run',
+      scPath: 'C:\\Windows\\System32\\sc.exe',
+      engine,
+      files,
+      run,
+      pollMs: 10,
+      waitUpMs: 500,
+    });
+    return { backend, engine, written, run };
+  }
+
+  it('installs the tunnel service from a regenerated config and removes both on stop', async () => {
+    const { backend, engine, written, run } = setup(['STATE : 4  RUNNING']);
+    await backend.start(awgProfile, { bypassApps: [], blockedApps: [] }, new AbortController().signal);
+    const [file, text] = [...written.entries()][0];
+    expect(file).toContain(`${AWG_TUNNEL_NAME}.conf`);
+    expect(text).toContain('Jc = 5');
+    expect(engine.runOnce).toHaveBeenCalledWith(
+      { executable: AWG_EXECUTABLE, args: ['/installtunnelservice', file] },
+      expect.any(Number),
+    );
+    expect(run).toHaveBeenCalledWith('C:\\Windows\\System32\\sc.exe', ['query', AWG_SERVICE_NAME], expect.any(Number));
+    expect(backend.isRunning()).toBe(true);
+    await backend.stop();
+    expect(engine.runOnce).toHaveBeenLastCalledWith(
+      { executable: AWG_EXECUTABLE, args: ['/uninstalltunnelservice', AWG_TUNNEL_NAME] },
+      expect.any(Number),
+    );
+    expect(written.size).toBe(0);
+    expect(backend.isRunning()).toBe(false);
+  });
+
+  it('waits until the service is running', async () => {
+    const { backend } = setup(['STATE : 2  START_PENDING', 'STATE : 4  RUNNING']);
+    await backend.start(awgProfile, { bypassApps: [], blockedApps: [] }, new AbortController().signal);
+    expect(backend.isRunning()).toBe(true);
+    await backend.stop();
+  });
+
+  it('removes the service and the config when it never comes up', async () => {
+    const { backend, engine, written } = setup(['STATE : 1  STOPPED']);
+    const failing = createAwgBackend({
+      engineRoot: 'C:\\e',
+      runDirectory: 'C:\\run',
+      scPath: 'sc',
+      engine,
+      files: {
+        write: async (f, t) => void written.set(f, t),
+        remove: async (f) => void written.delete(f),
+        exists: async () => true,
+      },
+      run: async () => ({ code: 0, output: 'STOPPED' }),
+      waitUpMs: 30,
+    });
+    await expect(
+      failing.start(awgProfile, { bypassApps: [], blockedApps: [] }, new AbortController().signal),
+    ).rejects.toThrow('вовремя');
+    expect(written.size).toBe(0);
+    expect(backend.isRunning()).toBe(false);
+  });
+
+  it('reports when the service stops by itself', async () => {
+    const { backend } = setup(['RUNNING', 'RUNNING', 'STOPPED']);
+    const onExit = vi.fn();
+    await backend.start(awgProfile, { bypassApps: [], blockedApps: [] }, new AbortController().signal);
+    backend.onExit(onExit);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(backend.isRunning()).toBe(false);
+  });
+
+  it('fails clearly when the service cannot be installed', async () => {
+    const { files } = fakeFiles();
+    const { engine } = fakeEngine();
+    engine.runOnce.mockImplementation(async (spec: { args: string[] }) => ({
+      code: spec.args[0] === '/installtunnelservice' ? 1 : 0,
+      output: [],
+    }));
+    const backend = createAwgBackend({
+      engineRoot: 'C:\\e',
+      runDirectory: 'C:\\run',
+      scPath: 'sc',
+      engine,
+      files,
+      run: async () => ({ code: 1, output: '' }),
+    });
+    await expect(
+      backend.start(awgProfile, { bypassApps: [], blockedApps: [] }, new AbortController().signal),
+    ).rejects.toThrow('службу туннеля');
+  });
+});

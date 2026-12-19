@@ -1,8 +1,8 @@
-import { Activity, ListChecks } from 'lucide-react';
+import { Activity, ListChecks, ShieldHalf } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { strings } from '../strings';
 
-export type View = 'status' | 'services';
+export type View = 'status' | 'services' | 'vpn';
 
 interface SidebarProps {
   view: View;
@@ -12,6 +12,7 @@ interface SidebarProps {
 const ITEMS: readonly { view: View; label: string; Icon: LucideIcon }[] = [
   { view: 'status', label: strings.sidebar.navStatus, Icon: Activity },
   { view: 'services', label: strings.sidebar.navServices, Icon: ListChecks },
+  { view: 'vpn', label: strings.sidebar.navVpn, Icon: ShieldHalf },
 ];
 
 export function Sidebar({ view, onNavigate }: SidebarProps) {

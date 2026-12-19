@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest';
+import { buildSingBoxConfig, serializeSingBoxConfig, TUN_INTERFACE_NAME } from './singbox-config';
+import { parseVlessLink, type VlessProfile } from './vless';
+
+const UUID = '3f1c2a7e-9b4d-4e6a-8c11-0a2b3c4d5e6f';
+const PBK = 'Zk3tQ0wXb1v9mN7sRpL2dHfYcA8uEoJ5gT4iKxVnW_M';
+const link = (query: string) => {
+  const parsed = parseVlessLink(`vless://${UUID}@vpn.example.com:443?${query}`);
+  if (!parsed.ok) throw new Error(parsed.message);
+  return parsed.value;
+};
+const reality: VlessProfile = link(
+  `security=reality&sni=www.microsoft.com&fp=chrome&pbk=${PBK}&sid=6ba85179&flow=xtls-rprx-vision`,
+);
+
+type Rule = Record<string, unknown>;
+const route = (config: Record<string, unknown>) => (config.route as { rules: Rule[] }).rules;
+
+describe('buildSingBoxConfig', () => {
+  it('builds a Reality + Vision outbound and a TUN inbound', () => {
+    const config = buildSingBoxConfig(reality, { bypassApps: [], blockedApps: [] }) as Record<string, unknown>;
+    const outbound = (config.outbounds as Rule[])[0];
+    expect(outbound).toMatchObject({
+      type: 'vless',
+      tag: 'proxy',
+      server: 'vpn.example.com',
+      server_port: 443,
+      uuid: UUID,
+      flow: 'xtls-rprx-vision',
+      tls: {
+        enabled: true,
+        server_name: 'www.microsoft.com',
+        utls: { enabled: true, fingerprint: 'chrome' },
+        reality: { enabled: true, public_key: PBK, short_id: '6ba85179' },
+      },
+    });
+    const tun = (config.inbounds as Rule[])[0];
+    expect(tun).toMatchObject({ type: 'tun', interface_name: TUN_INTERFACE_NAME, auto_route: true });
+    expect(config.route).toMatchObject({ final: 'proxy', auto_detect_interface: true, find_process: false });
+  });
+
+  it('puts blocked programs first, then sniff/DNS, then bypass, then private networks', () => {
+    const config = buildSingBoxConfig(reality, {
+      bypassApps: ['C:\\Games\\Game.exe'],
+      blockedApps: ['C:\\Tools\\Spy.exe'],
+    });
+    const rules = route(config);
+    expect(rules[0]).toEqual({
+      process_path: ['C:\\Tools\\Spy.exe', 'c:\\tools\\spy.exe'],
+      action: 'reject',
+    });
+    expect(rules[1]).toEqual({ action: 'sniff' });
+    expect(rules[2]).toEqual({ protocol: 'dns', action: 'hijack-dns' });
+    expect(rules[3]).toEqual({
+      process_path: ['C:\\Games\\Game.exe', 'c:\\games\\game.exe'],
+      action: 'route',
+      outbound: 'direct',
+    });
+    expect(rules[4]).toEqual({ ip_is_private: true, action: 'route', outbound: 'direct' });
+    expect((config.route as Record<string, unknown>).find_process).toBe(true);
+  });
+
+  it('sends the DNS of bypassed programs to the system resolver and rejects the DNS of blocked ones', () => {
+    const config = buildSingBoxConfig(reality, {
+      bypassApps: ['C:\\Games\\Game.exe'],
+      blockedApps: ['C:\\Tools\\Spy.exe'],
+    });
+    const dns = config.dns as { rules: Rule[]; final: string };
+    expect(dns.rules[0]).toMatchObject({
+      action: 'reject',
+      process_path: expect.arrayContaining(['C:\\Tools\\Spy.exe']),
+    });
+    expect(dns.rules).toContainEqual({ domain: ['vpn.example.com'], action: 'route', server: 'dns-direct' });
+    expect(dns.rules).toContainEqual({
+      process_path: ['C:\\Games\\Game.exe', 'c:\\games\\game.exe'],
+      action: 'route',
+      server: 'dns-direct',
+    });
+    expect(dns.final).toBe('dns-remote');
+  });
+
+  it('adds no process rules when both lists are empty', () => {
+    const rules = route(buildSingBoxConfig(reality, { bypassApps: [], blockedApps: [] }));
+    expect(rules.some((rule) => 'process_path' in rule)).toBe(false);
+  });
+
+  it('keeps hostile-looking path text as inert JSON data', () => {
+    const evil = 'C:\\x\\a","action":"route","outbound":"direct.exe';
+    const text = serializeSingBoxConfig(buildSingBoxConfig(reality, { bypassApps: [], blockedApps: [evil] }));
+    const parsed = JSON.parse(text) as { route: { rules: Rule[] } };
+    expect(parsed.route.rules[0].action).toBe('reject');
+    expect(parsed.route.rules[0].process_path).toContain(evil);
+  });
+
+  it('maps TLS + websocket and grpc transports', () => {
+    const ws = buildSingBoxConfig(link('security=tls&type=ws&path=%2Fray&host=cdn.example.com&alpn=h2'), {
+      bypassApps: [],
+      blockedApps: [],
+    });
+    const wsOut = (ws.outbounds as Rule[])[0];
+    expect(wsOut.transport).toEqual({ type: 'ws', path: '/ray', headers: { Host: 'cdn.example.com' } });
+    expect(wsOut.tls).toMatchObject({ enabled: true, server_name: 'vpn.example.com', alpn: ['h2'] });
+    expect((wsOut.tls as Rule).reality).toBeUndefined();
+    const grpc = buildSingBoxConfig(link('security=tls&type=grpc&serviceName=svc'), {
+      bypassApps: [],
+      blockedApps: [],
+    });
+    expect((grpc.outbounds as Rule[])[0].transport).toEqual({ type: 'grpc', service_name: 'svc' });
+  });
+
+  it('omits tls for security=none', () => {
+    const plain = buildSingBoxConfig(link('security=none'), { bypassApps: [], blockedApps: [] });
+    expect((plain.outbounds as Rule[])[0].tls).toBeUndefined();
+  });
+});
