@@ -1,10 +1,12 @@
 import { spawn as defaultSpawn, type ChildProcess } from 'node:child_process';
-import { access, realpath } from 'node:fs/promises';
+import { access, realpath, lstat } from 'node:fs/promises';
+import { createConnection, createServer } from 'node:net';
 import path from 'node:path';
 import type { HostlistFiles } from '../engine/hostlists';
 import { buildGeneratedStrategy, buildStrategies } from '../engine/strategies';
 import { isProcessElevated } from './elevation';
 import { LogBuffer } from './log-buffer';
+import { MAC_PROXY_PORT, macStrategies } from '../engine/macos';
 
 export interface EngineProcess {
   /**
@@ -41,6 +43,8 @@ export interface EngineProcessOptions {
   /** Resolves false when the engine cannot run because the app lacks administrator rights. */
   ensureElevated?: () => Promise<boolean>;
   logLines?: number;
+  macos?: boolean;
+  macProxyPort?: number;
 }
 
 type SpawnFn = typeof defaultSpawn;
@@ -53,7 +57,9 @@ export function createEngineProcessWith(
 ): EngineProcess {
   if (!path.isAbsolute(root)) throw new Error('Путь к встроенному движку должен быть абсолютным.');
   const engineRoot = path.resolve(root);
-  const executable = path.join(engineRoot, 'winws2.exe');
+  const macPort = options.macProxyPort ?? MAC_PROXY_PORT;
+  const executableName = options.macos ? 'tpws' : 'winws2.exe';
+  const executable = path.join(engineRoot, executableName);
   let child: ChildProcess | null = null;
   let disposed = false;
   let generation = 0;
@@ -77,6 +83,7 @@ export function createEngineProcessWith(
             resolve();
           };
           const timer = setTimeout(() => {
+            if (options.macos && process.exitCode === null && process.signalCode === null) process.kill('SIGKILL');
             process.removeListener('exit', done);
             resolve();
           }, 5000);
@@ -102,6 +109,7 @@ export function createEngineProcessWith(
       try {
         if (!options.hostlists) throw new Error('Списки доменов для движка не подготовлены.');
         const hostlists = options.hostlists();
+        if (options.macos && generated) throw new Error('Автоматически найденные стратегии недоступны для tpws.');
         let strategy;
         if (generated) {
           try {
@@ -110,20 +118,39 @@ export function createEngineProcessWith(
             throw new Error('Параметры найденной стратегии не прошли проверку.');
           }
         } else {
-          strategy = buildStrategies(engineRoot, luaArgs, hostlists).find((item) => item.id === id);
+          strategy = (options.macos ? macStrategies() : buildStrategies(engineRoot, luaArgs, hostlists)).find(
+            (item) => item.id === id,
+          );
           if (!strategy) throw new Error('Неизвестная стратегия запуска.');
+          if (options.macos) {
+            strategy = {
+              ...strategy,
+              args: [
+                ...strategy.args,
+                `--socks`,
+                `--bind-addr=127.0.0.1`,
+                `--port=${macPort}`,
+                `--hostlist=${hostlists.tls}`,
+                ...(hostlists.exclude ? [`--hostlist-exclude=${hostlists.exclude}`] : []),
+              ],
+            };
+          }
         }
         const canonicalRoot = await realpath(engineRoot);
         const canonicalExe = await realpath(executable).catch(() => {
-          throw new Error('Не найден встроенный исполняемый файл winws2.exe.');
+          throw new Error(`Не найден встроенный исполняемый файл ${executableName}.`);
         });
-        if (path.dirname(canonicalExe) !== canonicalRoot)
+        if (
+          path.dirname(canonicalExe) !== canonicalRoot ||
+          (options.macos && (!(await lstat(executable)).isFile() || (await lstat(engineRoot)).isSymbolicLink()))
+        )
           throw new Error('Исполняемый файл движка находится вне комплекта.');
         await access(canonicalExe).catch(() => {
-          throw new Error('Нет доступа к встроенному winws2.exe.');
+          throw new Error(`Нет доступа к встроенному ${executableName}.`);
         });
         if (options.ensureElevated && !(await options.ensureElevated())) throw new Error(NOT_ELEVATED_MESSAGE);
-        if (signal.aborted) throw stopped();
+        if (options.macos) await assertPortFree(macPort);
+        if (signal.aborted || disposed) throw stopped();
         const current = ++generation;
         await new Promise<void>((resolve, reject) => {
           let settled = false;
@@ -152,14 +179,21 @@ export function createEngineProcessWith(
               if (child === process) {
                 child = null;
               }
-              finish(new Error('Не удалось запустить встроенный движок Windows.'));
+              finish(new Error(`Не удалось запустить встроенный движок ${options.macos ? 'macOS' : 'Windows'}.`));
             });
             process.once('spawn', () => {
               if (current !== generation || signal.aborted) {
                 void stop().finally(() => finish(stopped()));
                 return;
               }
-              finish();
+              if (options.macos) {
+                void waitForPort(macPort, signal, () => child === process).then(
+                  () => finish(),
+                  (error) => {
+                    if (!settled && child === process) void stop().finally(() => finish(error));
+                  },
+                );
+              } else finish();
             });
             process.once('close', () => log.flush());
             process.once('exit', (code) => {
@@ -207,4 +241,51 @@ export function createEngineProcessWith(
       return log.onLine(listener);
     },
   };
+}
+
+function assertPortFree(port: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once('error', (error: NodeJS.ErrnoException) => {
+      reject(
+        Object.assign(
+          new Error(`Не удалось открыть локальный порт ${port}. Проверьте, свободен ли он.`, { cause: error }),
+          { code: error.code },
+        ),
+      );
+    });
+    server.listen(port, '127.0.0.1', () => server.close((error) => (error ? reject(error) : resolve())));
+  });
+}
+
+async function waitForPort(port: number, signal: AbortSignal, ownsChild: () => boolean): Promise<void> {
+  const deadline = Date.now() + 3000;
+  while (!signal.aborted && ownsChild() && Date.now() < deadline) {
+    const ready = await new Promise<boolean>((resolve) => {
+      const socket = createConnection({ host: '127.0.0.1', port });
+      const finish = (ok: boolean) => {
+        socket.destroy();
+        resolve(ok);
+      };
+      socket.setTimeout(300, () => finish(false));
+      socket.once('error', () => finish(false));
+      socket.once('close', () => resolve(false));
+      socket.once('connect', () => socket.write(Buffer.from([5, 1, 0])));
+      let greeting = Buffer.alloc(0);
+      socket.on('data', (data) => {
+        greeting = Buffer.concat([greeting, Buffer.from(data)]);
+        if (greeting.length >= 2) finish(greeting[0] === 5 && greeting[1] === 0);
+      });
+    });
+    if (ready && !signal.aborted && ownsChild()) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error('Локальный SOCKS5-прокси не запустился.');
+}
+
+export function createMacEngineProcess(root: string, hostlists: () => HostlistFiles): EngineProcess {
+  return createEngineProcessWith(root, [], defaultSpawn, {
+    macos: true,
+    hostlists,
+  });
 }

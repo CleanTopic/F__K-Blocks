@@ -15,9 +15,14 @@ import type {
   ZapretState,
 } from '../shared/contracts';
 import { buildServicePlan, type ServicePlan } from '../shared/service-plan';
+import { serviceVerdict } from '../shared/availability';
 import { validateSettings } from '../shared/settings';
 import { isReleaseUrl, UPDATE_CHECK_DELAY_MS } from '../shared/updates';
-import { createEngineProcess, type EngineProcess } from './engine-process';
+import { inspectMac, macStrategies } from '../engine/macos';
+import { probeMac } from './mac-session';
+import { BrowserProxy } from './browser-proxy';
+import { YOUTUBE_DOMAINS } from './youtube-pac';
+import { createEngineProcess, createMacEngineProcess, type EngineProcess } from './engine-process';
 import { ZapretOrchestrator } from './orchestrator';
 import { PreferencesStore } from './preferences-store';
 import { UpdateChecker } from './updates';
@@ -37,6 +42,7 @@ const Channel = {
   openReleasePage: 'zapret:open-release-page',
   dismissUpdate: 'zapret:dismiss-update',
   updateState: 'zapret:update-state',
+  setBrowserProxy: 'zapret:set-browser-proxy',
   minimize: 'zapret:window-minimize',
   toggleMaximize: 'zapret:window-toggle-maximize',
   close: 'zapret:window-close',
@@ -67,6 +73,10 @@ const currentHostlists = (): HostlistFiles => {
 
 async function loadPlan(): Promise<ServicePlan> {
   const plan = buildServicePlan((await store!.read()).settings);
+  if (process.platform === 'darwin') {
+    plan.tlsDomains = [...new Set([...plan.tlsDomains, ...YOUTUBE_DOMAINS])];
+    activeExclusions = plan.excludeDomains;
+  }
   activeHostlists = await writeHostlists(hostlistsDirectory(), plan);
   return plan;
 }
@@ -86,9 +96,7 @@ let updates: UpdateChecker | null = null;
 let updateTimer: NodeJS.Timeout | null = null;
 
 function broadcastUpdate(state: UpdateState): void {
-  for (const window of BrowserWindow.getAllWindows()) {
-    if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(Channel.updateState, state);
-  }
+  mainWindow?.webContents.send(Channel.updateState, state);
 }
 
 function createUpdateChecker(): UpdateChecker {
@@ -113,15 +121,19 @@ function createUpdateChecker(): UpdateChecker {
   });
 }
 
+let browsers: BrowserProxy | undefined;
+let activeExclusions: readonly string[] = [];
 let mainWindow: BrowserWindow | null = null;
 let orchestrator: ZapretOrchestrator | null = null;
 let engine: EngineProcess | null = null;
 let shutdown: Promise<void> | null = null;
 
+function withBrowserState(state: ZapretState) {
+  return browsers ? { ...state, browserProxy: browsers.state } : state;
+}
 function broadcast(state: ZapretState): void {
-  for (const window of BrowserWindow.getAllWindows()) {
-    if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(Channel.state, state);
-  }
+  if (state.phase !== 'on') void browsers?.stop();
+  mainWindow?.webContents.send(Channel.state, withBrowserState(state));
 }
 
 /** Accept IPC only from the app's own main window and its main frame. */
@@ -142,27 +154,45 @@ function handle<T>(channel: string, fn: (event: IpcMainInvokeEvent, ...args: unk
 }
 
 function createOrchestrator(): ZapretOrchestrator {
-  engine = createEngineProcessLazy();
+  const mac = process.platform === 'darwin';
+  if (mac) {
+    const helper = app.isPackaged
+      ? path.join(process.resourcesPath, 'macos', 'browser-proxy')
+      : path.join(app.getAppPath(), 'out', 'macos', 'browser-proxy');
+    browsers = new BrowserProxy(helper, app.getPath('userData'), () => {
+      if (orchestrator) mainWindow?.webContents.send(Channel.state, withBrowserState(orchestrator.getState()));
+    });
+  }
+  engine = mac
+    ? createMacEngineProcess(path.join(resourcesDirectory(), 'macos'), currentHostlists)
+    : createEngineProcessLazy();
   return new ZapretOrchestrator({
     inspect: inspectBundled,
     loadPlan,
-    strategies: (report) =>
-      report.installation.root ? buildStrategies(report.installation.root, report.luaInitArgs, currentHostlists()) : [],
-    probe: (signal, plan) => probeServices(signal, plan),
+    strategies: mac
+      ? macStrategies
+      : (report) =>
+          report.installation.root
+            ? buildStrategies(report.installation.root, report.luaInitArgs, currentHostlists())
+            : [],
+    probe: mac ? probeMac : probeServices,
     engine,
-    autoCandidates: () => generateCandidates(),
+    autoCandidates: mac ? undefined : generateCandidates,
     readPreferences: async () => {
       const { enabled, lastStrategy, generatedStrategy } = await store!.read();
-      return { enabled, lastStrategy, generatedStrategy };
+      return { enabled, lastStrategy, generatedStrategy: mac ? null : generatedStrategy };
     },
     writePreferences: async ({ enabled, lastStrategy, generatedStrategy }) => {
-      await store!.update({ enabled, lastStrategy, generatedStrategy: generatedStrategy ?? null });
+      await store!.update(
+        mac ? { enabled, lastStrategy } : { enabled, lastStrategy, generatedStrategy: generatedStrategy ?? null },
+      );
     },
     onState: broadcast,
   });
 }
 
 async function inspectBundled(): Promise<InspectionReport> {
+  if (process.platform === 'darwin') return inspectMac(resourcesDirectory());
   return runDiagnostics(await inspectBundledInstallation(resourcesDirectory()));
 }
 
@@ -223,13 +253,24 @@ function createEngineProcessLazy(): EngineProcess {
 }
 
 function registerIpc(): void {
+  let stoppingBrowsers = 0;
+  const stopBrowsers = async (change: () => Promise<ZapretState>) => {
+    stoppingBrowsers++;
+    try {
+      await browsers?.stop();
+      return withBrowserState(await change());
+    } finally {
+      stoppingBrowsers--;
+    }
+  };
   handle(Channel.inspect, () => inspectBundled());
-  handle(Channel.getState, () => orchestrator!.getState());
-  handle(Channel.setEnabled, (_event, enabled) => {
+  handle(Channel.getState, () => withBrowserState(orchestrator!.getState()));
+  handle(Channel.setEnabled, async (_event, enabled) => {
     if (typeof enabled !== 'boolean') throw new TypeError('Некорректное значение параметра enabled.');
-    return orchestrator!.setEnabled(enabled);
+    if (!enabled && browsers) return stopBrowsers(() => orchestrator!.setEnabled(false));
+    return withBrowserState(await orchestrator!.setEnabled(enabled));
   });
-  handle(Channel.restart, () => orchestrator!.restart());
+  handle(Channel.restart, () => (browsers ? stopBrowsers(() => orchestrator!.restart()) : orchestrator!.restart()));
   handle(Channel.resetGenerated, () => orchestrator!.resetGeneratedStrategy());
   handle(Channel.getSettings, async (): Promise<UserSettings> => (await store!.read()).settings);
   handle(Channel.updateSettings, (_event, settings) => updateSettings(settings));
@@ -237,6 +278,19 @@ function registerIpc(): void {
   handle(Channel.checkForUpdates, () => updates!.checkNow());
   handle(Channel.openReleasePage, () => updates!.openReleasePage());
   handle(Channel.dismissUpdate, () => updates!.dismiss());
+  handle(Channel.setBrowserProxy, async (_event, enabled, mode) => {
+    if (mode !== 'system' && mode !== 'manual') throw new TypeError('Неизвестный режим подключения.');
+    if (!browsers || typeof enabled !== 'boolean') throw new Error('Режим браузеров доступен только на macOS.');
+    if (enabled) {
+      const state = orchestrator?.getState();
+      if (shutdown || stoppingBrowsers || state?.phase !== 'on' || !engine?.isRunning())
+        throw new Error('Сначала включите локальный прокси.');
+      if (serviceVerdict(state.results, 'youtube') !== 'available')
+        throw new Error('Включите проверку YouTube и повторите подбор.');
+      void browsers.connect(activeExclusions, mode === 'manual');
+    } else await browsers.stop();
+    return withBrowserState(orchestrator!.getState());
+  });
   handle(Channel.minimize, () => {
     mainWindow?.minimize();
   });
@@ -266,7 +320,7 @@ function createWindow(): BrowserWindow {
     frame: false, // the renderer draws its own window controls
     backgroundColor: '#0b0b0c',
     title: 'F__K Blocks',
-    icon: iconPath(),
+    icon: process.platform === 'darwin' ? undefined : iconPath(),
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,
@@ -283,7 +337,10 @@ function createWindow(): BrowserWindow {
     if (!isAppUrl(url)) event.preventDefault();
   });
   window.on('closed', () => {
-    if (mainWindow === window) mainWindow = null;
+    if (mainWindow === window) {
+      mainWindow = null;
+      void browsers?.stop();
+    }
   });
   if (devServerUrl) void window.loadURL(devServerUrl);
   else void window.loadFile(rendererIndex);
@@ -313,6 +370,7 @@ function hardenSession(): void {
 function shutdownOnce(): Promise<void> {
   if (updateTimer) clearTimeout(updateTimer);
   shutdown ??= (async () => {
+    await browsers?.stop();
     try {
       await orchestrator?.close();
     } catch {

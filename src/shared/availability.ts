@@ -2,9 +2,12 @@ import type { ProbeResult } from './contracts';
 
 export type ServiceVerdict = 'waiting' | 'available' | 'unavailable';
 
-/** Only the HTTP/1.1 result of a decisive target counts towards a service. */
+/** Web probes use negotiated HTTP on macOS and explicit HTTP/1.1 on Windows. */
+export function isDecisiveProbe(result: ProbeResult): boolean {
+  return result.decisive && ['HTTP/1.1', 'HTTPS', 'HTTP'].includes(result.protocol);
+}
 const decisiveResults = (results: readonly ProbeResult[], serviceId: string): ProbeResult[] =>
-  results.filter((result) => result.serviceId === serviceId && result.decisive && result.protocol === 'HTTP/1.1');
+  results.filter((result) => result.serviceId === serviceId && isDecisiveProbe(result));
 
 /** Shared by the main process (strategy success) and the renderer (status rows). */
 export function serviceVerdict(results: readonly ProbeResult[], serviceId: string): ServiceVerdict {

@@ -3,12 +3,14 @@ export type CheckStatus = 'passed' | 'warning' | 'failed' | 'skipped' | 'unknown
 
 export type InspectionStatus = 'ready' | 'warning' | 'failed' | 'not-found';
 
-/** Only the bundled zapret2 resources are ever inspected. */
+/** Only the bundled engine resources are ever inspected. */
 export type InstallationSource = 'bundled';
 
 /** Paths are absolute filesystem paths. Missing files are represented by null. */
 export interface Installation {
   root: string | null;
+  /** Loopback SOCKS5 port for the bundled macOS engine only. */
+  macProxyPort?: number;
   winws2Path: string | null;
   luaFiles: string[];
   source: InstallationSource;
@@ -69,7 +71,14 @@ export interface ProbeReport {
   results: ProbeResult[];
 }
 
+export interface BrowserProxyState {
+  pacUrl?: string;
+  phase: 'off' | 'starting' | 'on' | 'stopping' | 'error';
+  detail: string;
+}
+
 export interface ZapretState {
+  browserProxy?: BrowserProxyState;
   phase: ZapretPhase;
   enabled: boolean;
   detail: string;
@@ -146,6 +155,7 @@ export interface ZapretApi {
   /** Remembers the current version as skipped; a newer one is announced again. */
   dismissUpdate(): Promise<UpdateState>;
   onUpdateState(listener: (state: UpdateState) => void): () => void;
+  setBrowserProxy(enabled: boolean, mode?: 'system' | 'manual'): Promise<ZapretState>;
   minimize(): Promise<void>;
   toggleMaximize(): Promise<boolean>;
   close(): Promise<void>;

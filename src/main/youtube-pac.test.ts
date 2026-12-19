@@ -1,0 +1,77 @@
+import { request } from 'node:http';
+import vm from 'node:vm';
+import { afterEach, describe, expect, it } from 'vitest';
+import { MAC_PROXY_PORT } from '../engine/macos';
+import { buildYoutubePac, startYoutubePac } from './youtube-pac';
+
+const contexts: Array<{ close: () => Promise<void> }> = [];
+afterEach(async () => Promise.all(contexts.splice(0).map((server) => server.close())));
+
+describe('YouTube PAC', () => {
+  it('routes only fixed YouTube domains and descendants, respects exclusions, and avoids DNS', () => {
+    const source = buildYoutubePac(['example.com', 'private.youtube.com']);
+    const sandbox = { dnsDomainIs: (host: string, suffix: string) => host.endsWith(suffix) };
+    const find = vm.runInNewContext(`${source}; FindProxyForURL`, sandbox) as (url: string, host: string) => string;
+    const proxy = `SOCKS5 127.0.0.1:${MAC_PROXY_PORT}; SOCKS 127.0.0.1:${MAC_PROXY_PORT}; DIRECT`;
+    for (const host of [
+      'youtube.com',
+      'm.youtube.com',
+      'youtu.be',
+      'i.ytimg.com',
+      'r.googlevideo.com',
+      'youtubei.googleapis.com',
+    ])
+      expect(find(`https://${host}/`, host)).toBe(proxy);
+    for (const [url, host] of [
+      ['https://example.com/', 'example.com'],
+      ['https://sub.example.com/', 'sub.example.com'],
+      ['https://private.youtube.com/', 'private.youtube.com'],
+      ['https://sub.private.youtube.com/', 'sub.private.youtube.com'],
+      ['https://notyoutube.com/', 'notyoutube.com'],
+      ['ftp://youtube.com/', 'youtube.com'],
+      ['https://other.test/', 'other.test'],
+    ])
+      expect(find(url, host)).toBe('DIRECT');
+  });
+
+  it('rejects invalid exclusions instead of interpolating them into PAC source', () => {
+    expect(() => buildYoutubePac(['example.com; return "SOCKS evil"'])).toThrow();
+  });
+
+  it('serves PAC only at an unguessable exact localhost URL with no cache', async () => {
+    const server = await startYoutubePac(['example.com']);
+    contexts.push(server);
+    const url = new URL(server.url);
+    expect(url.hostname).toBe('127.0.0.1');
+    expect(url.pathname).toMatch(/^\/[a-f0-9]{32}\.pac$/);
+    const get = (pathname = url.pathname, host = url.host, method = 'GET') =>
+      new Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: string }>(
+        (resolve, reject) => {
+          const req = request(
+            { host: url.hostname, port: url.port, path: pathname, method, headers: { Host: host } },
+            (res) => {
+              let body = '';
+              res.setEncoding('utf8');
+              res.on('data', (part) => {
+                body += part;
+              });
+              res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+            },
+          );
+          req.on('error', reject);
+          req.end();
+        },
+      );
+    const ok = await get();
+    expect(ok.status).toBe(200);
+    expect(ok.headers['content-type']).toContain('application/x-ns-proxy-autoconfig');
+    expect(ok.headers['cache-control']).toContain('no-store');
+    expect(ok.body).toContain('example.com');
+    expect((await get('/other.pac')).status).toBe(404);
+    expect((await get(url.pathname, 'localhost')).status).toBe(404);
+    expect((await get(url.pathname, url.host, 'POST')).status).toBe(405);
+    const head = await get(url.pathname, url.host, 'HEAD');
+    expect(head.status).toBe(200);
+    expect(head.body).toBe('');
+  });
+});

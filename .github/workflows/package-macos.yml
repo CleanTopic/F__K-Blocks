@@ -1,0 +1,29 @@
+name: Package macOS app
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install Electron binary
+        run: node node_modules/electron/install.js
+      - name: Package app
+        run: npm run package:macos
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fk-blocks-macos-${{ runner.arch }}
+          path: |
+            release/*.zip
+            release/*.zip.sha256
+          retention-days: 14

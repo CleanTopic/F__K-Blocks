@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SettingsUpdateResult } from '../../../shared/contracts';
 import { defaultSettings } from '../../../shared/settings';
+import { serviceVerdict } from '../../../shared/availability';
 import { useSettings } from '../hooks/useSettings';
 import type { SettingsInput } from '../hooks/useSettings';
 import { useUpdates } from '../hooks/useUpdates';
@@ -39,6 +40,10 @@ export function App() {
   const [resetBusy, setResetBusy] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
 
+  const macPort = state.report?.installation.macProxyPort;
+  const browserProxy = state.browserProxy;
+  const browserProxyBusy = browserProxy?.phase === 'starting' || browserProxy?.phase === 'stopping';
+  const needsYoutubeCheck = state.phase === 'on' && serviceVerdict(state.results, 'youtube') !== 'available';
   const checking = state.phase === 'checking' || state.phase === 'testing' || state.phase === 'generating';
   const canCancel = checking || state.phase === 'on' || state.enabled;
   const stopping = state.phase === 'stopping';
@@ -132,6 +137,15 @@ export function App() {
     }
   };
 
+  const toggleBrowserProxy = async (mode: 'system' | 'manual' = 'system') => {
+    if (!window.zapret?.setBrowserProxy || state.phase !== 'on' || browserProxyBusy) return;
+    try {
+      applyState(await window.zapret.setBrowserProxy(browserProxy?.phase !== 'on', mode));
+    } catch {
+      setCommandError(strings.errors.actionFailed);
+    }
+  };
+
   const windowCommand = async (fn: () => Promise<unknown>) => {
     try {
       await fn();
@@ -179,6 +193,65 @@ export function App() {
                     onClick={() => void togglePower()}
                   />
                 </section>
+                {macPort && (
+                  <section className="mac-proxy" aria-label={strings.mac.ariaLabel}>
+                    <div>
+                      <strong>{strings.mac.title}</strong>
+                      <p>{needsYoutubeCheck ? strings.mac.needsCheck : strings.mac.hint}</p>
+                      <p>
+                        {strings.mac.manualHint} <strong>SOCKS5 · 127.0.0.1:{macPort}</strong>
+                      </p>
+                      {browserProxy?.detail && (
+                        <p className="mac-proxy-detail" role="status">
+                          {browserProxy.detail}
+                        </p>
+                      )}
+                      {browserProxy?.pacUrl && (
+                        <input
+                          className="mac-pac-url"
+                          aria-label="Адрес PAC"
+                          readOnly
+                          value={browserProxy.pacUrl}
+                          onFocus={(event) => event.currentTarget.select()}
+                        />
+                      )}
+                    </div>
+                    <aside className="mac-proxy-actions">
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={
+                          state.phase !== 'on' ||
+                          browserProxyBusy ||
+                          pending ||
+                          restartBusy ||
+                          (needsYoutubeCheck && browserProxy?.phase !== 'on')
+                        }
+                        onClick={() => void toggleBrowserProxy()}
+                      >
+                        {browserProxyBusy
+                          ? browserProxy?.phase === 'starting'
+                            ? strings.mac.connecting
+                            : strings.mac.disconnecting
+                          : browserProxy?.phase === 'on'
+                            ? browserProxy.pacUrl
+                              ? 'Закрыть адрес PAC'
+                              : strings.mac.disconnect
+                            : strings.mac.connect}
+                      </button>
+                      {browserProxy?.phase !== 'on' && !browserProxyBusy && (
+                        <button
+                          type="button"
+                          className="btn btn-small"
+                          disabled={state.phase !== 'on' || needsYoutubeCheck || pending || restartBusy}
+                          onClick={() => void toggleBrowserProxy('manual')}
+                        >
+                          Адрес PAC для браузера
+                        </button>
+                      )}
+                    </aside>
+                  </section>
+                )}
                 <ServiceList results={state.results} settings={settingsHandle.settings ?? DEFAULT_SETTINGS} />
                 <ProbeDetails state={state} />
               </>
@@ -191,12 +264,14 @@ export function App() {
                 save={saveSettings}
                 renderExtra={(loaded) => (
                   <>
-                    <GeneratedStrategySection
-                      strategy={state.generatedStrategy}
-                      busy={resetBusy}
-                      error={resetError}
-                      onReset={() => void resetGenerated()}
-                    />
+                    {!macPort && (
+                      <GeneratedStrategySection
+                        strategy={state.generatedStrategy}
+                        busy={resetBusy}
+                        error={resetError}
+                        onReset={() => void resetGenerated()}
+                      />
+                    )}
                     <UpdatesSection
                       settings={loaded}
                       checking={updates.checking}

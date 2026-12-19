@@ -39,6 +39,19 @@ export const strings = {
     error: 'Не удалось включить',
   } satisfies Record<ZapretPhase, string>,
 
+  mac: {
+    webAvailable: 'Сайт отвечает',
+    ariaLabel: 'Прокси для браузеров macOS',
+    title: 'YouTube в браузерах',
+    hint: 'Временное правило macOS только для YouTube. После нового подбора подключите браузеры заново.',
+    needsCheck: 'Включите проверку YouTube в «Сервисах» и повторите подбор.',
+    manualHint: 'Вручную для других клиентов —',
+    connect: 'Подключить браузеры',
+    disconnect: 'Отключить браузеры',
+    connecting: 'Подключаем…',
+    disconnecting: 'Отключаем…',
+  },
+
   panel: {
     hintOff: 'Нажмите «Включить»: приложение переберёт стратегии и оставит ту, что открывает выбранные сервисы.',
     hintWaiting: 'Работа идёт, результата пока нет.',
