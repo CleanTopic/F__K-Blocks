@@ -1,3 +1,5 @@
+import { DomainMemory } from './domain-memory';
+import { DomainSearch } from './domain-search';
 import { openDonate } from './donate';
 import {
   app,
@@ -189,6 +191,7 @@ let browsers: BrowserProxy | undefined;
 let activeExclusions: readonly string[] = [];
 let mainWindow: BrowserWindow | null = null;
 let orchestrator: ZapretOrchestrator | null = null;
+let domainMemory: DomainMemory | undefined;
 let engine: EngineProcess | null = null;
 let shutdown: ReturnType<typeof createShutdown> | null = null;
 
@@ -219,6 +222,7 @@ function handle<T>(channel: string, fn: (event: IpcMainInvokeEvent, ...args: unk
 
 function createOrchestrator(): ZapretOrchestrator {
   const mac = process.platform === 'darwin';
+  const domainSearch = domainMemory && new DomainSearch(domainMemory);
   appLog = new AppLog(path.join(app.getPath('userData'), 'app.log'));
   void appLog.rotate().then(() => appLog?.write(`Запуск приложения ${app.getVersion()}`));
   if (mac) {
@@ -236,8 +240,9 @@ function createOrchestrator(): ZapretOrchestrator {
         undefined,
         path.join(app.getPath('userData'), 'tpws.pid'),
       )
-    : createEngineProcessLazy();
+    : createEngineProcessLazy(domainSearch);
   return new ZapretOrchestrator({
+    domainSearch,
     inspect: inspectBundled,
     loadPlan,
     strategies: mac
@@ -269,7 +274,7 @@ async function inspectBundled(): Promise<InspectionReport> {
 }
 
 /** The real engine needs the bundled root and Lua init arguments from the (async) installation inspection. */
-function createEngineProcessLazy(): EngineProcess {
+function createEngineProcessLazy(domainSearch?: DomainSearch): EngineProcess {
   return createLazyEngine(async () => {
     const report = await inspectBundled();
     if (!report.installation.root || report.luaInitArgs.length < 2)
@@ -279,6 +284,7 @@ function createEngineProcessLazy(): EngineProcess {
       report.luaInitArgs,
       currentHostlists,
       path.join(app.getPath('userData'), 'winws2.pid'),
+      domainSearch,
     );
   });
 }
@@ -572,6 +578,7 @@ async function orderlyShutdown(): Promise<void> {
   } catch {
     /* nothing more can be done at exit */
   }
+  await domainMemory?.flush();
 }
 
 /**
@@ -621,9 +628,13 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.removeAllListeners();
   });
 
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
     hardenSession();
     store = new PreferencesStore(preferencesFile());
+    if (process.platform === 'win32') {
+      domainMemory = new DomainMemory(app.getPath('userData'));
+      await domainMemory.load();
+    }
     orchestrator = createOrchestrator();
     vpn = createVpnManager();
     void vpn.initialize().catch(() => undefined);

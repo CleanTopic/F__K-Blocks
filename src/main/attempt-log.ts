@@ -40,7 +40,9 @@ export function formatAttempt(summary: AttemptSummary): string {
       ? `запуск ${summary.startMs} мс${summary.ready === false ? ' (готовность не подтверждена)' : ''}`
       : null,
     summary.error ? `ошибка: ${summary.error}` : null,
-    ...decisiveOf(summary.results).map(describeProbe),
+    ...decisiveOf(summary.results).map(
+      (r) => describeProbe(r) + (r.domainStrategy ? ' (' + r.domainStrategy + ')' : ''),
+    ),
     summary.probeMs != null ? `пробы ${summary.probeMs} мс` : null,
     `итог: ${summary.ok ? 'ПОДОШЛА' : 'не подошла'}, всего ${summary.totalMs} мс`,
   ];

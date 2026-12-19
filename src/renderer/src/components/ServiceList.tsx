@@ -45,12 +45,21 @@ function ServiceRow({ entry, results, index }: { entry: ServiceEntry; results: P
   const isWeb = results.some(
     (result) => result.serviceId === entry.id && result.decisive && ['HTTP', 'HTTPS'].includes(result.protocol),
   );
-  const statusText = status === 'available' && isWeb ? strings.mac.webAvailable : STATUS_TEXT[status];
+  const profiles = [
+    ...new Set(
+      results.filter((r) => r.serviceId === entry.id && r.ok && r.domainStrategy).map((r) => r.domainStrategy),
+    ),
+  ];
+  const statusText =
+    status === 'available' && isWeb && !profiles.length ? strings.mac.webAvailable : STATUS_TEXT[status];
   return (
     <li className="service-row" style={{ '--i': index } as CSSProperties}>
       <div className="service-name">
         <span className={DOT_CLASS[status]} aria-hidden="true" />
-        <span>{entry.name}</span>
+        <span>
+          {entry.name}
+          {profiles.length > 0 && <small className="svc-meta"> · {profiles.join(', ')}</small>}
+        </span>
       </div>
       <span className={TEXT_CLASS[status]}>{statusText}</span>
     </li>

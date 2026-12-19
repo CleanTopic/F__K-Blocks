@@ -31,6 +31,9 @@ describe('buildStrategies', () => {
     for (const strategy of strategies) {
       expect(strategy.name.length).toBeGreaterThan(0);
       expect(strategy.args).toContain('--new');
+      expect(strategy.args.slice(0, strategy.args.indexOf('--new')).some((a) => a.startsWith('--filter-tcp='))).toBe(
+        true,
+      );
       expect(strategy.args).toContain(luaArgs[0]);
       expect(strategy.args).toContain(luaArgs[1]);
       expect(strategy.args.indexOf(luaArgs[0])).toBeLessThan(strategy.args.indexOf(luaArgs[1]));

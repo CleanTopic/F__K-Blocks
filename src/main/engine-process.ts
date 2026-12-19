@@ -1,3 +1,5 @@
+import { buildDomainAuto, buildPreset2 } from '../engine/preset2';
+import type { DomainSearch } from './domain-search';
 import { execFile, spawn as defaultSpawn, type ChildProcess } from 'node:child_process';
 import { access, realpath, lstat } from 'node:fs/promises';
 import { createConnection, createServer } from 'node:net';
@@ -56,10 +58,12 @@ export function createEngineProcess(
   luaArgs: string[],
   hostlists: () => HostlistFiles,
   pidFile?: string,
+  domainSearch?: DomainSearch,
 ): EngineProcess {
   const ensureElevated = process.platform === 'win32' ? () => isProcessElevated() : undefined;
   return createEngineProcessWith(root, luaArgs, defaultSpawn, {
     ensureElevated,
+    domainSearch,
     hostlists,
     integrity: ZAPRET2_HASHES,
     pidFile,
@@ -68,6 +72,7 @@ export function createEngineProcess(
 }
 
 export interface EngineProcessOptions {
+  domainSearch?: Pick<DomainSearch, 'seedArgs' | 'observe'>;
   /** Paths of the generated hostlists for the run being started (read at every start()). */
   hostlists?: () => HostlistFiles;
   /** Resolves false when the engine cannot run because the app lacks administrator rights. */
@@ -114,7 +119,15 @@ export function createEngineProcessWith(
   let stopping: Promise<void> | null = null;
   let ready = false;
   const exits = new Set<(code: number | null) => void>();
-  const log = new LogBuffer({ maxLines: options.logLines });
+  let acceptingSignals = false;
+  const log = new LogBuffer({
+    maxLines: options.logLines,
+    consume: (line) => {
+      if (!line.startsWith('FKB_')) return false;
+      if (acceptingSignals) options.domainSearch?.observe(line);
+      return true;
+    },
+  });
   const stopTimeoutMs = options.stopTimeoutMs ?? 5000;
   const forceTimeoutMs = options.forceTimeoutMs ?? 3000;
   const stopped = (): Error => new Error('Запуск движка отменён.');
@@ -172,7 +185,17 @@ export function createEngineProcessWith(
         const hostlists = options.hostlists();
         if (options.macos && generated) throw new Error('Автоматически найденные стратегии недоступны для tpws.');
         let strategy;
-        if (generated) {
+        acceptingSignals = false;
+        if (!options.macos && !generated && id === 'domain-auto' && options.domainSearch) {
+          strategy = buildDomainAuto(engineRoot, luaArgs, hostlists, [
+            '--lua-init=@' + path.join(engineRoot, 'lua', 'zapret-auto.lua'),
+            ...options.domainSearch.seedArgs(),
+            '--lua-init=@' + path.join(engineRoot, 'lua', 'fkb-auto.lua'),
+          ]);
+          acceptingSignals = true;
+        } else if (!options.macos && !generated && id === 'preset2') {
+          strategy = buildPreset2(engineRoot, luaArgs, hostlists);
+        } else if (generated) {
           try {
             strategy = buildGeneratedStrategy(engineRoot, luaArgs, hostlists, { id, ...generated });
           } catch {
@@ -264,10 +287,12 @@ export function createEngineProcessWith(
               if (options.readyPattern.test(readyTail)) markReady('ready');
             };
             process.stdout?.on('data', (chunk: Buffer | string) => {
+              if (current !== generation) return;
               log.write('stdout', chunk);
               watchReady(chunk);
             });
             process.stderr?.on('data', (chunk: Buffer | string) => {
+              if (current !== generation) return;
               log.write('stderr', chunk);
               watchReady(chunk);
             });

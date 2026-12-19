@@ -56,6 +56,7 @@ export interface GeneratedStrategy {
 }
 
 export interface ProbeResult {
+  domainStrategy?: string;
   /** Stable id of the service this probe belongs to ("discord", "youtube", a custom id or "control"). */
   serviceId: string;
   /** Display name of the service. */

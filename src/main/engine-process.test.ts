@@ -71,6 +71,7 @@ function harness(root: string, options: Parameters<typeof createEngineProcessWit
   });
   return {
     engine: createEngineProcessWith(root, ['--lua-init=@fixture.lua'], spawn as never, {
+      forceKill: async () => {},
       hostlists: () => ({
         tls: path.resolve('tls.txt'),
         youtube: path.resolve('youtube.txt'),
@@ -413,4 +414,26 @@ describe('engine readiness', () => {
     children[0].exit(1);
     await expect(started).rejects.toThrow('Движок завершился до подтверждения запуска.');
   });
+});
+
+it('loads the auto modules in order and keeps split Lua events out of the public log', async () => {
+  const domainSearch = { seedArgs: () => ["--lua-init=fkb_seeds={['test.example']=3}"], observe: vi.fn() };
+  const { engine, children, spawn } = harness(await fixture(), { domainSearch });
+  const started = engine.start('domain-auto', new AbortController().signal);
+  await vi.waitFor(() => expect(children).toHaveLength(1));
+  children[0].spawn();
+  await started;
+  const args = (spawn.mock.calls[0] as unknown as [string, string[]])[1];
+  expect(args.findIndex((arg) => arg.endsWith('zapret-auto.lua'))).toBeGreaterThan(
+    args.indexOf('--lua-init=@fixture.lua'),
+  );
+  expect(args.findIndex((arg) => arg.endsWith('fkb-auto.lua'))).toBeGreaterThan(
+    args.indexOf(domainSearch.seedArgs()[0]),
+  );
+  children[0].stdout.write('FKB_O');
+  children[0].stdout.write('K test.example 3\r\nready\n');
+  expect(domainSearch.observe).toHaveBeenCalledWith('FKB_OK test.example 3');
+  expect(engine.getLog().join(' ')).not.toContain('test.example');
+  children[0].exit();
+  await engine.stop();
 });

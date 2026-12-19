@@ -18,6 +18,7 @@ export const ZAPRET2_HASHES: Readonly<Record<string, string>> = {
   "fake/tls_clienthello_www_google_com.bin": "936c2bee4cfb80aa3c426b2dcbcc834b3fbcd1adb17172959dc569c73a14275c",
   "fake/tls_clienthello_www_google_com_3.bin": "05e92aa4d8648b0a9ed29cbab02cb9ac495cb84c07b321715207c13c80489cbc",
   "fake/tls_clienthello_www_sferum_ru.bin": "e6dd8d724eecc6a7340bf64e2ebec81c60bc4e078c6f702b4b6ba9bf184180ad",
+  "lua/fkb-auto.lua": "70a8db2cbd2274ee1c1fddd2a23cb884c02c83614b60f5238e59a2273e662ae8",
   "lua/zapret-antidpi.lua": "31c9dd75b0bd55e98e5306293f2be81e9d2ecadcbbf9157394ff37dcff7dc85a",
   "lua/zapret-auto.lua": "aacfde0c95c3058f8e95f5d7d244398bdc03ebf846a8f17322129fb543366a3d",
   "lua/zapret-lib.lua": "b272d207cca145a3b6174793b7d335489519f6d4299418ff2b870765cea24d5a",

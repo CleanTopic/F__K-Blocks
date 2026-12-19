@@ -100,16 +100,15 @@ function buildArgs(root: string, luaArgs: string[], hostlists: HostlistFiles, ch
     ...luaArgs,
     ...(chains.youtubeTls
       ? [
-          '--new',
           '--name=youtube-tls',
           '--filter-tcp=443',
           '--hostlist=' + hostlists.youtube,
           ...exclude,
           '--payload=tls_client_hello',
           ...chains.youtubeTls,
+          '--new',
         ]
       : []),
-    '--new',
     '--name=services-tls',
     `--filter-tcp=${TCP_PORTS}`,
     `--hostlist=${hostlists.tls}`,

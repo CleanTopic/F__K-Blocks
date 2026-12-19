@@ -125,6 +125,12 @@
       "path": "fake/quic_initial_www_google_com_3.bin",
       "sha256": "790ebc8b60f2cf0c84ba6ed3c8ab2573353e4771fb44cb43185b7ef9ba372ce8",
       "size": 1200
+    },
+    {
+      "path": "lua/fkb-auto.lua",
+      "sha256": "70a8db2cbd2274ee1c1fddd2a23cb884c02c83614b60f5238e59a2273e662ae8",
+      "size": 2473,
+      "source": "F__K Blocks"
     }
   ],
   "flowseal": {

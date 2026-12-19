@@ -1,6 +1,7 @@
 /** Bounded in-memory line log for engine diagnostics. Old lines are dropped first. */
 export interface LogBufferOptions {
   /** Maximum number of retained lines. */
+  consume?: (line: string) => boolean;
   maxLines?: number;
   /** Maximum length of one retained line; the rest is cut. */
   maxLineLength?: number;
@@ -17,7 +18,7 @@ export class LogBuffer {
   private readonly partial = new Map<string, string>();
   private readonly listeners = new Set<(line: string) => void>();
 
-  constructor(options: LogBufferOptions = {}) {
+  constructor(private readonly options: LogBufferOptions = {}) {
     this.maxLines = Math.max(1, options.maxLines ?? 500);
     this.maxLineLength = Math.max(16, options.maxLineLength ?? 2000);
   }
@@ -62,7 +63,7 @@ export class LogBuffer {
 
   private push(raw: string): void {
     let line = raw.replace(CONTROL, ' ').trimEnd();
-    if (!line) return;
+    if (!line || this.options.consume?.(line)) return;
     if (line.length > this.maxLineLength) line = `${line.slice(0, this.maxLineLength)}…`;
     this.lines.push(line);
     if (this.lines.length > this.maxLines) this.lines.splice(0, this.lines.length - this.maxLines);

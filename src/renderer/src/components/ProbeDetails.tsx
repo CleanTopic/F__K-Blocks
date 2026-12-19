@@ -16,6 +16,7 @@ export function ProbeDetails({ state }: { state: ZapretState }) {
             <div className="probe" key={`${r.serviceId}-${r.target}-${r.protocol}-${i}`}>
               <span>
                 {r.target} · {r.protocol}
+                {r.domainStrategy && ' · ' + r.domainStrategy}
               </span>
               <span>
                 {r.ok ? (

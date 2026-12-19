@@ -1,3 +1,4 @@
+import { DomainSearch } from './domain-search';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { allCandidateList, type AutoCandidate } from '../engine/blockcheck';
 import type { Strategy } from '../engine/strategies';
@@ -64,6 +65,7 @@ const CANDIDATES = allCandidateList().slice(0, 12);
 const NOW = new Date('2026-12-18T10:00:00.000Z');
 
 interface Options {
+  domainSearch?: DomainSearch;
   prefs?: StoredPreferences;
   /** Ids of the strategies (built-in or generated) the fake network lets through. */
   working?: string[];
@@ -81,6 +83,7 @@ function harness(options: Options = {}) {
   const working = new Set(options.working ?? []);
   const candidates = options.candidates === undefined ? CANDIDATES : options.candidates;
   const deps = {
+    domainSearch: options.domainSearch,
     inspect: vi.fn(async () => report()),
     loadPlan: vi.fn(async () => buildServicePlan(defaultSettings())),
     strategies: vi.fn(() => [builtin('a'), builtin('b')]),
@@ -462,5 +465,103 @@ describe('speed of the search', () => {
     const state = await h.orchestrator.setEnabled(true);
     expect(state.phase).toBe('on');
     expect(state.strategy).toBe(CANDIDATES[0].name);
+  });
+});
+
+describe('domain selection before the legacy search', () => {
+  function session() {
+    const saved = new Map<string, number>();
+    const trials: Map<string, number>[] = [];
+    const search = new DomainSearch({
+      current: (host) => saved.get(host),
+      confirm: (host, n) => {
+        saved.set(host, n);
+      },
+      forget: (host) => {
+        saved.delete(host);
+      },
+      observe: vi.fn(),
+      seedArgs: (choices) => {
+        trials.push(new Map(choices));
+        return [];
+      },
+    });
+    return { saved, search, trials };
+  }
+  function reportFor(discord: boolean, youtube: boolean) {
+    return probe(discord && youtube, {
+      results: ['discord.com', 'www.youtube.com'].map((target, index) => ({
+        target,
+        serviceId: index ? 'youtube' : 'discord',
+        service: index ? 'YouTube' : 'Discord',
+        protocol: 'HTTPS',
+        ok: index ? youtube : discord,
+        latencyMs: null,
+        decisive: true,
+        detail: '',
+      })),
+    });
+  }
+
+  it('pins the successful host while trying a different strategy for the other, then restores both', async () => {
+    const { saved, search, trials } = session();
+    saved.set('discord.com', 4);
+    const h = harness({
+      domainSearch: search,
+      probeImpl: async () => {
+        search.seedArgs();
+        return reportFor(true, trials.length > 1);
+      },
+    });
+    const result = await h.orchestrator.setEnabled(true);
+    expect(result.phase).toBe('on');
+    expect(h.engine.ids).toEqual(['domain-auto', 'domain-auto']);
+    expect(h.engine.isRunning()).toBe(true);
+    expect(trials.map((t) => [...t.values()])).toEqual([
+      [4, 1],
+      [4, 2],
+      [4, 2],
+    ]);
+    expect(result.results.map((r) => r.domainStrategy)).toEqual(['general', 'ALT11']);
+    const second = harness({
+      domainSearch: search,
+      probeImpl: async () => {
+        search.seedArgs();
+        return reportFor(true, true);
+      },
+    });
+    await second.orchestrator.setEnabled(true);
+    expect(second.engine.ids).toEqual(['domain-auto']);
+    expect([...trials.at(-1)!.values()]).toEqual([4, 2]);
+  });
+
+  it('keeps saved choices when the network goes offline', async () => {
+    const { saved, search } = session();
+    saved.set('discord.com', 4);
+    const h = harness({
+      domainSearch: search,
+      probeImpl: async () => ({ ...reportFor(false, false), offline: true }),
+    });
+    await h.orchestrator.setEnabled(true);
+    expect(saved.get('discord.com')).toBe(4);
+  });
+
+  it('falls back to preset2, then the original search after six failed rounds', async () => {
+    const { search, saved } = session();
+    saved.set('discord.com', 6);
+    const h = harness({
+      domainSearch: search,
+      probeImpl: async (_, id) => (id === 'domain-auto' ? reportFor(false, true) : probe(id === 'a')),
+    });
+    await h.orchestrator.setEnabled(true);
+    expect(h.engine.ids).toEqual([...Array(6).fill('domain-auto'), 'preset2', 'a']);
+    expect(saved.has('discord.com')).toBe(false);
+    expect(saved.get('www.youtube.com')).toBe(1);
+  });
+
+  it('stops at the fixed preset if adaptive startup fails', async () => {
+    const h = harness({ domainSearch: session().search, working: ['preset2'] });
+    await h.orchestrator.setEnabled(true);
+    expect(h.engine.ids).toEqual(['domain-auto', 'preset2']);
   });
 });

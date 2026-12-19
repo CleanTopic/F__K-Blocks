@@ -1,3 +1,4 @@
+import { DOMAIN_STRATEGIES, type DomainSearch } from './domain-search';
 import { candidateId, type AutoCandidate, type CandidateProtocol } from '../engine/blockcheck';
 import type { Strategy } from '../engine/strategies';
 import type { ProbeOptions } from '../diagnostics/probes';
@@ -56,6 +57,7 @@ export interface EngineController {
   readyConfirmed?(): boolean;
 }
 export interface OrchestratorDependencies {
+  domainSearch?: DomainSearch;
   inspect(): Promise<InspectionReport>;
   /**
    * Reads the saved user settings and prepares everything a run needs (hostlist files for the
@@ -257,7 +259,11 @@ export class ZapretOrchestrator {
       const strategies = this.deps.strategies(report);
       if (!strategies.length) throw new Error('Для встроенного комплекта нет доступных стратегий.');
       clearTimeout(timer);
-      timer = startTimer(baseTimeout + customProbeBudgetMs(plan, strategies.length));
+      const domains = this.deps.domainSearch;
+      const rounds = domains ? DOMAIN_STRATEGIES.length + 1 : 0;
+      timer = startTimer(
+        baseTimeout + rounds * PROBE_TIMEOUT_MS + customProbeBudgetMs(plan, strategies.length + rounds),
+      );
       const entries = this.orderEntries(strategies);
       this.log(
         `Подбор стратегии: сервисы — ${checkedNames}; готовых стратегий ${entries.length} (${entries.map((entry) => entry.strategy.name).join('; ')}); автоподбор: ${plan.autoSearch === 'full' ? 'полный' : 'быстрый'}.`,
@@ -265,6 +271,7 @@ export class ZapretOrchestrator {
       let lastReport: ProbeReport | null = null;
       let screenTimeout = PROBE_TIMEOUT_MS;
       let measureNetwork = true;
+      let retryDomains = false;
 
       /** Starts one strategy and probes it. True: it works, the state is "on" and the engine keeps running. */
       const attempt = async (
@@ -323,6 +330,9 @@ export class ZapretOrchestrator {
           }
           if (screened && lastReport.ok && this.deps.engine.isRunning() && !controller.signal.aborted)
             lastReport = thisReport = await this.deps.probe(controller.signal, plan);
+          if (domains && strategy.id === 'domain-auto' && !controller.signal.aborted && this.deps.engine.isRunning()) {
+            retryDomains = domains.update(lastReport);
+          }
           probeMs = Date.now() - probeStarted;
           this.publish({ ...this.state, results: lastReport.results });
           if (controller.signal.aborted) throw abortError();
@@ -378,6 +388,39 @@ export class ZapretOrchestrator {
         }
         return false;
       };
+
+      if (domains) {
+        domains.begin(plan);
+        const auto = { id: 'domain-auto', name: 'Автоподбор по доменам', args: [] };
+        for (let round = 1; round <= DOMAIN_STRATEGIES.length; round++) {
+          if (controller.signal.aborted) throw abortError();
+          retryDomains = false;
+          this.publish({
+            ...this.state,
+            phase: 'testing',
+            enabled: false,
+            strategy: auto.name,
+            progress: { current: round, total: DOMAIN_STRATEGIES.length },
+            detail: 'Проверяем каждый домен отдельно.',
+            results: round === 1 ? [] : this.state.results.filter((r) => r.ok),
+          });
+          if (await attempt(auto, undefined, null, 'домены ' + round)) return this.getState();
+          if (!retryDomains) break;
+        }
+        if (controller.signal.aborted) throw abortError();
+        const preset = { id: 'preset2', name: 'Preset 2', args: [] };
+        this.publish({
+          ...this.state,
+          phase: 'testing',
+          enabled: false,
+          strategy: preset.name,
+          progress: null,
+          detail: 'Проверяем профиль preset2_example.',
+          results: [],
+        });
+        if (await attempt(preset, undefined, null, 'preset2')) return this.getState();
+        this.log('Автоподбор по доменам и preset2 не подтвердили доступность. Переходим к резервному перебору.');
+      }
 
       for (let index = 0; index < entries.length; index++) {
         if (controller.signal.aborted) throw abortError();
