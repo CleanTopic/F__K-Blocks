@@ -11,11 +11,11 @@ import {
   type ProbeTarget,
 } from '../shared/config';
 import type { ProbeReport, ProbeResult } from '../shared/contracts';
-import { allServicesAvailable } from '../shared/availability';
+import { allServicesAvailable, isDecisiveProbe } from '../shared/availability';
 import { normalizeDomain } from '../shared/domains';
 import type { CheckedService } from '../shared/service-plan';
 
-type Protocol = 'HTTP/1.1' | 'TLS 1.2' | 'TLS 1.3' | 'ping';
+type Protocol = 'HTTPS' | 'HTTP' | 'HTTP/1.1' | 'TLS 1.2' | 'TLS 1.3' | 'ping';
 type Job = { target: ProbeTarget; protocol: Protocol };
 type Outcome = { ok: boolean; detail: string };
 type Transport = (job: Job, signal: AbortSignal) => Promise<Outcome>;
@@ -167,7 +167,7 @@ function pingProbe(job: Job, signal: AbortSignal): Promise<Outcome> {
   });
 }
 
-function networkAdapterPresent(): boolean {
+export function networkAdapterPresent(): boolean {
   try {
     return Object.values(os.networkInterfaces()).some((entries) => entries?.some((entry) => !entry.internal));
   } catch {
@@ -202,9 +202,15 @@ export async function runServiceProbes(
   transport: Transport,
   adapterPresent: () => boolean,
   plan: ProbePlan = DEFAULT_PROBE_PLAN,
+  mode: 'full' | 'web' = 'full',
 ): Promise<ProbeReport> {
   if (signal.aborted) throw abortError();
-  const jobs: Job[] = plan.targets.flatMap(jobsFor);
+  const jobs: Job[] =
+    mode === 'web'
+      ? plan.targets
+          .filter((target) => target.decisive && !target.pingOnly)
+          .map((target) => ({ target, protocol: target.scheme === 'http' ? 'HTTP' : 'HTTPS' }))
+      : plan.targets.flatMap(jobsFor);
   const results: ProbeResult[] = new Array(jobs.length);
   let next = 0;
   const worker = async () => {
@@ -238,8 +244,7 @@ export async function runServiceProbes(
   const checkedIds = plan.checked.map((service) => service.id);
   const available = checkedIds.filter((id) => allServicesAvailable(results, [id]));
   const allAvailable = allServicesAvailable(results, checkedIds);
-  const isDecisive = (result: ProbeResult) => result.decisive && result.protocol === 'HTTP/1.1';
-  const supplementary = results.filter((result) => !isDecisive(result));
+  const supplementary = results.filter((result) => !isDecisiveProbe(result));
   // An empty supplementary set must not divide by zero (NaN would leak into the UI).
   const supplementaryShare = supplementary.length
     ? supplementary.filter((result) => result.ok).length / supplementary.length
@@ -252,13 +257,16 @@ export async function runServiceProbes(
     ok: allAvailable,
     score,
     offline,
-    summary: offline
-      ? 'Сетевой интерфейс не обнаружен, ответы от контрольных адресов не получены.'
-      : !checkedIds.length
-        ? 'Нет включённых сервисов для проверки.'
-        : allAvailable
-          ? `Доступны все проверяемые сервисы: ${names}. Работа видео и голосовой связи отдельно не проверена.`
-          : `Доступность сервисов (${names}) полностью не подтверждена. Ошибки и ограничения указаны в результатах.`,
+    summary:
+      mode === 'web' && allAvailable
+        ? `Сайты отвечают через прокси (${names}). Видео и звонки нужно проверить отдельно.`
+        : offline
+          ? 'Сетевой интерфейс не обнаружен, ответы от контрольных адресов не получены.'
+          : !checkedIds.length
+            ? 'Нет включённых сервисов для проверки.'
+            : allAvailable
+              ? `Доступны все проверяемые сервисы: ${names}. Работа видео и голосовой связи отдельно не проверена.`
+              : `Доступность сервисов (${names}) полностью не подтверждена. Ошибки и ограничения указаны в результатах.`,
     results,
   };
 }

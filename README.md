@@ -2,7 +2,14 @@
 
 [![CI](https://github.com/CleanTopic/F__K-Blocks/actions/workflows/ci.yml/badge.svg)](https://github.com/CleanTopic/F__K-Blocks/actions/workflows/ci.yml)
 
-**Одна кнопка, чтобы вернуть Discord, YouTube и свои сервисы: приложение само подбирает рабочую стратегию обхода DPI на встроенном zapret2.**
+**F__K Blocks подбирает стратегию для Discord, YouTube и ваших сервисов.**
+
+| Платформа | Как работает | Сборка |
+| --- | --- | --- |
+| Windows 10/11 x64 | Встроенный zapret2 и WinDivert, запрос UAC | `npm run package:windows` |
+| macOS, экспериментальная версия | Локальный SOCKS5 через tpws. По кнопке подключает YouTube в обычных браузерах через временное правило macOS | `npm run package:macos` |
+
+[Как пользоваться версией для macOS и собрать её](docs/macos.md). Далее описана версия для Windows.
 
 > **In English.** F__K Blocks is a portable Windows x64 desktop app (Electron + React + TypeScript) that wraps a bundled [zapret2](https://github.com/bol-van/zapret2) v1.0.4 (`winws2` + WinDivert). Press the power button and the app tries a fixed set of DPI-bypass strategies one by one, checks whether Discord, YouTube and any services you added are actually reachable, and keeps the first strategy that works. You can add your own services (domains to bypass and check) and exclude domains (banks, government sites) from bypass. It runs entirely on your machine, needs administrator rights (WinDivert) and has no telemetry. The UI is in Russian. Build instructions are in the [«Сборка из исходников»](#сборка-из-исходников) section.
 

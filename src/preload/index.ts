@@ -16,6 +16,7 @@ const Channel = {
   openReleasePage: 'zapret:open-release-page',
   dismissUpdate: 'zapret:dismiss-update',
   updateState: 'zapret:update-state',
+  setBrowserProxy: 'zapret:set-browser-proxy',
   minimize: 'zapret:window-minimize',
   toggleMaximize: 'zapret:window-toggle-maximize',
   close: 'zapret:window-close',
@@ -48,6 +49,7 @@ const api: ZapretApi = {
       ipcRenderer.removeListener(Channel.updateState, wrapped);
     };
   },
+  setBrowserProxy: (enabled, mode = 'system') => ipcRenderer.invoke(Channel.setBrowserProxy, enabled, mode),
   minimize: () => ipcRenderer.invoke(Channel.minimize),
   toggleMaximize: () => ipcRenderer.invoke(Channel.toggleMaximize),
   close: () => ipcRenderer.invoke(Channel.close),

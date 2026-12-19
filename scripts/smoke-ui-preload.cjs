@@ -44,7 +44,7 @@ const offState = {
   detail: 'Нажмите кнопку, чтобы запустить проверку.',
   strategy: null,
   progress: null,
-  report: { status: 'ready' },
+  report: { status: 'ready', installation: { winws2Path: 'winws2.exe' } },
   results: [],
   generatedStrategy: null,
 };

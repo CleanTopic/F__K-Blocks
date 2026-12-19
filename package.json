@@ -6,18 +6,23 @@
   "type": "module",
   "main": "./out/main/index.js",
   "scripts": {
+    "predev": "node scripts/build-mac-helper.cjs",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "package:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1",
     "preview": "electron-vite preview",
     "screenshots": "npm run build && electron scripts/screenshots.cjs",
     "smoke:ui": "npm run build && electron scripts/smoke-ui.cjs",
+    "smoke:video:webkit": "mkdir -p out/macos && xcrun swiftc -module-cache-path out/swift-cache scripts/video-webkit.swift -o out/macos/video-webkit && FKB_BROWSER=webkit npm run smoke:video:macos",
+    "smoke:video:chromium": "FKB_BROWSER=chromium npm run smoke:video:macos",
+    "smoke:video:macos": "FKB_VIDEO_SMOKE=1 vitest run src/main/firefox-playback.test.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "package:macos": "bash scripts/package-macos.sh"
   },
   "dependencies": {
     "lucide-react": "^1.94.0",

@@ -214,7 +214,11 @@ export class ZapretOrchestrator {
     let autoTotal = 0;
     try {
       const report = await this.deps.inspect();
-      if (report.status === 'failed' || report.status === 'not-found' || report.luaInitArgs.length < 2)
+      if (
+        report.status === 'failed' ||
+        report.status === 'not-found' ||
+        (!report.installation.macProxyPort && report.luaInitArgs.length < 2)
+      )
         throw new Error('Встроенный комплект не прошёл локальную проверку.');
       this.publish({
         ...this.state,
@@ -279,6 +283,7 @@ export class ZapretOrchestrator {
         } catch (error) {
           if (controller.signal.aborted || (error as Error)?.name === 'AbortError') throw abortError();
           // A strategy that cannot be confirmed is stopped before trying the next one.
+          if ((error as NodeJS.ErrnoException)?.code === 'EADDRINUSE') throw error;
           this.log(
             `Стратегия «${strategy.name}» не запущена: ${error instanceof Error ? error.message : String(error)}`,
           );

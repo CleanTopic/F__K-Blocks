@@ -42,13 +42,17 @@ const TEXT_CLASS: Record<RowStatus, string> = {
 
 function ServiceRow({ entry, results, index }: { entry: ServiceEntry; results: ProbeResult[]; index: number }) {
   const status: RowStatus = entry.enabled ? serviceVerdict(results, entry.id) : 'disabled';
+  const isWeb = results.some(
+    (result) => result.serviceId === entry.id && result.decisive && ['HTTP', 'HTTPS'].includes(result.protocol),
+  );
+  const statusText = status === 'available' && isWeb ? strings.mac.webAvailable : STATUS_TEXT[status];
   return (
     <li className="service-row" style={{ '--i': index } as CSSProperties}>
       <div className="service-name">
         <span className={DOT_CLASS[status]} aria-hidden="true" />
         <span>{entry.name}</span>
       </div>
-      <span className={TEXT_CLASS[status]}>{STATUS_TEXT[status]}</span>
+      <span className={TEXT_CLASS[status]}>{statusText}</span>
     </li>
   );
 }

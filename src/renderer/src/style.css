@@ -1186,3 +1186,37 @@ h2[tabindex='-1']:focus:not(:focus-visible),
     transition: none;
   }
 }
+
+.mac-proxy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-top: var(--s-5);
+  gap: var(--s-3);
+}
+.mac-proxy > div {
+  flex: 1 1 270px;
+}
+.mac-proxy p {
+  margin: var(--s-1) 0 0;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+.mac-proxy-detail {
+  font-weight: 600;
+}
+.mac-proxy-actions {
+  display: grid;
+  gap: var(--s-2);
+}
+.mac-pac-url {
+  width: 100%;
+  margin-top: var(--s-2);
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  padding: var(--s-2);
+  user-select: text;
+}

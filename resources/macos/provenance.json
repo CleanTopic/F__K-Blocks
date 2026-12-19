@@ -1,0 +1,10 @@
+{
+  "project": "bol-van/zapret",
+  "version": "v72.13",
+  "release_archive": "release.tar.gz",
+  "release_archive_sha256": "25c74e6c5f48963fa244c2955e76694a07c39447245a0457e2efdc74b3317e68",
+  "binary_path_in_release": "binaries/mac64/tpws",
+  "binary_sha256": "441524a76f52597a0e5c816d25ed1adfd93e5c34cc56c56e0dc00533929d1761",
+  "license": "MIT",
+  "license_source": "docs/LICENSE.txt in the v72.13 release archive"
+}

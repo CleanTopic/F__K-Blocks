@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events';
+import { spawn as spawnChild } from 'node:child_process';
+import { createServer } from 'node:net';
 import { PassThrough } from 'node:stream';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -71,6 +73,37 @@ function harness(root: string, options: Parameters<typeof createEngineProcessWit
 }
 
 describe('engine process lifecycle', () => {
+  it.skipIf(process.platform !== 'darwin')('runs bundled tpws locally with hostlists and stops cleanly', async () => {
+    const root = path.resolve('resources/macos');
+    const hostlist = path.join(os.tmpdir(), `tpws-host-${process.pid}.txt`);
+    const exclude = path.join(os.tmpdir(), `tpws-exclude-${process.pid}.txt`);
+    await writeFile(hostlist, 'example.com\n');
+    await writeFile(exclude, 'excluded.example\n');
+    // Let the application keep using its normal port while the test runs.
+    const server = createServer();
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const addr = server.address();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (!addr || typeof addr === 'string') throw new Error('Missing test port');
+    const engine = createEngineProcessWith(root, [], spawnChild, {
+      hostlists: () => ({ tls: hostlist, quic: hostlist, exclude }),
+      macos: true,
+      macProxyPort: addr.port,
+    });
+    try {
+      await engine.start('mac-tlsrec-3', new AbortController().signal);
+      expect(engine.isRunning()).toBe(true);
+      await engine.stop();
+      expect(engine.isRunning()).toBe(false);
+    } finally {
+      await engine.dispose();
+      await rm(hostlist, { force: true });
+      await rm(exclude, { force: true });
+    }
+  });
   it('starts only an allowlisted strategy with fixed executable/cwd and reports exit', async () => {
     const root = await fixture();
     const { engine, children, spawn } = harness(root);
@@ -195,4 +228,17 @@ describe('engine process lifecycle', () => {
     expect(live).toContain('windivert: opened');
     await engine.dispose();
   });
+});
+
+it('rejects unknown and generated macOS strategies before launching any process', async () => {
+  const { engine, spawn } = harness(await fixture(), { macos: true });
+  try {
+    await expect(engine.start('mock-a', new AbortController().signal)).rejects.toThrow('Неизвестная');
+    await expect(
+      engine.start('mac-tlsrec-1', new AbortController().signal, { name: 'test', args: ['--port=1'] }),
+    ).rejects.toThrow('tpws');
+    expect(spawn).not.toHaveBeenCalled();
+  } finally {
+    await engine.dispose();
+  }
 });

@@ -1,0 +1,99 @@
+import { createServer } from 'node:http';
+import { randomBytes } from 'node:crypto';
+import { normalizeDomain } from '../shared/domains';
+import { MAC_PROXY_PORT } from '../engine/macos';
+
+export const YOUTUBE_DOMAINS = [
+  'youtube.com',
+  'youtube-nocookie.com',
+  'youtu.be',
+  'ytimg.com',
+  'googlevideo.com',
+  'yt3.ggpht.com',
+  'youtubei.googleapis.com',
+] as const;
+
+function normalizedExclusions(exclusions: readonly string[]): string[] {
+  if (!Array.isArray(exclusions) || exclusions.length > 1000) throw new TypeError('Invalid PAC exclusions.');
+  return [
+    ...new Set(
+      exclusions.map((domain) => {
+        const result = normalizeDomain(domain);
+        if (!result.ok || result.domain !== domain) throw new TypeError('Invalid PAC exclusion domain.');
+        return result.domain;
+      }),
+    ),
+  ].sort();
+}
+
+export function buildYoutubePac(exclusions: readonly string[]): string {
+  const excluded = normalizedExclusions(exclusions);
+  const domains = JSON.stringify(YOUTUBE_DOMAINS);
+  const exclusionsJson = JSON.stringify(excluded);
+  return `function FindProxyForURL(url, host) {
+  var scheme = url.substring(0, url.indexOf(':')).toLowerCase();
+  if (scheme !== 'http' && scheme !== 'https') return 'DIRECT';
+  host = host.toLowerCase();
+  var excluded = ${exclusionsJson};
+  var youtube = ${domains};
+  var i;
+  for (i = 0; i < excluded.length; i++) {
+    if (host === excluded[i] || dnsDomainIs(host, '.' + excluded[i])) return 'DIRECT';
+  }
+  for (i = 0; i < youtube.length; i++) {
+    if (host === youtube[i] || dnsDomainIs(host, '.' + youtube[i]))
+      return 'SOCKS5 127.0.0.1:${MAC_PROXY_PORT}; SOCKS 127.0.0.1:${MAC_PROXY_PORT}; DIRECT';
+  }
+  return 'DIRECT';
+}
+`;
+}
+
+export async function startYoutubePac(
+  exclusions: readonly string[],
+): Promise<{ url: string; close: () => Promise<void> }> {
+  const pac = buildYoutubePac(exclusions);
+  const pathname = `/${randomBytes(16).toString('hex')}.pac`;
+  const body = Buffer.from(pac, 'utf8');
+  let expectedHost = '';
+  const server = createServer((request, response) => {
+    if (request.headers.host !== expectedHost || request.url !== pathname) {
+      response.writeHead(404, { 'Cache-Control': 'no-store' }).end();
+      return;
+    }
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      response.writeHead(405, { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' }).end();
+      return;
+    }
+    response.writeHead(200, {
+      'Content-Type': 'application/x-ns-proxy-autoconfig; charset=utf-8',
+      'Content-Length': body.length,
+      'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+      Pragma: 'no-cache',
+      Expires: '0',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    response.end(request.method === 'HEAD' ? undefined : body);
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = server.address();
+  if (!address || typeof address === 'string') {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    throw new Error('Unable to bind local PAC server.');
+  }
+  expectedHost = `127.0.0.1:${address.port}`;
+  let closed: Promise<void> | null = null;
+  return {
+    url: `http://127.0.0.1:${address.port}${pathname}`,
+    close: () => {
+      closed ??= new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+        server.closeAllConnections();
+      });
+      return closed;
+    },
+  };
+}
