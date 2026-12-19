@@ -12,6 +12,8 @@ Usage: pwsh scripts/fetch-engines.ps1 [-Force]
 param([switch]$Force)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+function Get-Sha256Hex([string]$Path) { $s = [System.IO.File]::OpenRead($Path); try { $h = [System.Security.Cryptography.SHA256]::Create(); try { -join ($h.ComputeHash($s) | ForEach-Object { $_.ToString('x2') }) } finally { $h.Dispose() } } finally { $s.Dispose() } }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $target = Join-Path $root 'resources\vpn'
 
@@ -56,13 +58,13 @@ try {
         $archive = Join-Path $work ([IO.Path]::GetFileName($engine.Url))
         Write-Output "$($engine.Name) $($engine.Version): downloading"
         Invoke-WebRequest -Uri $engine.Url -OutFile $archive -MaximumRedirection 5
-        $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+        $actual = Get-Sha256Hex $archive
         if ($actual -ne $engine.Sha256) { throw "SHA-256 mismatch for $($engine.Name): expected $($engine.Sha256), got $actual. Nothing was installed." }
 
         $unpacked = Join-Path $work $engine.Name
         New-Item -ItemType Directory -Path $unpacked | Out-Null
         if ($engine.Kind -eq 'zip') {
-            Expand-Archive -LiteralPath $archive -DestinationPath $unpacked
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($archive, $unpacked)
         } else {
             # Administrative extract: unpacks the files, installs nothing, changes nothing in the system.
             $log = Join-Path $work "$($engine.Name).log"

@@ -8,9 +8,12 @@ if (process.platform !== 'win32') {
   process.exit(0);
 }
 const script = path.join(__dirname, 'fetch-engines.ps1');
+// Drop the inherited PSModulePath (pwsh 7 parent) so Windows PowerShell 5.1 resolves its own modules.
+const env = { ...process.env };
+for (const key of Object.keys(env)) if (key.toLowerCase() === 'psmodulepath') delete env[key];
 const result = spawnSync(
   'powershell.exe',
   ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, ...process.argv.slice(2)],
-  { stdio: 'inherit', shell: false },
+  { stdio: 'inherit', shell: false, env },
 );
 process.exit(result.status ?? 1);

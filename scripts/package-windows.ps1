@@ -1,5 +1,6 @@
 param()
 $ErrorActionPreference = 'Stop'
+function Get-Sha256Hex([string]$Path) { $s = [System.IO.File]::OpenRead($Path); try { $h = [System.Security.Cryptography.SHA256]::Create(); try { -join ($h.ComputeHash($s) | ForEach-Object { $_.ToString('x2') }) } finally { $h.Dispose() } } finally { $s.Dispose() } }
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $pkg = Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | ConvertFrom-Json
 $version = [string]$pkg.version
@@ -90,7 +91,7 @@ try {
     foreach ($component in $provenance.components) {
         $copied = Join-Path (Join-Path $appResources 'zapret2') ($component.path -replace '/', '\')
         if (-not (Test-Path -LiteralPath $copied)) { throw "Bundled engine file is missing: $($component.path)" }
-        $actual = (Get-FileHash -LiteralPath $copied -Algorithm SHA256).Hash.ToLowerInvariant()
+        $actual = Get-Sha256Hex $copied
         if ($actual -ne $component.sha256) { throw "SHA-256 mismatch for bundled $($component.path): expected $($component.sha256), got $actual." }
         if (-not $generatedModule.Contains($component.sha256)) { throw "integrity.generated.ts is stale for $($component.path). Run npm run gen:integrity and rebuild." }
     }
@@ -104,7 +105,7 @@ try {
             foreach ($pin in $enginePins.PSObject.Properties) {
                 $copied = Join-Path (Join-Path (Join-Path $appResources 'vpn') $engineName) $pin.Name
                 if (-not (Test-Path -LiteralPath $copied)) { throw "VPN engine file is missing: $engineName\$($pin.Name)" }
-                $actual = (Get-FileHash -LiteralPath $copied -Algorithm SHA256).Hash.ToLowerInvariant()
+                $actual = Get-Sha256Hex $copied
                 if ($actual -ne $pin.Value) { throw "SHA-256 mismatch for $engineName\$($pin.Name): expected $($pin.Value), got $actual." }
                 if (-not $generatedModule.Contains($pin.Value)) { throw "integrity.generated.ts is stale for $engineName\$($pin.Name). Run npm run gen:integrity and rebuild." }
             }
