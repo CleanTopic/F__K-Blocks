@@ -1,0 +1,120 @@
+import { complementRanges, familyOf } from '../vpn/ip-ranges';
+import { appKey, normalizeAppPath } from '../shared/vpn';
+
+/** Name of the firewall rule group; every rule of the kill switch belongs to it and nothing else does. */
+export const KILLSWITCH_GROUP = 'FKB-VPN-KillSwitch';
+
+/**
+ * Where a selected program may still talk without the tunnel: loopback, private and link-local networks, multicast.
+ * Everything else is "the internet" and is blocked unless the connection leaves from the tunnel's own address.
+ */
+const LOCAL_ONLY = {
+  4: [
+    '127.0.0.0/8',
+    '10.0.0.0/8',
+    '172.16.0.0/12',
+    '192.168.0.0/16',
+    '169.254.0.0/16',
+    '224.0.0.0/4',
+    '255.255.255.255',
+  ],
+  6: ['::1', 'fc00::/7', 'fe80::/10', 'ff00::/8'],
+} as const;
+
+export interface KillSwitchPlan {
+  group: string;
+  programs: string[];
+  /** Block IPv4 connections of the programs whose source address is in `local4` and whose target is in `remote4`. */
+  local4: string[];
+  remote4: string[];
+  local6: string[];
+  remote6: string[];
+}
+
+/**
+ * A program is cut off from the internet unless the connection leaves with the tunnel adapter's own address as its
+ * source: that is what the stack picks when the route goes through the tunnel, and it does not depend on which
+ * adapters exist, so a network adapter that appears later cannot become a leak. `tunnelAddresses` are the tunnel's
+ * own addresses ("172.19.0.1", "10.8.0.2/32"); programs are validated again here because the result goes to PowerShell.
+ */
+export function buildKillSwitchPlan(programs: readonly string[], tunnelAddresses: readonly string[]): KillSwitchPlan {
+  const seen = new Set<string>();
+  const checked: string[] = [];
+  for (const program of programs) {
+    const result = normalizeAppPath(program);
+    if (!result.ok) throw new TypeError(result.message);
+    if (!seen.has(appKey(result.path))) {
+      seen.add(appKey(result.path));
+      checked.push(result.path);
+    }
+  }
+  if (!checked.length) throw new TypeError('Нет программ для блокировки.');
+  const own = (family: 4 | 6) =>
+    tunnelAddresses.filter((address) => familyOf(address) === family).map((address) => address.split('/')[0]);
+  return {
+    group: KILLSWITCH_GROUP,
+    programs: checked,
+    local4: complementRanges(own(4), 4),
+    remote4: complementRanges(LOCAL_ONLY[4], 4),
+    local6: complementRanges(own(6), 6),
+    remote6: complementRanges(LOCAL_ONLY[6], 6),
+  };
+}
+
+// The scripts are constants: the plan reaches them as JSON in the FKB_KILLSWITCH environment variable, never as text.
+// New rules are created before the old ones are removed, so re-applying never opens a gap.
+export const APPLY_SCRIPT = `
+$ErrorActionPreference = 'Stop'
+$c = $env:FKB_KILLSWITCH | ConvertFrom-Json
+if (Get-NetFirewallProfile | Where-Object { $_.Enabled -eq 'False' }) { Write-Output 'firewall-off'; exit 3 }
+$old = @(Get-NetFirewallRule -Group $c.group -ErrorAction SilentlyContinue)
+foreach ($p in $c.programs) {
+  $n = Split-Path -Leaf $p
+  New-NetFirewallRule -DisplayName "F__K Blocks VPN kill switch (IPv4): $n" -Group $c.group -Direction Outbound -Action Block -Program $p -Profile Any -LocalAddress $c.local4 -RemoteAddress $c.remote4 | Out-Null
+  New-NetFirewallRule -DisplayName "F__K Blocks VPN kill switch (IPv6): $n" -Group $c.group -Direction Outbound -Action Block -Program $p -Profile Any -LocalAddress $c.local6 -RemoteAddress $c.remote6 | Out-Null
+}
+if ($old.Count) { $old | Remove-NetFirewallRule }
+`;
+export const CLEAR_SCRIPT = `
+$ErrorActionPreference = 'Stop'
+Get-NetFirewallRule -Group '${KILLSWITCH_GROUP}' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+`;
+export const QUERY_SCRIPT = `
+if (Get-NetFirewallRule -Group '${KILLSWITCH_GROUP}' -ErrorAction SilentlyContinue) { Write-Output 'present' } else { Write-Output 'absent' }
+`;
+
+/** Runs one of the scripts above; `data` goes to the script through the environment. */
+export type ScriptRunner = (script: string, data?: KillSwitchPlan) => Promise<{ code: number | null; output: string }>;
+
+export function powerShellArgs(script: string): string[] {
+  return [
+    '-NoProfile',
+    '-NonInteractive',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-EncodedCommand',
+    Buffer.from(script, 'utf16le').toString('base64'),
+  ];
+}
+
+/** Windows Firewall block rules for the programs that must only use the VPN. They persist until `clear()`. */
+export class VpnKillSwitch {
+  constructor(private readonly run: ScriptRunner) {}
+
+  async apply(programs: readonly string[], tunnelAddresses: readonly string[]): Promise<void> {
+    const result = await this.run(APPLY_SCRIPT, buildKillSwitchPlan(programs, tunnelAddresses));
+    if (result.output.includes('firewall-off'))
+      throw new Error('Брандмауэр Windows выключен: kill switch не сработает. Включите его или отключите kill switch.');
+    if (result.code !== 0) throw new Error('Не удалось создать правила брандмауэра для kill switch.');
+  }
+
+  async clear(): Promise<void> {
+    if ((await this.run(CLEAR_SCRIPT)).code !== 0) throw new Error('Не удалось снять блокировку брандмауэра.');
+  }
+
+  /** Whether rules of the group exist (they survive a crash of the app, so this is asked at startup). */
+  async isActive(): Promise<boolean> {
+    const result = await this.run(QUERY_SCRIPT);
+    return result.code === 0 && result.output.includes('present');
+  }
+}

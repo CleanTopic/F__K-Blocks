@@ -3,6 +3,7 @@ import { access, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { redactSecrets } from '../vpn/redact';
 import { LogBuffer } from './log-buffer';
+import { forgetPid, reapOrphanImage, recordPid } from './orphan-process';
 
 /** What to run: the file name inside the engine directory, its arguments and how to see that it is up. */
 export interface VpnEngineSpec {
@@ -46,6 +47,12 @@ export interface VpnEngineOptions {
    * do not match their pinned SHA-256 (see integrity.ts).
    */
   verify?: (directory: string, executable: string) => Promise<void>;
+  /**
+   * Pid file of the running engine. After a crash of the app the engine outlives it and keeps the tunnel up; the next
+   * start ends it first, but only when that pid still runs exactly this executable.
+   */
+  pidFile?: string;
+  reapOrphan?: (pidFile: string, image: string) => Promise<boolean>;
   readyTimeoutMs?: number;
   stopTimeoutMs?: number;
   logLines?: number;
@@ -147,6 +154,7 @@ export function createVpnEngineProcess(
         const { exe, cwd } = await resolveExecutable(spec.executable);
         if (options.ensureElevated && !(await options.ensureElevated())) throw new Error(VPN_NOT_ELEVATED_MESSAGE);
         if (signal.aborted || disposed) throw stopped();
+        if (options.pidFile) await (options.reapOrphan ?? reapOrphanImage)(options.pidFile, exe);
         await new Promise<void>((resolve, reject) => {
           let settled = false;
           let timer: NodeJS.Timeout | undefined;
@@ -169,6 +177,7 @@ export function createVpnEngineProcess(
               env: childEnv(),
             });
             child = proc;
+            if (options.pidFile) void recordPid(options.pidFile, proc.pid).catch(() => undefined);
             const onData = (source: string) => (chunk: Buffer | string) => {
               const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
               for (const raw of text.split(/\r\n|\n|\r/)) {
@@ -196,6 +205,7 @@ export function createVpnEngineProcess(
             });
             proc.once('exit', (code) => {
               if (child === proc) child = null;
+              if (options.pidFile) void forgetPid(options.pidFile).catch(() => undefined);
               log.flush();
               log.note(`--- VPN остановлен, код ${code === null ? 'нет' : code} ---`);
               for (const listener of exits) {

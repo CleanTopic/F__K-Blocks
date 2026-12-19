@@ -237,3 +237,30 @@ describe('createVpnEngineProcess', () => {
     ).rejects.toThrow();
   });
 });
+
+describe('createVpnEngineProcess orphans', () => {
+  it('ends an engine left by a crashed app before starting, records its own pid and forgets it on exit', async () => {
+    const root = await fixture();
+    const pidFile = path.join(root, 'sing-box.pid');
+    const reapOrphan = vi.fn().mockResolvedValue(true);
+    const { engine, children } = harness(root, { pidFile, reapOrphan });
+    const started = engine.start({ executable: 'sing-box.exe', args: [] }, new AbortController().signal);
+    await spawned(children);
+    children[0].spawn();
+    await started;
+    expect(reapOrphan).toHaveBeenCalledWith(pidFile, path.join(root, 'sing-box.exe'));
+    await engine.stop();
+  });
+
+  it('does nothing about orphans without a pid file', async () => {
+    const root = await fixture();
+    const reapOrphan = vi.fn();
+    const { engine, children } = harness(root, { reapOrphan });
+    const started = engine.start({ executable: 'sing-box.exe', args: [] }, new AbortController().signal);
+    await spawned(children);
+    children[0].spawn();
+    await started;
+    expect(reapOrphan).not.toHaveBeenCalled();
+    await engine.stop();
+  });
+});

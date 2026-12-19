@@ -1,0 +1,113 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  APPLY_SCRIPT,
+  buildKillSwitchPlan,
+  CLEAR_SCRIPT,
+  KILLSWITCH_GROUP,
+  powerShellArgs,
+  QUERY_SCRIPT,
+  VpnKillSwitch,
+  type ScriptRunner,
+} from './vpn-killswitch';
+
+const TUN = ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'];
+
+describe('kill switch plan', () => {
+  it('blocks every source address except the tunnel and every target outside the local networks', () => {
+    const plan = buildKillSwitchPlan(['C:\\Apps\\Chat.exe'], TUN);
+    expect(plan.group).toBe(KILLSWITCH_GROUP);
+    expect(plan.local4).toEqual(['0.0.0.0-172.19.0.0', '172.19.0.2-255.255.255.255']);
+    expect(plan.remote4).toEqual([
+      '0.0.0.0-9.255.255.255',
+      '11.0.0.0-126.255.255.255',
+      '128.0.0.0-169.253.255.255',
+      '169.255.0.0-172.15.255.255',
+      '172.32.0.0-192.167.255.255',
+      '192.169.0.0-223.255.255.255',
+      '240.0.0.0-255.255.255.254',
+    ]);
+    expect(plan.local6).toHaveLength(2);
+    expect(plan.remote6[0]).toBe('0:0:0:0:0:0:0:0-0:0:0:0:0:0:0:0');
+  });
+
+  it('blocks all IPv6 when the tunnel has no IPv6 address (AmneziaWG with an IPv4-only config)', () => {
+    const plan = buildKillSwitchPlan(['C:\\Apps\\Chat.exe'], ['10.8.1.2/32']);
+    expect(plan.local4).toEqual(['0.0.0.0-10.8.1.1', '10.8.1.3-255.255.255.255']);
+    expect(plan.local6).toEqual(['0:0:0:0:0:0:0:0-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff']);
+  });
+
+  it('does not depend on which adapters exist: nothing in the plan names an interface', () => {
+    expect(Object.keys(buildKillSwitchPlan(['C:\\a.exe'], TUN)).sort()).toEqual(
+      ['group', 'local4', 'local6', 'programs', 'remote4', 'remote6'].sort(),
+    );
+    expect(APPLY_SCRIPT).not.toMatch(/Interface/i);
+  });
+
+  it('drops duplicates that differ only in case and refuses an empty or invalid list', () => {
+    expect(buildKillSwitchPlan(['C:\\Apps\\Chat.exe', 'c:\\apps\\chat.EXE'], TUN).programs).toEqual([
+      'C:\\Apps\\Chat.exe',
+    ]);
+    expect(() => buildKillSwitchPlan([], TUN)).toThrow();
+    for (const evil of [
+      'notepad.exe',
+      '\\\\server\\share\\a.exe',
+      'C:\\a\\..\\b.exe',
+      'C:\\a"; calc; ".exe',
+      'C:\\a*.exe',
+    ])
+      expect(() => buildKillSwitchPlan([evil], TUN)).toThrow();
+  });
+});
+
+describe('kill switch commands', () => {
+  const runner = (code: number | null = 0, output = '') => vi.fn<ScriptRunner>(async () => ({ code, output }));
+
+  it('passes the plan as data and never builds script text from it', async () => {
+    const run = runner();
+    const spaced = "C:\\Program Files\\My App\\it`s $(calc) 'q'.exe";
+    await new VpnKillSwitch(run).apply([spaced], TUN);
+    const [script, plan] = run.mock.calls[0];
+    expect(script).toBe(APPLY_SCRIPT);
+    expect(plan?.programs).toEqual([spaced]);
+    expect(script).not.toContain('calc');
+    // Round trip through the environment variable: JSON keeps the path byte for byte.
+    expect(JSON.parse(JSON.stringify(plan)).programs).toEqual([spaced]);
+  });
+
+  it('runs PowerShell with fixed arguments: the script is only ever one encoded constant', () => {
+    for (const script of [APPLY_SCRIPT, CLEAR_SCRIPT, QUERY_SCRIPT]) {
+      const args = powerShellArgs(script);
+      expect(args.slice(0, 5)).toEqual([
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-EncodedCommand',
+      ]);
+      expect(args).toHaveLength(6);
+      expect(Buffer.from(args[5], 'base64').toString('utf16le')).toBe(script);
+    }
+  });
+
+  it('creates rules for both address families before it removes the old ones, in one group', () => {
+    expect(APPLY_SCRIPT.match(/New-NetFirewallRule/g)).toHaveLength(2);
+    expect(APPLY_SCRIPT).toContain('-Group $c.group');
+    expect(APPLY_SCRIPT).toContain('-Direction Outbound -Action Block');
+    expect(APPLY_SCRIPT.indexOf('New-NetFirewallRule')).toBeLessThan(APPLY_SCRIPT.indexOf('Remove-NetFirewallRule'));
+    expect(CLEAR_SCRIPT).toContain(`-Group '${KILLSWITCH_GROUP}'`);
+    expect(CLEAR_SCRIPT).not.toMatch(/Get-NetFirewallRule\s*\|/);
+  });
+
+  it('refuses to claim protection when Windows Firewall is switched off', async () => {
+    await expect(new VpnKillSwitch(runner(3, 'firewall-off')).apply(['C:\\a.exe'], TUN)).rejects.toThrow('выключен');
+  });
+
+  it('turns script failures into errors, and reads the rule state', async () => {
+    await expect(new VpnKillSwitch(runner(1)).apply(['C:\\a.exe'], TUN)).rejects.toThrow();
+    await expect(new VpnKillSwitch(runner(1)).clear()).rejects.toThrow();
+    await expect(new VpnKillSwitch(runner(0)).clear()).resolves.toBeUndefined();
+    expect(await new VpnKillSwitch(runner(0, 'present')).isActive()).toBe(true);
+    expect(await new VpnKillSwitch(runner(0, 'absent')).isActive()).toBe(false);
+    expect(await new VpnKillSwitch(runner(1, 'present')).isActive()).toBe(false);
+  });
+});

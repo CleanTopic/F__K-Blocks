@@ -165,13 +165,23 @@ function validate(input) {
 
 // Experimental VPN mock (src/shared/contracts.ts VpnApi): in-memory profiles and program lists.
 const vpnListeners = new Set();
-const vpnApps = ['C:\\Games\\Game.exe', 'C:\\Tools\\Tracker.exe'];
+const vpnApps = ['C:\\Games\\Game.exe', 'C:\\Tools\\Tracker.exe', 'C:\\Apps\\Chat.exe'];
 let vpnState = {
   phase: 'off',
   detail: '',
   supported: true,
   engineInstalled: true,
-  settings: { experimental: false, activeProfileId: null, bypassApps: [], blockedApps: [], blockWithFirewall: false },
+  killSwitchActive: false,
+  settings: {
+    experimental: false,
+    activeProfileId: null,
+    routingMode: 'all',
+    selectedApps: [],
+    killSwitch: true,
+    bypassApps: [],
+    blockedApps: [],
+    blockWithFirewall: false,
+  },
   profiles: [],
   log: [],
 };
@@ -179,6 +189,7 @@ const vpnEmit = (next) => {
   vpnState = { ...vpnState, ...next };
   vpnListeners.forEach((listener) => listener(clone(vpnState)));
 };
+const vpnListKey = { bypass: 'bypassApps', blocked: 'blockedApps', selected: 'selectedApps' };
 const vpnOk = () => ({ ok: true, state: clone(vpnState) });
 const vpnSettings = (patch) => vpnEmit({ settings: { ...vpnState.settings, ...patch } });
 const vpn = {
@@ -217,13 +228,13 @@ const vpn = {
     calls.push(`vpn:addApp:${list}`);
     const path = vpnApps.shift();
     if (!path) return { ok: false, message: '' };
-    const key = list === 'bypass' ? 'bypassApps' : 'blockedApps';
+    const key = vpnListKey[list];
     vpnSettings({ [key]: [...vpnState.settings[key], path] });
     return vpnOk();
   },
   removeApp: async (list, path) => {
     calls.push(`vpn:removeApp:${list}`);
-    const key = list === 'bypass' ? 'bypassApps' : 'blockedApps';
+    const key = vpnListKey[list];
     vpnSettings({ [key]: vpnState.settings[key].filter((item) => item !== path) });
     return vpnOk();
   },
@@ -232,16 +243,32 @@ const vpn = {
     vpnSettings({ blockWithFirewall: enabled }),
     vpnOk()
   ),
+  setRoutingMode: async (mode) => (
+    calls.push(`vpn:setRoutingMode:${mode}`),
+    vpnSettings({ routingMode: mode }),
+    vpnOk()
+  ),
+  setKillSwitch: async (enabled) => (
+    calls.push(`vpn:setKillSwitch:${enabled}`),
+    vpnSettings({ killSwitch: enabled }),
+    vpnOk()
+  ),
   connect: async () => {
     calls.push('vpn:connect');
     vpnEmit({ phase: 'starting', detail: 'Подключаем…' });
     await sleep(200);
-    vpnEmit({ phase: 'on', detail: 'Подключено.', log: ['INFO sing-box started (0.1s)'] });
+    const protectedPrograms = vpnState.settings.killSwitch && vpnState.settings.routingMode === 'selected';
+    vpnEmit({
+      phase: 'on',
+      detail: 'Подключено.',
+      killSwitchActive: protectedPrograms,
+      log: ['INFO sing-box started (0.1s)'],
+    });
     return vpnOk();
   },
   disconnect: async () => {
     calls.push('vpn:disconnect');
-    vpnEmit({ phase: 'off', detail: '' });
+    vpnEmit({ phase: 'off', detail: '', killSwitchActive: false });
     return vpnOk();
   },
   onState: (listener) => {
@@ -321,4 +348,14 @@ contextBridge.exposeInMainWorld('zapret', {
   close: async () => void calls.push('close'),
 });
 // Separate object so the test can read which window/state commands the UI issued.
-contextBridge.exposeInMainWorld('smokeProbe', { calls: () => [...calls], payloads: () => clone(payloads) });
+contextBridge.exposeInMainWorld('smokeProbe', {
+  calls: () => [...calls],
+  payloads: () => clone(payloads),
+  // Simulates the engine dying (or the app restarting) with the kill-switch rules still installed.
+  vpnBlocked: () =>
+    vpnEmit({
+      phase: 'blocked',
+      detail: 'Интернет для выбранных программ заблокирован: VPN не подключён.',
+      killSwitchActive: true,
+    }),
+});

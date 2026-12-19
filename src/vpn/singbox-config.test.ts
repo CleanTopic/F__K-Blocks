@@ -112,4 +112,97 @@ describe('buildSingBoxConfig', () => {
     const plain = buildSingBoxConfig(link('security=none'), { bypassApps: [], blockedApps: [] });
     expect((plain.outbounds as Rule[])[0].tls).toBeUndefined();
   });
+
+  describe('mode "selected"', () => {
+    const selectedRules = {
+      bypassApps: ['C:\\Games\\Game.exe'],
+      blockedApps: ['C:\\Tools\\Spy.exe'],
+      routingMode: 'selected' as const,
+      selectedApps: ['C:\\Apps\\Chat.exe'],
+    };
+    const config = buildSingBoxConfig(reality, selectedRules);
+
+    it('sends only the selected programs to the proxy and everything else direct', () => {
+      expect(route(config)).toEqual([
+        { process_path: ['C:\\Tools\\Spy.exe', 'c:\\tools\\spy.exe'], action: 'reject' },
+        { action: 'sniff' },
+        { protocol: 'dns', action: 'hijack-dns' },
+        { ip_is_private: true, action: 'route', outbound: 'direct' },
+        { process_path: ['C:\\Apps\\Chat.exe', 'c:\\apps\\chat.exe'], action: 'route', outbound: 'proxy' },
+      ]);
+      expect(config.route).toMatchObject({ final: 'direct', find_process: true, auto_detect_interface: true });
+    });
+
+    it('ignores the bypass list: everything unlisted is already direct', () => {
+      expect(JSON.stringify(config)).not.toContain('Game.exe');
+    });
+
+    it('sends all DNS through the tunnel (Windows resolves in svchost.exe, not in the program) and only the server name directly', () => {
+      const dns = config.dns as { rules: Rule[]; final: string; servers: Rule[] };
+      expect(dns.final).toBe('dns-remote');
+      expect(dns.servers.find((server) => server.tag === 'dns-remote')).toMatchObject({ detour: 'proxy' });
+      expect(dns.rules).toContainEqual({ domain: ['vpn.example.com'], action: 'route', server: 'dns-direct' });
+      expect(dns.rules.filter((rule) => rule.server === 'dns-direct')).toHaveLength(1);
+      // The DNS queries themselves are captured whatever program sent them.
+      expect(route(config)).toContainEqual({ protocol: 'dns', action: 'hijack-dns' });
+    });
+
+    it('closes the Windows multi-homed DNS leak with strict_route', () => {
+      expect((config.inbounds as Rule[])[0]).toMatchObject({ type: 'tun', auto_route: true, strict_route: true });
+      const all = buildSingBoxConfig(reality, { bypassApps: [], blockedApps: [] });
+      expect((all.inbounds as Rule[])[0]).toMatchObject({ strict_route: false });
+    });
+
+    it('is the same as before for the default mode', () => {
+      const all = buildSingBoxConfig(reality, {
+        bypassApps: [],
+        blockedApps: [],
+        selectedApps: ['C:\\Apps\\Chat.exe'],
+      });
+      expect(JSON.stringify(all)).not.toContain('Chat.exe');
+      expect(all.route).toMatchObject({ final: 'proxy' });
+    });
+
+    it('keeps hostile selected paths inert', () => {
+      const evil = 'C:\\x\\a","action":"route","outbound":"direct.exe';
+      const parsed = JSON.parse(
+        serializeSingBoxConfig(buildSingBoxConfig(reality, { ...selectedRules, selectedApps: [evil] })),
+      ) as { route: { rules: Rule[] } };
+      const rule = parsed.route.rules.at(-1)!;
+      expect(rule.outbound).toBe('proxy');
+      expect(rule.process_path).toContain(evil);
+    });
+  });
+
+  describe('probe inbound', () => {
+    const probe = { port: 41234, username: 'u', password: 'p' };
+
+    it('adds a local password-protected proxy that always goes to the VLESS server', () => {
+      for (const routingMode of ['all', 'selected'] as const) {
+        const config = buildSingBoxConfig(
+          reality,
+          { bypassApps: [], blockedApps: [], routingMode, selectedApps: [] },
+          probe,
+        );
+        expect((config.inbounds as Rule[])[1]).toEqual({
+          type: 'mixed',
+          tag: 'probe-in',
+          listen: '127.0.0.1',
+          listen_port: 41234,
+          users: [{ username: 'u', password: 'p' }],
+        });
+        expect(route(config)[0]).toEqual({ inbound: ['probe-in'], action: 'route', outbound: 'proxy' });
+      }
+    });
+
+    it('comes after the reject rule, so a blocked program cannot use it', () => {
+      const config = buildSingBoxConfig(reality, { bypassApps: [], blockedApps: ['C:\\Tools\\Spy.exe'] }, probe);
+      expect(route(config)[0].action).toBe('reject');
+      expect(route(config)[1]).toMatchObject({ inbound: ['probe-in'] });
+    });
+
+    it('is absent without a probe', () => {
+      expect((buildSingBoxConfig(reality, { bypassApps: [], blockedApps: [] }).inbounds as Rule[]).length).toBe(1);
+    });
+  });
 });

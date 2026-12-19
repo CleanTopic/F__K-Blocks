@@ -78,8 +78,42 @@ function fakeEngine(checkCode = 0) {
   return { engine: engine as unknown as VpnEngineProcess & typeof engine, exits };
 }
 
+const noRules = { bypassApps: [], blockedApps: [], routingMode: 'all', selectedApps: [] } as const;
+
+describe('sing-box backend probe', () => {
+  it('starts a local probe proxy with fresh credentials, keeps them out of the log, and probes through it', async () => {
+    const { files, written } = fakeFiles();
+    const { engine } = fakeEngine();
+    const probe = vi.fn().mockResolvedValue(true);
+    const backend = createSingBoxBackend({
+      engineRoot: 'C:\\e',
+      runDirectory: 'C:\\run',
+      engine,
+      files,
+      pickPort: async () => 40123,
+      probe,
+    });
+    expect(await backend.probe()).toBe(false); // not started yet
+    await backend.start(vlessProfile, { ...noRules }, new AbortController().signal);
+    const config = JSON.parse([...written.values()][0]) as { inbounds: Array<Record<string, unknown>> };
+    const inbound = config.inbounds[1] as { listen_port: number; users: Array<{ username: string; password: string }> };
+    expect(inbound.listen_port).toBe(40123);
+    expect(inbound.users[0].password).toHaveLength(32);
+    expect(await backend.probe()).toBe(true);
+    expect(probe).toHaveBeenCalledWith({ port: 40123, ...inbound.users[0] });
+    expect(engine.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        secrets: expect.arrayContaining([inbound.users[0].password, inbound.users[0].username]),
+      }),
+      expect.any(AbortSignal),
+    );
+    await backend.stop();
+    expect(await backend.probe()).toBe(false);
+  });
+});
+
 describe('sing-box backend', () => {
-  const rules = { bypassApps: ['C:\\a.exe'], blockedApps: ['C:\\b.exe'] };
+  const rules = { ...noRules, bypassApps: ['C:\\a.exe'], blockedApps: ['C:\\b.exe'] };
 
   it('writes the config, checks it, then starts the engine with the rules', async () => {
     const { files, written } = fakeFiles();
@@ -144,7 +178,7 @@ describe('AmneziaWG backend', () => {
 
   it('installs the tunnel service from a regenerated config and removes both on stop', async () => {
     const { backend, engine, written, run } = setup(['STATE : 4  RUNNING']);
-    await backend.start(awgProfile, { bypassApps: [], blockedApps: [] }, new AbortController().signal);
+    await backend.start(awgProfile, { ...noRules }, new AbortController().signal);
     const [file, text] = [...written.entries()][0];
     expect(file).toContain(`${AWG_TUNNEL_NAME}.conf`);
     expect(text).toContain('Jc = 5');
@@ -165,7 +199,7 @@ describe('AmneziaWG backend', () => {
 
   it('waits until the service is running', async () => {
     const { backend } = setup(['STATE : 2  START_PENDING', 'STATE : 4  RUNNING']);
-    await backend.start(awgProfile, { bypassApps: [], blockedApps: [] }, new AbortController().signal);
+    await backend.start(awgProfile, { ...noRules }, new AbortController().signal);
     expect(backend.isRunning()).toBe(true);
     await backend.stop();
   });
@@ -185,9 +219,7 @@ describe('AmneziaWG backend', () => {
       run: async () => ({ code: 0, output: 'STOPPED' }),
       waitUpMs: 30,
     });
-    await expect(
-      failing.start(awgProfile, { bypassApps: [], blockedApps: [] }, new AbortController().signal),
-    ).rejects.toThrow('вовремя');
+    await expect(failing.start(awgProfile, { ...noRules }, new AbortController().signal)).rejects.toThrow('вовремя');
     expect(written.size).toBe(0);
     expect(backend.isRunning()).toBe(false);
   });
@@ -195,7 +227,7 @@ describe('AmneziaWG backend', () => {
   it('reports when the service stops by itself', async () => {
     const { backend } = setup(['RUNNING', 'RUNNING', 'STOPPED']);
     const onExit = vi.fn();
-    await backend.start(awgProfile, { bypassApps: [], blockedApps: [] }, new AbortController().signal);
+    await backend.start(awgProfile, { ...noRules }, new AbortController().signal);
     backend.onExit(onExit);
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(onExit).toHaveBeenCalledTimes(1);
@@ -217,8 +249,8 @@ describe('AmneziaWG backend', () => {
       files,
       run: async () => ({ code: 1, output: '' }),
     });
-    await expect(
-      backend.start(awgProfile, { bypassApps: [], blockedApps: [] }, new AbortController().signal),
-    ).rejects.toThrow('службу туннеля');
+    await expect(backend.start(awgProfile, { ...noRules }, new AbortController().signal)).rejects.toThrow(
+      'службу туннеля',
+    );
   });
 });

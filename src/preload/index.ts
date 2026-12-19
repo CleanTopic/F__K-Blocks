@@ -33,6 +33,8 @@ const VpnChannel = {
   addApp: 'vpn:add-app',
   removeApp: 'vpn:remove-app',
   setBlockWithFirewall: 'vpn:set-block-with-firewall',
+  setRoutingMode: 'vpn:set-routing-mode',
+  setKillSwitch: 'vpn:set-kill-switch',
   connect: 'vpn:connect',
   disconnect: 'vpn:disconnect',
   state: 'vpn:state',
@@ -49,6 +51,8 @@ const vpn: VpnApi = {
   addApp: (list) => ipcRenderer.invoke(VpnChannel.addApp, list),
   removeApp: (list, path) => ipcRenderer.invoke(VpnChannel.removeApp, list, String(path)),
   setBlockWithFirewall: (enabled) => ipcRenderer.invoke(VpnChannel.setBlockWithFirewall, enabled === true),
+  setRoutingMode: (mode) => ipcRenderer.invoke(VpnChannel.setRoutingMode, mode),
+  setKillSwitch: (enabled) => ipcRenderer.invoke(VpnChannel.setKillSwitch, enabled === true),
   connect: () => ipcRenderer.invoke(VpnChannel.connect),
   disconnect: () => ipcRenderer.invoke(VpnChannel.disconnect),
   onState(listener) {

@@ -196,6 +196,24 @@ const flow = `(async () => {
   button('Отключить').click();
   out.vpnDisconnected = await waitFor(() => text().includes('VPN выключен') && !!button('Подключить'));
 
+  // Routing mode: "only the selected programs", the kill switch (armed by default) and the blocked state.
+  const killSwitchSwitch = () => document.querySelector('[role=switch][aria-label="Не выпускать выбранные программы в сеть без VPN"]');
+  out.vpnModeAllDefault = button('Весь трафик')?.getAttribute('aria-pressed') === 'true' && !killSwitchSwitch() && text().includes('Мимо VPN');
+  button('Только выбранные программы').click();
+  out.vpnModeSelected = await waitFor(() => button('Только выбранные программы')?.getAttribute('aria-pressed') === 'true' && text().includes('Программы через VPN'));
+  out.vpnBypassHidden = !text().includes('Мимо VPN');
+  out.vpnKillSwitchDefaultOn = killSwitchSwitch()?.getAttribute('aria-checked') === 'true';
+  addButtons()[0].click();
+  out.vpnSelectedAdded = await waitFor(() => text().includes('Chat.exe'));
+  button('Подключить').click();
+  out.vpnKillSwitchActive = await waitFor(() => text().includes('Kill switch включён: выбранные программы не выйдут'));
+  window.smokeProbe.vpnBlocked();
+  out.vpnBlockedState = await waitFor(() => text().includes('Интернет для программ заблокирован') && !!button('Переподключить') && !!button('Снять блокировку'));
+  button('Снять блокировку').click();
+  out.vpnUnblocked = await waitFor(() => text().includes('VPN выключен') && !!button('Подключить'));
+  killSwitchSwitch().click();
+  out.vpnKillSwitchOff = await waitFor(() => killSwitchSwitch()?.getAttribute('aria-checked') === 'false');
+
   out.payloads = window.smokeProbe.payloads();
   out.calls = window.smokeProbe.calls();
   return out;
@@ -241,6 +259,11 @@ app
       'vpn:addApp:blocked',
       'vpn:connect',
       'vpn:disconnect',
+      'vpn:setRoutingMode:selected',
+      'vpn:addApp:selected',
+      'vpn:connect',
+      'vpn:disconnect', // "Снять блокировку"
+      'vpn:setKillSwitch:false',
     ];
     const payloadsOk = (payloads) =>
       payloads.length === 10 &&

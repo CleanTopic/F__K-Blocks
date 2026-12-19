@@ -45,12 +45,13 @@ import { UpdateChecker } from './updates';
 import { isProcessElevated } from './elevation';
 import { createAwgBackend, createSingBoxBackend, runCommand } from './vpn-backends';
 import { VpnFirewall } from './vpn-firewall';
+import { powerShellArgs, VpnKillSwitch } from './vpn-killswitch';
 import { VpnManager } from './vpn-manager';
 import { createVpnEngineProcess } from './vpn-process';
 import { verifyPinnedFiles, IntegrityError } from './integrity';
 import { VPN_HASHES } from './integrity.generated';
 import { VpnProfileStore } from './vpn-store';
-import type { VpnAppList, VpnState } from '../shared/contracts';
+import type { VpnAppList, VpnRoutingMode, VpnState } from '../shared/contracts';
 import { normalizeAppPath } from '../shared/vpn';
 
 /** IPC channel names; must stay in sync with src/preload/index.ts. */
@@ -85,6 +86,8 @@ const VpnChannel = {
   addApp: 'vpn:add-app',
   removeApp: 'vpn:remove-app',
   setBlockWithFirewall: 'vpn:set-block-with-firewall',
+  setRoutingMode: 'vpn:set-routing-mode',
+  setKillSwitch: 'vpn:set-kill-switch',
   connect: 'vpn:connect',
   disconnect: 'vpn:disconnect',
   state: 'vpn:state',
@@ -277,6 +280,7 @@ function createVpnManager(): VpnManager {
   const elevated = () => isProcessElevated();
   const engineFor = (name: string) =>
     createVpnEngineProcess(vpnEngineRoot(name), {
+      pidFile: path.join(runDirectory, `${name}.pid`),
       ensureElevated: elevated,
       verify: (directory, executable) => {
         const pins = VPN_HASHES[name];
@@ -307,8 +311,18 @@ function createVpnManager(): VpnManager {
       },
     },
   );
+  const powershell = path.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const killSwitch = new VpnKillSwitch((script, data) =>
+    runCommand(
+      powershell,
+      powerShellArgs(script),
+      120_000,
+      data ? { FKB_KILLSWITCH: JSON.stringify(data) } : undefined,
+    ),
+  );
   return new VpnManager({
     supported: windows,
+    killSwitch,
     readSettings: async () => (await store!.read()).vpn,
     writeSettings: async (settings) => {
       await store!.update({ vpn: settings });
@@ -359,7 +373,8 @@ function createVpnManager(): VpnManager {
 
 function registerVpnIpc(): void {
   const lists = (value: unknown): VpnAppList => {
-    if (value !== 'bypass' && value !== 'blocked') throw new TypeError('Неизвестный список программ.');
+    if (value !== 'bypass' && value !== 'blocked' && value !== 'selected')
+      throw new TypeError('Неизвестный список программ.');
     return value;
   };
   const text = (value: unknown): string => {
@@ -383,6 +398,8 @@ function registerVpnIpc(): void {
   handle(VpnChannel.addApp, (_e, list) => guard(() => vpn!.addApp(lists(list))));
   handle(VpnChannel.removeApp, (_e, list, appPath) => guard(() => vpn!.removeApp(lists(list), text(appPath))));
   handle(VpnChannel.setBlockWithFirewall, (_e, enabled) => guard(() => vpn!.setBlockWithFirewall(enabled === true)));
+  handle(VpnChannel.setRoutingMode, (_e, mode) => guard(() => vpn!.setRoutingMode(mode as VpnRoutingMode)));
+  handle(VpnChannel.setKillSwitch, (_e, enabled) => guard(() => vpn!.setKillSwitch(enabled === true)));
   handle(VpnChannel.connect, () => guard(() => vpn!.connect()));
   handle(VpnChannel.disconnect, () => guard(() => vpn!.disconnect()));
 }
