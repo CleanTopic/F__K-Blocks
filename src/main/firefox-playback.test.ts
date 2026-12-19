@@ -117,7 +117,7 @@ async function checkPlayback(profile: string, pacUrl: string, video: string) {
             { stdio: ['ignore', 'inherit', 'inherit'] },
           )
         : spawn(
-            '/Applications/Firefox.app/Contents/MacOS/firefox',
+            process.env.FKB_FIREFOX ?? '/Applications/Firefox.app/Contents/MacOS/firefox',
             ['--headless', '--no-remote', '--profile', profile, url],
             { stdio: 'ignore' },
           );

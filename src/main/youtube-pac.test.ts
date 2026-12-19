@@ -44,6 +44,11 @@ describe('YouTube PAC', () => {
     for (const port of [0, 80, 65536, 1.5, Number.NaN]) expect(() => buildYoutubePac([], port)).toThrow();
   });
 
+  it('normalises exclusions written with capitals or a trailing dot instead of failing', () => {
+    const source = buildYoutubePac(['Example.COM', 'example.com.', 'private.youtube.com.']);
+    expect(source).toContain('["example.com","private.youtube.com"]');
+  });
+
   it('rejects invalid exclusions instead of interpolating them into PAC source', () => {
     expect(() => buildYoutubePac(['example.com; return "SOCKS evil"'])).toThrow();
   });

@@ -18,8 +18,9 @@ function normalizedExclusions(exclusions: readonly string[]): string[] {
   return [
     ...new Set(
       exclusions.map((domain) => {
-        const result = normalizeDomain(domain);
-        if (!result.ok || result.domain !== domain) throw new TypeError('Invalid PAC exclusion domain.');
+        // Accept harmless spelling differences (case, one trailing dot); anything else is still refused.
+        const result = normalizeDomain(typeof domain === 'string' ? domain.replace(/\.$/, '') : domain);
+        if (!result.ok) throw new TypeError('Invalid PAC exclusion domain.');
         return result.domain;
       }),
     ),
