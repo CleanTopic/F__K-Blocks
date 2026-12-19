@@ -64,6 +64,8 @@ export interface ProbeResult {
   protocol: string;
   ok: boolean;
   latencyMs: number | null;
+  /** How long the request took, whatever its result (a log aid); absent in results of older callers. */
+  elapsedMs?: number;
   detail: string;
 }
 
@@ -215,6 +217,8 @@ export interface ZapretApi {
   restartSelection(): Promise<ZapretState>;
   /** Forgets the automatically found strategy; when it is the active one a new selection starts. */
   resetGeneratedStrategy(): Promise<ZapretState>;
+  /** Copies the application journal (selection, candidates, probe results) to the clipboard; `file` is where it is stored. */
+  copyLog(): Promise<{ lines: number; file: string | null }>;
   getSettings(): Promise<UserSettings>;
   /** The main process validates and normalises `settings`; invalid input is reported, never stored. */
   updateSettings(settings: UserSettings): Promise<SettingsUpdateResult>;

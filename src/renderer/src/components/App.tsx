@@ -8,6 +8,7 @@ import { useUpdates } from '../hooks/useUpdates';
 import { useZapretState } from '../hooks/useZapretState';
 import { strings } from '../strings';
 import { GeneratedStrategySection } from './GeneratedStrategySection';
+import { LogSection } from './LogSection';
 import { PageHeading } from './PageHeading';
 import { PhaseStatus } from './PhaseStatus';
 import { PowerButton } from './PowerButton';
@@ -277,6 +278,7 @@ export function App() {
                         save={settingsHandle.save}
                       />
                     )}
+                    <LogSection />
                     <UpdatesSection
                       settings={loaded}
                       checking={updates.checking}

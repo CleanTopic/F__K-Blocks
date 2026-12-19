@@ -368,3 +368,44 @@ it('rejects unknown and generated macOS strategies before launching any process'
     await engine.dispose();
   }
 });
+
+describe('engine readiness', () => {
+  const ready = { readyPattern: /windivert initialized/i, readyTimeoutMs: 200 };
+
+  it("waits for the engine's ready line, even when it arrives in two chunks", async () => {
+    const root = await fixture();
+    const { engine, children } = harness(root, ready);
+    let resolved = false;
+    const started = engine.start('mock-a', new AbortController().signal).then(() => (resolved = true));
+    await vi.waitFor(() => expect(children.length).toBe(1));
+    children[0].spawn();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(resolved).toBe(false);
+    children[0].stdout.write('windivert init');
+    children[0].stdout.write('ialized. capture is started.\n');
+    await started;
+    expect(engine.readyConfirmed?.()).toBe(true);
+    expect(engine.getLog().some((line) => line.includes('движок готов'))).toBe(true);
+  });
+
+  it('goes on after the timeout without confirming readiness', async () => {
+    const root = await fixture();
+    const { engine, children } = harness(root, ready);
+    const started = engine.start('mock-a', new AbortController().signal);
+    await vi.waitFor(() => expect(children.length).toBe(1));
+    children[0].spawn();
+    await started;
+    expect(engine.readyConfirmed?.()).toBe(false);
+    expect(engine.getLog().some((line) => line.includes('не сообщил о готовности'))).toBe(true);
+  });
+
+  it('fails when the engine exits before it is ready', async () => {
+    const root = await fixture();
+    const { engine, children } = harness(root, ready);
+    const started = engine.start('mock-a', new AbortController().signal);
+    await vi.waitFor(() => expect(children.length).toBe(1));
+    children[0].spawn();
+    children[0].exit(1);
+    await expect(started).rejects.toThrow('Движок завершился до подтверждения запуска.');
+  });
+});

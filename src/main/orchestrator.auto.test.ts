@@ -381,3 +381,15 @@ describe('resetGeneratedStrategy', () => {
     expect(h.deps.writePreferences).not.toHaveBeenCalled();
   });
 });
+
+describe('journal of the selection', () => {
+  it('writes one line per candidate with its arguments, the baseline without the engine and the verdict', async () => {
+    const h = harness({ working: [CANDIDATES[1].id] });
+    await h.orchestrator.setEnabled(true);
+    const lines = h.logs.join('\n');
+    expect(lines).toContain('Проверка без обхода (движок остановлен)');
+    expect(lines).toContain(`[1 из 12] «${CANDIDATES[0].name}» | аргументы: ${CANDIDATES[0].args.join(' ')}`);
+    expect(lines).toMatch(/\[2 из 12\].*итог: ПОДОШЛА/);
+    expect(lines).toMatch(/\[1 из 2\] «Built-in a».*итог: не подошла/);
+  });
+});

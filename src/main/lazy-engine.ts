@@ -45,6 +45,9 @@ export function createLazyEngine(create: () => Promise<EngineProcess>): EnginePr
         exits.delete(listener);
       };
     },
+    readyConfirmed() {
+      return inner?.readyConfirmed?.() ?? false;
+    },
     getLog() {
       return inner?.getLog() ?? [];
     },

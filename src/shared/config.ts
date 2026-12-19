@@ -27,6 +27,8 @@ export const AUTO_STRATEGY_BUDGETS = {
 } as const;
 /** Pause between starting the engine and probing a generated candidate, so winws2 can set its filter up. */
 export const AUTO_STRATEGY_SETTLE_MS = 400;
+/** The same pause when winws2 itself printed its "ready" line: only a moment for the Lua state to settle. */
+export const AUTO_STRATEGY_READY_SETTLE_MS = 50;
 /** TCP port of the HTTP profile of a generated strategy; the filter of the engine is extended by it. */
 export const HTTP_PORT = '80';
 /** Domains whose plain-HTTP side is probed by the search (they redirect to HTTPS), per built-in service. */

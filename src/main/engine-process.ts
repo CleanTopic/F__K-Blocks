@@ -36,7 +36,12 @@ export interface EngineProcess {
   getLog(): string[];
   /** Subscribes to new log lines; returns an unsubscribe function. */
   onLog(listener: (line: string) => void): () => void;
+  /** True when the last start() saw the engine's own "ready" line (not just a spawned process). */
+  readyConfirmed?(): boolean;
 }
+
+/** winws2 prints this once WinDivert is open and capture has begun (strings of winws2.exe v1.0.4). */
+export const WINWS2_READY_PATTERN = /windivert initialized/i;
 
 export const NOT_ELEVATED_MESSAGE =
   'Для работы движка нужны права администратора. Запустите F__K Blocks от имени администратора.';
@@ -58,6 +63,7 @@ export function createEngineProcess(
     hostlists,
     integrity: ZAPRET2_HASHES,
     pidFile,
+    readyPattern: WINWS2_READY_PATTERN,
   });
 }
 
@@ -80,6 +86,12 @@ export interface EngineProcessOptions {
   pidFile?: string;
   /** Windows: ends an orphaned winws2 named by the pid file when it runs exactly `image`; injectable for tests. */
   reapOrphan?: (pidFile: string, image: string) => Promise<boolean>;
+  /**
+   * Output line that means the engine really captures traffic. start() then waits for it (up to `readyTimeoutMs`)
+   * instead of returning at the `spawn` event, when WinDivert is not open yet and an early probe would pass unprocessed.
+   */
+  readyPattern?: RegExp;
+  readyTimeoutMs?: number;
 }
 
 type SpawnFn = typeof defaultSpawn;
@@ -100,6 +112,7 @@ export function createEngineProcessWith(
   let generation = 0;
   let starting = false;
   let stopping: Promise<void> | null = null;
+  let ready = false;
   const exits = new Set<(code: number | null) => void>();
   const log = new LogBuffer({ maxLines: options.logLines });
   const stopTimeoutMs = options.stopTimeoutMs ?? 5000;
@@ -229,8 +242,35 @@ export function createEngineProcessWith(
               stdio: ['ignore', 'pipe', 'pipe'],
             });
             log.note(`--- запуск стратегии ${id} ---`);
-            process.stdout?.on('data', (chunk: Buffer | string) => log.write('stdout', chunk));
-            process.stderr?.on('data', (chunk: Buffer | string) => log.write('stderr', chunk));
+            const spawnedAt = Date.now();
+            ready = false;
+            let readyTail = '';
+            let readyTimer: NodeJS.Timeout | undefined;
+            const markReady = (note: string) => {
+              clearTimeout(readyTimer);
+              if (child !== process || settled) return;
+              ready = note === 'ready';
+              log.note(
+                ready
+                  ? `--- движок готов через ${Date.now() - spawnedAt} мс ---`
+                  : `--- движок не сообщил о готовности за ${Date.now() - spawnedAt} мс, продолжаем ---`,
+              );
+              finish();
+            };
+            const watchReady = (chunk: Buffer | string) => {
+              if (!options.readyPattern || ready || settled) return;
+              // A line may arrive split between two chunks.
+              readyTail = (readyTail + String(chunk)).slice(-400);
+              if (options.readyPattern.test(readyTail)) markReady('ready');
+            };
+            process.stdout?.on('data', (chunk: Buffer | string) => {
+              log.write('stdout', chunk);
+              watchReady(chunk);
+            });
+            process.stderr?.on('data', (chunk: Buffer | string) => {
+              log.write('stderr', chunk);
+              watchReady(chunk);
+            });
             child = process;
             if (options.pidFile) void recordPid(options.pidFile, process.pid).catch(() => undefined);
             process.once('error', () => {
@@ -256,6 +296,8 @@ export function createEngineProcessWith(
                         .finally(() => finish(error));
                   },
                 );
+              } else if (options.readyPattern) {
+                readyTimer = setTimeout(() => markReady('timeout'), options.readyTimeoutMs ?? 5000);
               } else finish();
             });
             process.once('close', () => log.flush());
@@ -273,6 +315,7 @@ export function createEngineProcessWith(
                   /* listener errors must not affect process cleanup */
                 }
               }
+              clearTimeout(readyTimer);
               if (!settled)
                 finish(signal.aborted ? stopped() : new Error('Движок завершился до подтверждения запуска.'));
             });
@@ -303,6 +346,9 @@ export function createEngineProcessWith(
     },
     isRunning() {
       return child !== null && child.exitCode === null && child.signalCode === null;
+    },
+    readyConfirmed() {
+      return ready && child !== null;
     },
     onExit(listener) {
       exits.add(listener);
