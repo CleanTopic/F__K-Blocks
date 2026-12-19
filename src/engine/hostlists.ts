@@ -1,5 +1,6 @@
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { assertPlainDirectory, writeFileAtomic } from './safe-write';
 import { normalizeDomain } from '../shared/domains';
 import type { ServicePlan } from '../shared/service-plan';
 
@@ -32,12 +33,6 @@ export function hostlistContent(domains: readonly string[]): string {
   return lines.length ? `${lines.join('\n')}\n` : '';
 }
 
-async function writeAtomic(file: string, content: string): Promise<void> {
-  const temporary = `${file}.tmp`;
-  await writeFile(temporary, content, 'utf8');
-  await rename(temporary, file);
-}
-
 /** Writes the three lists into `directory` (created if needed) and returns their absolute paths. */
 export async function writeHostlists(
   directory: string,
@@ -51,14 +46,15 @@ export async function writeHostlists(
   const quic = hostlistContent(plan.quicDomains);
   const exclude = hostlistContent(plan.excludeDomains);
   await mkdir(dir, { recursive: true });
+  await assertPlainDirectory(dir);
   const files: HostlistFiles = {
     tls: path.join(dir, HOSTLIST_FILE_NAMES.tls),
     quic: path.join(dir, HOSTLIST_FILE_NAMES.quic),
     exclude: exclude ? path.join(dir, HOSTLIST_FILE_NAMES.exclude) : null,
   };
-  await writeAtomic(files.tls, tls);
-  await writeAtomic(files.quic, quic);
-  if (files.exclude) await writeAtomic(files.exclude, exclude);
+  await writeFileAtomic(files.tls, tls);
+  await writeFileAtomic(files.quic, quic);
+  if (files.exclude) await writeFileAtomic(files.exclude, exclude);
   else await rm(path.join(dir, HOSTLIST_FILE_NAMES.exclude), { force: true });
   return files;
 }
