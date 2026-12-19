@@ -28,6 +28,7 @@ mkdir -p "$RES/app/out"
 cp -R out/main out/preload out/renderer "$RES/app/out/"
 cp out/macos/browser-proxy "$RES/macos/browser-proxy"
 codesign --force --sign - "$RES/macos/browser-proxy"
+cp LICENSE THIRD_PARTY_NOTICES.md "$RES/"
 cp "$ENGINE/tpws" "$ENGINE/LICENSE.txt" "$ENGINE/provenance.json" "$RES/macos/"
 cat > "$RES/app/package.json" <<JSON
 {"name":"f-k-blocks","productName":"F__K Blocks","version":"$VERSION","type":"module","main":"out/main/index.js"}

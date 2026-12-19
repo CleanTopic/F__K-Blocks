@@ -220,6 +220,7 @@ contextBridge.exposeInMainWorld('zapret', {
   getUpdateState: async () => update,
   checkForUpdates: async () => update,
   openReleasePage: async () => false,
+  openDonate: async () => false,
   dismissUpdate: async () => update,
   onUpdateState: (listener) => { updateListeners.add(listener); return () => updateListeners.delete(listener); },
   minimize: async () => {},

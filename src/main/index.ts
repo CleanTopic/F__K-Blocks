@@ -1,3 +1,4 @@
+import { openDonate } from './donate';
 import {
   app,
   BrowserWindow,
@@ -65,6 +66,7 @@ const Channel = {
   getUpdateState: 'zapret:get-update-state',
   checkForUpdates: 'zapret:check-for-updates',
   openReleasePage: 'zapret:open-release-page',
+  openDonate: 'zapret:open-donate',
   dismissUpdate: 'zapret:dismiss-update',
   updateState: 'zapret:update-state',
   setBrowserProxy: 'zapret:set-browser-proxy',
@@ -411,6 +413,7 @@ function registerIpc(): void {
   handle(Channel.getUpdateState, () => updates!.getState());
   handle(Channel.checkForUpdates, () => updates!.checkNow());
   handle(Channel.openReleasePage, () => updates!.openReleasePage());
+  handle(Channel.openDonate, (_event, id) => openDonate(id, (url) => shell.openExternal(url)));
   handle(Channel.dismissUpdate, () => updates!.dismiss());
   handle(Channel.setBrowserProxy, async (_event, enabled, mode) => {
     if (mode !== 'system' && mode !== 'manual') throw new TypeError('Неизвестный режим подключения.');

@@ -1,5 +1,7 @@
 import { Activity, ListChecks, ShieldHalf } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { Heart } from 'lucide-react';
+import { availableDonateIds, type DonateId } from '../../../shared/donate';
 import { strings } from '../strings';
 
 export type View = 'status' | 'services' | 'vpn';
@@ -35,6 +37,40 @@ export function Sidebar({ view, onNavigate }: SidebarProps) {
           ))}
         </ul>
       </nav>
+      <div className="sidebar-foot">
+        <DonateBlock ids={availableDonateIds()} />
+        <p className="sidebar-about">{t.about}</p>
+      </div>
     </aside>
+  );
+}
+
+/** Two quiet text buttons; the whole block is absent when no valid link is configured. */
+export function DonateBlock({ ids }: { ids: readonly DonateId[] }) {
+  const t = strings.sidebar;
+  if (ids.length === 0) return null;
+  const labels: Record<DonateId, { text: string; aria: string }> = {
+    boosty: { text: t.donateBoosty, aria: t.donateOpenBoosty },
+    donationAlerts: { text: t.donateAlerts, aria: t.donateOpenAlerts },
+  };
+  return (
+    <section className="donate" aria-label={t.donateTitle}>
+      <h2 className="donate-title">
+        <Heart size={14} aria-hidden="true" /> {t.donateTitle}
+      </h2>
+      <div className="donate-buttons">
+        {ids.map((id) => (
+          <button
+            key={id}
+            type="button"
+            className="donate-button"
+            aria-label={labels[id].aria}
+            onClick={() => void window.zapret?.openDonate?.(id)}
+          >
+            {labels[id].text}
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }

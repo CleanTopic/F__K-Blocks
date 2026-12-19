@@ -227,6 +227,49 @@ h2[tabindex='-1']:focus:not(:focus-visible),
   background: var(--bg);
   border-right: 1px solid var(--line);
   padding: var(--s-4) var(--s-3);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.sidebar-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: 0 var(--s-2);
+}
+.sidebar-about {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: var(--fs-sm, 12px);
+}
+.donate-title {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1, 4px);
+  margin: 0 0 var(--s-2);
+  color: var(--ink-3);
+  font-size: var(--fs-sm, 12px);
+  font-weight: var(--fw-regular);
+}
+.donate-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.donate-button {
+  min-height: var(--control-h-sm);
+  padding: 0 var(--s-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--fs-sm, 13px);
+  cursor: pointer;
+}
+.donate-button:hover {
+  background: var(--surface);
+  color: var(--ink);
 }
 .nav-list {
   list-style: none;

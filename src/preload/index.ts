@@ -14,6 +14,7 @@ const Channel = {
   getUpdateState: 'zapret:get-update-state',
   checkForUpdates: 'zapret:check-for-updates',
   openReleasePage: 'zapret:open-release-page',
+  openDonate: 'zapret:open-donate',
   dismissUpdate: 'zapret:dismiss-update',
   updateState: 'zapret:update-state',
   setBrowserProxy: 'zapret:set-browser-proxy',
@@ -79,6 +80,8 @@ const api: ZapretApi = {
   checkForUpdates: () => ipcRenderer.invoke(Channel.checkForUpdates),
   // No arguments: the main process opens only the release it found itself.
   openReleasePage: () => ipcRenderer.invoke(Channel.openReleasePage),
+  // Only an id: the main process looks the URL up itself.
+  openDonate: (id) => ipcRenderer.invoke(Channel.openDonate, id),
   dismissUpdate: () => ipcRenderer.invoke(Channel.dismissUpdate),
   onUpdateState(listener) {
     const wrapped = (_event: IpcRendererEvent, state: UpdateState) => listener(state);

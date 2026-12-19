@@ -305,6 +305,7 @@ contextBridge.exposeInMainWorld('zapret', {
     return update;
   },
   openReleasePage: async () => (calls.push('openReleasePage'), update.status === 'available'),
+  openDonate: async () => (calls.push('openDonate'), false),
   dismissUpdate: async () => {
     calls.push('dismissUpdate');
     update = { status: 'none' };

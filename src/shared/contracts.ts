@@ -224,6 +224,8 @@ export interface ZapretApi {
   checkForUpdates(): Promise<UpdateState>;
   /** Opens the page of the release the main process knows about; the renderer cannot pass a URL. */
   openReleasePage(): Promise<boolean>;
+  /** Opens the donation page of a known service; the main process owns the URLs. False when not configured. */
+  openDonate(id: 'boosty' | 'donationAlerts'): Promise<boolean>;
   /** Remembers the current version as skipped; a newer one is announced again. */
   dismissUpdate(): Promise<UpdateState>;
   onUpdateState(listener: (state: UpdateState) => void): () => void;
