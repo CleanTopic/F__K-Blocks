@@ -8,6 +8,7 @@ const Channel = {
   setEnabled: 'zapret:set-enabled',
   restart: 'zapret:restart',
   resetGenerated: 'zapret:reset-generated-strategy',
+  copyLog: 'zapret:copy-log',
   getSettings: 'zapret:get-settings',
   updateSettings: 'zapret:update-settings',
   state: 'zapret:state',
@@ -67,6 +68,7 @@ const api: ZapretApi = {
   setEnabled: (enabled) => ipcRenderer.invoke(Channel.setEnabled, enabled === true),
   restartSelection: () => ipcRenderer.invoke(Channel.restart),
   resetGeneratedStrategy: () => ipcRenderer.invoke(Channel.resetGenerated),
+  copyLog: () => ipcRenderer.invoke(Channel.copyLog),
   getSettings: () => ipcRenderer.invoke(Channel.getSettings),
   updateSettings: (settings) => ipcRenderer.invoke(Channel.updateSettings, settings),
   onState(listener) {

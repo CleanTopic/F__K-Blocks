@@ -6,9 +6,13 @@ import {
   type ResolvedStrategy,
 } from '../engine/blockcheck';
 import type { Strategy } from '../engine/strategies';
+import type { ProbeOptions } from '../diagnostics/probes';
+import { describeProbe, formatAttempt, formatRemaining } from './attempt-log';
+import { screenTimeoutMs } from './screen-timeout';
 import type { ExtraProbeOutcome, ExtraProtocol } from '../diagnostics/extra-probes';
 import {
   AUTO_STRATEGY_BUDGETS,
+  AUTO_STRATEGY_READY_SETTLE_MS,
   AUTO_STRATEGY_SETTLE_MS,
   ENGINE_LOG_TAIL_LINES,
   PROBE_CONCURRENCY,
@@ -68,6 +72,8 @@ export interface EngineController {
   onExit(listener: (code: number | null) => void): () => void;
   /** Recent engine output; used to explain why a strategy failed. */
   getLog?(): string[];
+  /** True when the engine itself reported that it captures traffic; otherwise a pause is needed before probing. */
+  readyConfirmed?(): boolean;
 }
 export interface OrchestratorDependencies {
   inspect(): Promise<InspectionReport>;
@@ -81,7 +87,7 @@ export interface OrchestratorDependencies {
    * `web` is the quick screen of the automatic search: only the decisive page of each service, one request each
    * (the rule that decides availability is the same). The default is the complete set of probes.
    */
-  probe(signal: AbortSignal, plan: ServicePlan, mode?: 'full' | 'web'): Promise<ProbeReport>;
+  probe(signal: AbortSignal, plan: ServicePlan, mode?: 'full' | 'web', options?: ProbeOptions): Promise<ProbeReport>;
   engine: EngineController;
   readPreferences(): Promise<StoredPreferences>;
   writePreferences(value: StoredPreferences): Promise<void>;
@@ -168,7 +174,11 @@ export class ZapretOrchestrator {
   private log(message: string): void {
     (this.deps.log ?? ((text: string) => console.warn(`[orchestrator] ${text}`)))(message);
   }
-  private logEngineTail(): void {
+  /** Engine output is logged in full for the first failures of a selection only; later ones add a line each. */
+  private tailBudget = 0;
+  private logEngineTail(force = false): void {
+    if (!force && this.tailBudget <= 0) return;
+    this.tailBudget--;
     const lines = this.deps.engine.getLog?.().slice(-ENGINE_LOG_TAIL_LINES) ?? [];
     if (lines.length) this.log(`Последние строки журнала движка:\n${lines.join('\n')}`);
   }
@@ -241,6 +251,7 @@ export class ZapretOrchestrator {
   private async runSelection(): Promise<ZapretState> {
     const controller = new AbortController();
     this.controller = controller;
+    this.tailBudget = 3;
     const baseTimeout = this.deps.timeoutMs ?? SELECTION_TIMEOUT_MS;
     // The selection timeout aborts the same controller as user cancellation; this flag tells them apart.
     let timedOutAfterMs: number | null = null;
@@ -276,33 +287,75 @@ export class ZapretOrchestrator {
       clearTimeout(timer);
       timer = startTimer(baseTimeout + customProbeBudgetMs(plan, strategies.length));
       const entries = this.orderEntries(strategies);
+      this.log(
+        `Подбор стратегии: сервисы — ${checkedNames}; готовых стратегий ${entries.length} (${entries.map((entry) => entry.strategy.name).join('; ')}); автоподбор: ${plan.autoSearch === 'full' ? 'полный' : 'быстрый'}.`,
+      );
       let lastReport: ProbeReport | null = null;
+      let screenTimeout = PROBE_TIMEOUT_MS;
 
       /** Starts one strategy and probes it. True: it works, the state is "on" and the engine keeps running. */
       const attempt = async (
         strategy: Strategy,
         launch: GeneratedLaunch | undefined,
         discovered: AutoCandidate | null,
+        position: string,
       ): Promise<boolean> => {
+        const began = Date.now();
+        let startMs: number | null = null;
+        let ready: boolean | null = null;
+        let probeMs: number | null = null;
+        const note = (ok: boolean, error?: string) =>
+          this.log(
+            formatAttempt({
+              position,
+              name: strategy.name,
+              args: launch?.args ?? [strategy.id],
+              startMs,
+              ready,
+              probeMs,
+              results: thisReport?.results ?? [],
+              error,
+              ok,
+              totalMs: Date.now() - began,
+            }),
+          );
+        let thisReport: ProbeReport | null = null;
         try {
           await this.deps.engine.start(strategy.id, controller.signal, launch);
+          startMs = Date.now() - began;
+          ready = this.deps.engine.readyConfirmed?.() ?? null;
           active = true;
           if (!this.deps.engine.isRunning()) throw new Error('Процесс движка завершился до проверки.');
-          if (launch) await this.settle(controller.signal);
-          // A candidate of the search is screened with the decisive pages only (one 3 s wave instead of ~40 probes);
-          // only a candidate that passes the screen gets the complete set of probes.
-          lastReport = await this.deps.probe(controller.signal, plan, discovered ? 'web' : undefined);
-          if (discovered && lastReport.ok && this.deps.engine.isRunning() && !controller.signal.aborted)
-            lastReport = await this.deps.probe(controller.signal, plan);
+          if (launch) await this.settle(controller.signal, ready ? AUTO_STRATEGY_READY_SETTLE_MS : undefined);
+          // Everything except the saved strategy is screened with the decisive pages only (one short wave instead of
+          // ~40 probes); only a strategy that passes the screen gets the complete set of probes.
+          const screened = discovered !== null || !launch;
+          const probeStarted = Date.now();
+          // The screen gives up on a candidate as soon as one key request fails, and after a timeout that fits this network.
+          lastReport = thisReport = await this.deps.probe(
+            controller.signal,
+            plan,
+            screened ? 'web' : undefined,
+            screened ? { failFast: true, timeoutMs: screenTimeout } : undefined,
+          );
+          if (screened && lastReport.ok && this.deps.engine.isRunning() && !controller.signal.aborted)
+            lastReport = thisReport = await this.deps.probe(controller.signal, plan);
+          probeMs = Date.now() - probeStarted;
           this.publish({ ...this.state, results: lastReport.results });
           if (controller.signal.aborted) throw abortError();
-          if (!(lastReport.ok && this.deps.engine.isRunning())) {
+          const works = lastReport.ok && this.deps.engine.isRunning();
+          note(works);
+          if (!works) {
             this.log(
               `Стратегия «${strategy.name}» не подтверждена: ${this.deps.engine.isRunning() ? lastReport.summary : 'процесс движка завершился во время проверки.'}`,
             );
-            this.logEngineTail();
+            this.logEngineTail(!this.deps.engine.isRunning());
           } else {
             let found = { id: strategy.id, name: strategy.name };
+            const confirmedAt = (this.deps.now?.() ?? new Date()).toISOString();
+            // The saved strategy of this computer passed again: remember when.
+            if (!discovered && launch && this.generated?.id === strategy.id)
+              this.generated = { ...this.generated, lastSuccessAt: confirmedAt };
             if (discovered) {
               // The TLS part works. Follow-up stages may add an HTTP and a QUIC chain; the engine keeps running.
               const final = await refine(composeStrategy({ tls: discovered, http: null, quic: null }));
@@ -313,7 +366,8 @@ export class ZapretOrchestrator {
                 args: [...final.tls.args],
                 ...(final.http ? { httpArgs: [...final.http.args] } : {}),
                 ...(final.quic ? { quicArgs: [...final.quic.args] } : {}),
-                createdAt: (this.deps.now?.() ?? new Date()).toISOString(),
+                createdAt: confirmedAt,
+                lastSuccessAt: confirmedAt,
                 zapretVersion: this.deps.zapretVersion ?? ZAPRET2_VERSION,
               };
             }
@@ -336,10 +390,10 @@ export class ZapretOrchestrator {
           if (controller.signal.aborted || (error as Error)?.name === 'AbortError') throw abortError();
           // A strategy that cannot be confirmed is stopped before trying the next one.
           if ((error as NodeJS.ErrnoException)?.code === 'EADDRINUSE') throw error;
-          this.log(
-            `Стратегия «${strategy.name}» не запущена: ${error instanceof Error ? error.message : String(error)}`,
-          );
-          this.logEngineTail();
+          const reason = error instanceof Error ? error.message : String(error);
+          note(false, reason);
+          this.log(`Стратегия «${strategy.name}» не запущена: ${reason}`);
+          this.logEngineTail(true);
         }
         if (active) {
           await this.deps.engine.stop();
@@ -375,7 +429,10 @@ export class ZapretOrchestrator {
           active = true;
           running = target;
           if (!this.deps.engine.isRunning()) throw new Error('Процесс движка завершился до проверки.');
-          await this.settle(controller.signal);
+          await this.settle(
+            controller.signal,
+            this.deps.engine.readyConfirmed?.() ? AUTO_STRATEGY_READY_SETTLE_MS : undefined,
+          );
         };
         for (const { protocol, label } of EXTRA_STAGES) {
           if (controller.signal.aborted) throw abortError();
@@ -448,7 +505,11 @@ export class ZapretOrchestrator {
           detail: `Проверяем стратегию ${index + 1} из ${entries.length}.`,
           results: [],
         });
-        if (await attempt(strategy, launch, null)) return this.getState();
+        if (await attempt(strategy, launch, null, `${index + 1} из ${entries.length}`)) return this.getState();
+        if (launch && this.generated?.id === strategy.id)
+          this.log(
+            `Сохранённая стратегия «${strategy.name}» перестала работать (последний успех: ${this.generated.lastSuccessAt ?? this.generated.createdAt}). Проверим готовые, затем подберём новую.`,
+          );
       }
 
       // Every ready-made strategy failed. The search makes sense only if the network itself works:
@@ -473,20 +534,42 @@ export class ZapretOrchestrator {
           this.log(
             `Готовые стратегии не подошли. Автоподбор (${plan.autoSearch === 'full' ? 'полный' : 'быстрый'}): ${autoTotal} вариантов.`,
           );
+          screenTimeout = screenTimeoutMs(probeReport.results);
+          this.log(`Таймаут быстрой проверки кандидата: ${screenTimeout} мс (обычный ${PROBE_TIMEOUT_MS} мс).`);
+          await this.logBaseline(controller.signal, plan);
+          const searchStarted = Date.now();
+          let inExtended = false;
           for (const candidate of candidates) {
             if (controller.signal.aborted) throw abortError();
             autoChecked++;
+            if (candidate.extended && !inExtended) {
+              inExtended = true;
+              this.log(
+                `Автоподбор: основные варианты закончились, дальше расширенные (полные списки blockcheck2), осталось ${autoTotal - autoChecked + 1}.`,
+              );
+            }
+            const remaining =
+              autoChecked > 5
+                ? formatRemaining(((Date.now() - searchStarted) / (autoChecked - 1)) * (autoTotal - autoChecked + 1))
+                : '';
             this.publish({
               ...this.state,
               phase: 'generating',
               enabled: false,
               strategy: candidate.name,
               progress: { current: autoChecked, total: autoTotal },
-              detail: `Готовые стратегии не подошли. Автоподбор: вариант ${autoChecked} из ${autoTotal}.`,
+              detail: `Готовые стратегии не подошли. Автоподбор: вариант ${autoChecked} из ${autoTotal}.${remaining ? ` Осталось ${remaining}.` : ''}`,
               results: [],
             });
             const launch = { name: candidate.name, args: candidate.args };
-            if (await attempt({ id: candidate.id, name: candidate.name, args: [] }, launch, candidate))
+            if (
+              await attempt(
+                { id: candidate.id, name: candidate.name, args: [] },
+                launch,
+                candidate,
+                `${autoChecked} из ${autoTotal}`,
+              )
+            )
               return this.getState();
           }
         }
@@ -527,14 +610,14 @@ export class ZapretOrchestrator {
       if (this.controller === controller) this.controller = null;
     }
   }
-  /** Order of the ready-made strategies: the last working one first, the generated one right after it. */
+  /** Order of the strategies: the one found for this computer first, then the built-in ones, the last working first. */
   private orderEntries(strategies: Strategy[]): Array<{ strategy: Strategy; launch?: GeneratedLaunch }> {
     const last = this.preferences.lastStrategy;
     const builtins = [...strategies].sort((a, b) => Number(b.id === last) - Number(a.id === last));
     const entries: Array<{ strategy: Strategy; launch?: GeneratedLaunch }> = builtins.map((strategy) => ({ strategy }));
     const generated = this.generated;
     if (!generated) return entries;
-    const entry = {
+    entries.unshift({
       strategy: { id: generated.id, name: generated.name, args: [] },
       launch: {
         name: generated.name,
@@ -542,13 +625,39 @@ export class ZapretOrchestrator {
         ...(generated.httpArgs?.length ? { httpArgs: generated.httpArgs } : {}),
         ...(generated.quicArgs?.length ? { quicArgs: generated.quicArgs } : {}),
       },
-    };
-    // After the last working strategy (built-in); first when that was the generated one or there is none.
-    entries.splice(builtins[0]?.id === last && last !== generated.id ? 1 : 0, 0, entry);
+    });
     return entries;
   }
-  private settle(signal: AbortSignal): Promise<void> {
-    const ms = this.deps.autoSettleMs ?? AUTO_STRATEGY_SETTLE_MS;
+  /**
+   * The same decisive requests with no engine running. The journal then shows what the bare network does (a reset, a
+   * timeout, a fake DNS answer); if the services open without any bypass, a failing candidate means the engine itself
+   * breaks the traffic.
+   */
+  private async logBaseline(signal: AbortSignal, plan: ServicePlan): Promise<void> {
+    try {
+      if (this.deps.engine.isRunning()) return;
+      const base = await this.deps.probe(signal, plan, 'web', { failFast: false });
+      this.log(
+        `Проверка без обхода (движок остановлен): ${base.results
+          .filter((result) => result.decisive)
+          .map(describeProbe)
+          .join(' | ')}`,
+      );
+      if (base.ok)
+        this.log(
+          'Внимание: без обхода сервисы открываются. Если кандидаты не подходят, мешает сам движок или его перехват трафика (другой VPN, антивирус, драйвер).',
+        );
+    } catch (error) {
+      if (signal.aborted) throw abortError();
+      this.log(`Проверка без обхода не выполнена: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  private settle(signal: AbortSignal, confirmedMs?: number): Promise<void> {
+    // A pause only has to cover the engine's own start-up; an engine that said it is ready needs just a moment.
+    const ms =
+      confirmedMs !== undefined
+        ? Math.min(confirmedMs, this.deps.autoSettleMs ?? Infinity)
+        : (this.deps.autoSettleMs ?? AUTO_STRATEGY_SETTLE_MS);
     if (ms <= 0) return Promise.resolve();
     return new Promise((resolve, reject) => {
       const done = () => {

@@ -1,6 +1,8 @@
 import path from 'node:path';
 import { DISCORD_VOICE_PORTS, HTTP_PORT, QUIC_PORTS, TCP_PORTS, UDP_PORTS } from '../shared/config';
 import { resolveStoredStrategy } from './blockcheck/composite';
+import { BLOB_GOOGLE_QUIC, BLOB_STUN, blobArgs } from './blobs';
+import { FLOWSEAL_VARIANTS } from './flowseal';
 import type { HostlistFiles } from './hostlists';
 
 export interface Strategy {
@@ -15,9 +17,10 @@ type ProfileVariant = {
   tls: string[];
   quicRepeats: number;
   discordVoice: string[];
+  quic?: string[];
 };
 
-const variants: ProfileVariant[] = [
+const legacyVariants: ProfileVariant[] = [
   {
     id: 'balanced-fake',
     name: 'Базовый fake',
@@ -45,6 +48,19 @@ const variants: ProfileVariant[] = [
       '--lua-desync=udplen:increment=32:min=1200:max=1300',
     ],
   },
+];
+
+/** Flowseal's variants first: they are known to work on real Russian networks; the three original ones go last. */
+const variants: ProfileVariant[] = [
+  ...FLOWSEAL_VARIANTS.map((variant) => ({
+    id: variant.id,
+    name: variant.name,
+    tls: variant.tls,
+    quicRepeats: variant.quicRepeats,
+    quic: [`--lua-desync=fake:blob=${BLOB_GOOGLE_QUIC}:repeats=${variant.quicRepeats}`],
+    discordVoice: [`--lua-desync=fake:blob=${BLOB_STUN}:repeats=6`],
+  })),
+  ...legacyVariants,
 ];
 
 function checkInputs(root: string, hostlists: HostlistFiles): void {
@@ -76,11 +92,11 @@ function buildArgs(root: string, luaArgs: string[], hostlists: HostlistFiles, ch
     `--chdir=${resolvedRoot}`,
     `--wf-tcp-out=${tcpPorts}`,
     `--wf-udp-out=${UDP_PORTS}`,
+    ...blobArgs(resolvedRoot),
     ...luaArgs,
     '--new',
     '--name=services-tls',
     `--filter-tcp=${TCP_PORTS}`,
-    '--filter-l7=tls',
     `--hostlist=${hostlists.tls}`,
     ...exclude,
     '--payload=tls_client_hello',
@@ -90,7 +106,6 @@ function buildArgs(root: string, luaArgs: string[], hostlists: HostlistFiles, ch
           '--new',
           '--name=services-http',
           `--filter-tcp=${HTTP_PORT}`,
-          '--filter-l7=http',
           `--hostlist=${hostlists.tls}`,
           ...exclude,
           '--payload=http_req',
@@ -100,7 +115,6 @@ function buildArgs(root: string, luaArgs: string[], hostlists: HostlistFiles, ch
     '--new',
     '--name=services-quic',
     `--filter-udp=${QUIC_PORTS}`,
-    '--filter-l7=quic',
     `--hostlist=${hostlists.quic}`,
     ...exclude,
     '--payload=quic_initial',
@@ -149,7 +163,7 @@ export function buildGeneratedStrategy(
   checkInputs(root, hostlists);
   const resolved = resolveStoredStrategy(generated);
   if (!resolved) throw new TypeError('desync arguments are not in the allowlist');
-  const base = variants[0];
+  const base = legacyVariants[0];
   return {
     id: generated.id,
     name: generated.name,

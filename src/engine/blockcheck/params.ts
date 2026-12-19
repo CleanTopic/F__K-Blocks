@@ -6,9 +6,10 @@
  * at the commit that matches resources/zapret2/provenance.json. blockcheck2 itself is a shell script that needs
  * bash and curl; only its search order and its parameter values are reused here. See docs/auto-strategy.md.
  *
- * Every list below is a subset of the blockcheck2 list, in the same relative order. blockcheck2 would run
- * thousands of tests; the subsets keep a search to a few hundred candidates, and the `FAST_*` subsets (the quick
- * mode) to about forty per protocol. All values are fixed literals: no user input ever reaches winws2 arguments.
+ * The unprefixed lists below are subsets of the blockcheck2 lists, in the same relative order: the "core" of the
+ * search (about a hundred and sixty TLS candidates), whose ids are stored in preferences. The `FAST_*` subsets are the
+ * quick mode (about forty per protocol). The `ALL_*` lists at the end are the complete blockcheck2 lists; the full
+ * mode tries what they add after the core. All values are fixed literals: no user input ever reaches winws2 arguments.
  */
 
 export const BLOCKCHECK_SOURCE = {
@@ -92,3 +93,65 @@ export const HTTP_FAKED_SPLIT = 'midsld';
 export const QUIC_FAKE_REPEATS = [1, 2, 5, 10, 20] as const;
 /** 90-quic.sh: UDP fragment positions for `send:ipfrag:ipfrag_pos_udp=`, unchanged. */
 export const QUIC_IPFRAG_POSITIONS = [8, 16, 32, 64] as const;
+
+// ------------------------------------------------------------------------------------ complete blockcheck2 lists
+
+const range = (from: number, to: number): number[] => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+/** def.inc MIN_TTL..MAX_TTL. */
+export const ALL_TTLS: readonly number[] = range(1, 12);
+/** def.inc FOOLINGS46_TCP (the IPv6-only header foolings need an IPv6 test and are not part of it). */
+export const ALL_FOOLINGS = [
+  'tcp_md5',
+  'badsum',
+  'tcp_seq=-3000',
+  'tcp_seq=1000000',
+  'tcp_ack=-66000:tcp_ts_up',
+  'tcp_ts=-1000',
+  'tcp_flags_unset=ACK',
+  'tcp_flags_set=SYN',
+] as const;
+/** def.inc MIN_AUTOTTL_DELTA..MAX_AUTOTTL_DELTA. */
+export const ALL_AUTOTTL_DELTAS: readonly number[] = range(1, 5);
+
+/** 20-multi.sh, TLS. */
+export const ALL_TLS_SPLITS = [
+  '2',
+  '1',
+  'sniext+1',
+  'sniext+4',
+  'host+1',
+  'midsld',
+  '1,midsld',
+  '1,midsld,1220',
+  '1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1',
+] as const;
+/** 30-faked.sh, 50-fake-multi.sh, 55-fake-faked.sh: the same list without `1,midsld,1220`. */
+export const ALL_FAKED_SPLITS = ALL_TLS_SPLITS.filter((pos) => pos !== '1,midsld,1220');
+/** 15-misc.sh. */
+export const ALL_TCPSEG_REPEATS = [1, 20, 100, 260] as const;
+/** 23-seqovl.sh, TLS. */
+export const ALL_SEQOVL_SPLITS = ['10', '10,sniext+1', '10,sniext+4', '10,midsld'] as const;
+export const ALL_SEQOVL_DISORDER_PAIRS = [
+  ['1', '2'],
+  ['sniext', 'sniext+1'],
+  ['sniext+3', 'sniext+4'],
+  ['midsld-1', 'midsld'],
+  ['1', '2,midsld'],
+] as const;
+/** 23-seqovl.sh, HTTP. */
+export const HTTP_SEQOVL_SPLITS = ['method+2', 'method+2,midsld'] as const;
+export const HTTP_SEQOVL_DISORDER_PAIRS = [
+  ['method+1', 'method+2'],
+  ['midsld-1', 'midsld'],
+  ['method+1', 'method+2,midsld'],
+] as const;
+/** 35-hostfake.sh and 60-fake-hostfake.sh: the optional parts of `hostfakesplit`, each with and without `disorder_after`. */
+export const HOSTFAKE_VARIANTS = [
+  '',
+  'nofake1:',
+  'nofake2:',
+  `midhost=${HOSTFAKE_MIDHOST}:`,
+  `nofake1:midhost=${HOSTFAKE_MIDHOST}:`,
+  `nofake2:midhost=${HOSTFAKE_MIDHOST}:`,
+] as const;

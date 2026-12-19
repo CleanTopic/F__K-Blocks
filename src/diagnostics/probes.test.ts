@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import https from 'node:https';
-import { httpProbe, runServiceProbes } from './probes';
+import { httpProbe, isBogonAddress, runServiceProbes } from './probes';
 import { PROBE_TARGETS } from '../shared/config';
 
 const smokeJob = { target: PROBE_TARGETS[0], protocol: 'HTTP/1.1' } as const;
@@ -281,6 +281,110 @@ describe('custom service probes', () => {
       expect(spy.mock.calls[0][0]).toMatchObject({ path: '/' });
     } finally {
       spy.mockRestore();
+    }
+  });
+});
+
+describe('fail-fast screening probes', () => {
+  const plan = {
+    targets: PROBE_TARGETS,
+    checked: [
+      { id: 'discord', name: 'Discord' },
+      { id: 'youtube', name: 'YouTube' },
+    ],
+  };
+
+  it('cancels the other decisive request as soon as one fails and passes the timeout on', async () => {
+    const seen: number[] = [];
+    const report = await runServiceProbes(
+      new AbortController().signal,
+      (job, signal, timeoutMs) => {
+        seen.push(timeoutMs);
+        if (job.target.serviceId === 'discord') return Promise.resolve({ ok: false, detail: 'reset' });
+        return new Promise((_resolve, reject) =>
+          signal.addEventListener('abort', () => reject(Object.assign(new Error('x'), { name: 'AbortError' })), {
+            once: true,
+          }),
+        );
+      },
+      () => true,
+      plan,
+      'web',
+      { failFast: true, timeoutMs: 1500 },
+    );
+    expect(report.ok).toBe(false);
+    expect(seen).toEqual([1500, 1500]);
+    const youtube = report.results.find((result) => result.target === 'www.youtube.com');
+    expect(youtube).toMatchObject({ ok: false, detail: expect.stringContaining('Не дожидались') });
+  });
+
+  it('still reports cancellation by the caller as an abort', async () => {
+    const controller = new AbortController();
+    const run = runServiceProbes(
+      controller.signal,
+      (_job, signal) =>
+        new Promise((_resolve, reject) =>
+          signal.addEventListener('abort', () => reject(Object.assign(new Error('x'), { name: 'AbortError' })), {
+            once: true,
+          }),
+        ),
+      () => true,
+      plan,
+      'web',
+      { failFast: true },
+    );
+    controller.abort();
+    await expect(run).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('recognises addresses a public site never resolves to', () => {
+    for (const address of ['127.0.0.1', '10.1.2.3', '192.168.0.9', '172.20.0.1', '0.0.0.0', '::1'])
+      expect(isBogonAddress(address)).toBe(true);
+    for (const address of ['142.250.1.1', '172.32.0.1', '2a00:1450::1']) expect(isBogonAddress(address)).toBe(false);
+  });
+});
+
+describe('cost of a failing candidate', () => {
+  it('ends the screen at the first failure instead of waiting for the slowest key request', async () => {
+    vi.useFakeTimers();
+    try {
+      const plan = {
+        targets: PROBE_TARGETS,
+        checked: [
+          { id: 'discord', name: 'Discord' },
+          { id: 'youtube', name: 'YouTube' },
+        ],
+      };
+      const slowTimeout = (signal: AbortSignal, ms: number) =>
+        new Promise<{ ok: boolean; detail: string }>((resolve, reject) => {
+          const timer = setTimeout(() => resolve({ ok: false, detail: 'timeout' }), ms);
+          signal.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer);
+              reject(Object.assign(new Error('x'), { name: 'AbortError' }));
+            },
+            { once: true },
+          );
+        });
+      const run = (failFast: boolean) => {
+        const started = Date.now();
+        // Discord is reset after 150 ms; YouTube hangs until the 1800 ms timeout.
+        const done = runServiceProbes(
+          new AbortController().signal,
+          (job, signal, timeoutMs) => slowTimeout(signal, job.target.serviceId === 'discord' ? 150 : timeoutMs),
+          () => true,
+          plan,
+          'web',
+          { failFast, timeoutMs: 1800 },
+        ).then(() => Date.now() - started);
+        void vi.advanceTimersByTimeAsync(2000);
+        return done;
+      };
+      expect(await run(false)).toBe(1800);
+      expect(await run(true)).toBe(150);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

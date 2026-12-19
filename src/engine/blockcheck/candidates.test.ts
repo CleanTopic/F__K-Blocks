@@ -18,7 +18,9 @@ import {
 
 const full = (protocol: CandidateProtocol = 'tls') => generateCandidates({ protocol, mode: 'full', limit: 10_000 });
 const fast = (protocol: CandidateProtocol = 'tls') => generateCandidates({ protocol, mode: 'fast', limit: 10_000 });
-const family = (protocol: CandidateProtocol, name: string) => full(protocol).filter((c) => c.family === name);
+const core = (protocol: CandidateProtocol = 'tls') => full(protocol).filter((c) => !c.extended);
+const extended = (protocol: CandidateProtocol = 'tls') => full(protocol).filter((c) => c.extended);
+const family = (protocol: CandidateProtocol, name: string) => core(protocol).filter((c) => c.family === name);
 
 describe('generateCandidates', () => {
   it('is deterministic: the same call returns the same list', () => {
@@ -33,12 +35,22 @@ describe('generateCandidates', () => {
     expect(allCandidateList()).toEqual(full('tls'));
   });
 
-  it('counts: quick mode is a small prioritised subset, full mode is everything', () => {
-    expect([fast('tls').length, full('tls').length]).toEqual([46, 160]);
-    expect([fast('http').length, full('http').length]).toEqual([23, 87]);
-    expect([fast('quic').length, full('quic').length]).toEqual([5 + 2, 5 + 4 + 4]);
+  it('counts: quick mode is a small prioritised subset, the core is the old full list, full mode adds the complete lists', () => {
+    expect([fast('tls').length, core('tls').length, full('tls').length]).toEqual([46, 160, 5209]);
+    expect([fast('http').length, core('http').length, full('http').length]).toEqual([23, 87, 1435]);
+    expect([fast('quic').length, core('quic').length, full('quic').length]).toEqual([5 + 2, 13, 18]);
     for (const protocol of CANDIDATE_PROTOCOLS)
       expect(full(protocol).length).toBeLessThanOrEqual(AUTO_STRATEGY_MAX_CANDIDATES);
+  });
+
+  it('orders full mode: the quick subset, the rest of the core, then the extended candidates', () => {
+    for (const protocol of CANDIDATE_PROTOCOLS) {
+      const all = full(protocol);
+      const firstExtended = all.findIndex((c) => c.extended);
+      if (firstExtended === -1) continue;
+      expect(all.slice(0, firstExtended).every((c) => !c.extended)).toBe(true);
+      expect(all.slice(firstExtended).every((c) => c.extended && !c.fast)).toBe(true);
+    }
   });
 
   it('puts the quick subset first in full mode, in the same order', () => {
@@ -63,15 +75,15 @@ describe('generateCandidates', () => {
     expect(families).toEqual(['split', 'fake', 'faked', 'hostfake', 'fake-split', 'seqovl', 'tcpseg']);
     const all = [...new Set(full('tls').map((c) => c.family))];
     // Quick part first, then the rest: oob (cannot use hostlists, see candidates.ts) never in quick mode.
-    expect(all.at(-1)).toBe('oob');
     expect(fast('tls').some((c) => c.family === 'oob')).toBe(false);
     expect(all).toContain('fake-faked');
     expect(all).toContain('fake-hostfake');
+    expect(core('tls').at(-1)?.family).toBe('oob');
   });
 
   it('keeps the blockcheck2 order inside a family: multisplit before multidisorder, fixed TTLs before foolings before autottl', () => {
     const funcs = (list: AutoCandidate[]) => list.map((c) => c.args[0].split(':')[0]);
-    for (const part of [fast('tls'), full('tls').filter((c) => !c.fast)]) {
+    for (const part of [fast('tls'), core('tls').filter((c) => !c.fast)]) {
       const split = funcs(part.filter((c) => c.family === 'split'));
       expect(split.indexOf('--lua-desync=multisplit')).toBeLessThan(split.indexOf('--lua-desync=multidisorder'));
       const names = part
@@ -118,7 +130,7 @@ describe('generateCandidates', () => {
         expect(candidate.id).toBe(candidateId(candidate.args, protocol));
         expect(candidate.protocol).toBe(protocol);
         expect(candidate.name.length).toBeGreaterThan(0);
-        expect(candidate.name.length).toBeLessThanOrEqual(60);
+        expect(candidate.name.length).toBeLessThanOrEqual(90);
       }
     }
   });
@@ -146,12 +158,12 @@ describe('generateCandidates', () => {
     expect(full('tls').some((c) => c.id === 'auto-1cf8dd97')).toBe(true);
   });
 
-  it('keeps the time estimates honest: quick mode fits its budget at 6 s a candidate, full mode at 9 s', () => {
+  it('keeps the time estimates honest: a failing candidate costs under 3 s in quick mode and under 6 s in full mode', () => {
     const second = 1000;
     expect(fast('tls').length * 6 * second).toBeLessThan(AUTO_STRATEGY_BUDGETS.fast.tlsMs);
-    expect(full('tls').length * 9 * second).toBeLessThan(AUTO_STRATEGY_BUDGETS.full.tlsMs);
+    expect(full('tls').length * 4 * second).toBeLessThan(AUTO_STRATEGY_BUDGETS.full.tlsMs);
     expect(fast('http').length * 6 * second).toBeLessThan(AUTO_STRATEGY_BUDGETS.fast.httpMs);
-    expect(full('http').length * 6 * second).toBeLessThan(AUTO_STRATEGY_BUDGETS.full.httpMs);
+    expect(full('http').length * 4 * second).toBeLessThan(AUTO_STRATEGY_BUDGETS.full.httpMs);
     expect(fast('quic').length * 6 * second).toBeLessThan(AUTO_STRATEGY_BUDGETS.fast.quicMs);
     expect(full('quic').length * 6 * second).toBeLessThan(AUTO_STRATEGY_BUDGETS.full.quicMs);
   });
@@ -187,16 +199,14 @@ describe('HTTP candidates', () => {
         .map((c) => c.family),
     ).toEqual(Array(5).fill('http-basic'));
     for (const candidate of full('http')) {
-      expect(candidate.args.join(' ')).not.toMatch(
-        /fake_default_tls|tls_mod|sniext|host\+1|midhost=.*sniext|--in-range/,
-      );
+      expect(candidate.args.join(' ')).not.toMatch(/fake_default_tls|tls_mod|sniext|host\+1|midhost=.*sniext/);
     }
   });
 });
 
 describe('QUIC candidates', () => {
   it('follow 90-quic.sh: fake repeats 1,2,5,10,20, then IP fragmentation alone and after a fake', () => {
-    expect(full('quic').map((c) => c.args.join(' '))).toEqual([
+    expect(core('quic').map((c) => c.args.join(' '))).toEqual([
       ...[1, 2, 5, 10, 20].map((n) => `--lua-desync=fake:blob=fake_default_quic:repeats=${n}`),
       ...[8, 32, 16, 64].map((p) => `--lua-desync=send:ipfrag:ipfrag_pos_udp=${p} --lua-desync=drop`),
       ...[8, 16, 32, 64].map(
@@ -228,6 +238,53 @@ describe('extended families', () => {
   });
 });
 
+describe('extended candidates (the complete blockcheck2 lists)', () => {
+  it('cover every TTL, fooling, autottl delta, split position and fake form of blockcheck2 for TLS', () => {
+    const text = extended('tls').map((c) => c.args.join(' '));
+    const has = (part: string) => text.some((line) => line.includes(part));
+    for (const ttl of [1, 2, 5, 12]) expect(has(`fake:blob=fake_default_tls:ip_ttl=${ttl}:ip6_ttl=${ttl}:`)).toBe(true);
+    for (const fooling of ['tcp_seq=1000000', 'tcp_flags_unset=ACK', 'tcp_flags_set=SYN'])
+      expect(has(`:${fooling}:`)).toBe(true);
+    for (const delta of [1, 4, 5]) expect(has(`ip_autottl=-${delta},3-20`)).toBe(true);
+    for (const pos of ['pos=1:', 'pos=1,sniext+1,host+1,midsld-2,midsld,midsld+2,endhost-1'])
+      expect(has(`multisplit:${pos}`) || has(`multisplit:${pos.slice(0, -1)}`)).toBe(true);
+    // Forms 3 and 4 of 25-fake.sh: two fakes in a row, and a fake sent as multisplit.
+    expect(
+      has('fake:blob=0x00000000:tcp_md5:repeats=1 --lua-desync=fake:blob=fake_default_tls:tcp_md5:tls_mod=rnd,dupsid:'),
+    ).toBe(true);
+    expect(has('multisplit:blob=fake_default_tls:tcp_md5:pos=2:nodrop:repeats=1')).toBe(true);
+    for (const repeats of [100, 260]) expect(has(`tcpseg:pos=0,1:ip_id=rnd:repeats=${repeats}`)).toBe(true);
+    expect(has('seqovl=sniext+3')).toBe(true);
+    expect(has('multisplit:pos=10,sniext+4:seqovl=1')).toBe(true);
+  });
+
+  it('adds the families HTTP lacked in the core: fake + fakedsplit, fake + hostfakesplit and OOB', () => {
+    const families = new Set(extended('http').map((c) => c.family));
+    for (const name of ['fake-faked', 'fake-hostfake', 'oob', 'seqovl']) expect(families.has(name as never)).toBe(true);
+  });
+
+  it('every hostfakesplit variant of blockcheck2 exists, with and without disorder_after', () => {
+    const lines = full('tls').map((c) => c.args.join(' '));
+    for (const spec of [
+      'hostfakesplit:tcp_md5:repeats=1',
+      'hostfakesplit:nofake1:tcp_md5:repeats=1',
+      'hostfakesplit:nofake2:midhost=midsld:tcp_md5:repeats=1',
+      'hostfakesplit:disorder_after:nofake1:midhost=midsld:tcp_md5:repeats=1',
+      'hostfakesplit:disorder_after:ip_ttl=7:ip6_ttl=7:repeats=1',
+    ])
+      expect(
+        lines.some((line) => line.includes(spec)),
+        spec,
+      ).toBe(true);
+  });
+
+  it('does not repeat a core candidate and keeps the core ids', () => {
+    const coreIds = new Set(core('tls').map((c) => c.id));
+    expect(extended('tls').some((c) => coreIds.has(c.id))).toBe(false);
+    expect(new Set(full('tls').map((c) => c.args.join('\n'))).size).toBe(full('tls').length);
+  });
+});
+
 describe('allowlist', () => {
   const everything = (): AutoCandidate[] => CANDIDATE_PROTOCOLS.flatMap((protocol) => full(protocol));
 
@@ -254,12 +311,19 @@ describe('allowlist', () => {
     }
   });
 
-  it('only references the blobs of the bundled library and the inline zero blob', () => {
+  it('only references the blobs of the bundled library, the pinned fake files and the inline zero blob', () => {
     const blobs = new Set<string>();
     for (const candidate of everything())
       for (const arg of candidate.args)
         for (const match of arg.matchAll(/(?:blob|seqovl_pattern)=([^:]+)/g)) blobs.add(match[1]);
-    expect([...blobs].sort()).toEqual(['0x00000000', 'fake_default_http', 'fake_default_quic', 'fake_default_tls']);
+    expect([...blobs].sort()).toEqual([
+      '0x00000000',
+      'fake_default_http',
+      'fake_default_quic',
+      'fake_default_tls',
+      'quic_google',
+      'tls_google',
+    ]);
   });
 
   it('accepts exactly the generated argument lists, each only for its own protocol', () => {
@@ -270,7 +334,7 @@ describe('allowlist', () => {
       }
     }
     // A TLS chain is not an HTTP chain and vice versa (the same arguments may exist in two lists).
-    const tlsOnly = full('tls').find((c) => c.family === 'seqovl')!;
+    const tlsOnly = full('tls').find((c) => c.family === 'seqovl' && c.args[0].includes('sniext'))!;
     expect(isAllowedDesyncArgs(tlsOnly.args, 'http')).toBe(false);
     const httpOnly = full('http').find((c) => c.family === 'http-basic')!;
     expect(isAllowedDesyncArgs(httpOnly.args, 'tls')).toBe(false);

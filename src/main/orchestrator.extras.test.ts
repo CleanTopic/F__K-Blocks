@@ -158,6 +158,7 @@ describe('automatic search: HTTP and QUIC stages', () => {
       name: TLS[1].name,
       args: TLS[1].args,
       createdAt: NOW.toISOString(),
+      lastSuccessAt: NOW.toISOString(),
       zapretVersion: 'v1.0.4',
     });
     expect(h.prefs().lastStrategy).toBe(TLS[1].id);
@@ -188,6 +189,7 @@ describe('automatic search: HTTP and QUIC stages', () => {
       args: TLS[1].args,
       httpArgs: HTTP[2].args,
       createdAt: NOW.toISOString(),
+      lastSuccessAt: NOW.toISOString(),
       zapretVersion: 'v1.0.4',
     });
     expect(h.prefs().lastStrategy).toBe(composed.id);
@@ -351,7 +353,7 @@ describe('a saved composed strategy', () => {
     ]);
     expect(h.orchestrator.getState()).toMatchObject({ phase: 'on', strategy: composed.name });
     expect(h.probeExtra).not.toHaveBeenCalled();
-    expect(h.prefs().generatedStrategy).toEqual(saved);
+    expect(h.prefs().generatedStrategy).toEqual({ ...saved, lastSuccessAt: NOW.toISOString() });
   });
 
   it('does not try its TLS chain a second time when it fails and the search starts', async () => {
@@ -370,8 +372,8 @@ describe('automatic search: screening of candidates', () => {
   it('screens candidates with the decisive pages only and confirms the winner with the complete probes', async () => {
     const h = harness();
     await h.orchestrator.setEnabled(true);
-    // a, b (complete probes), TLS[0] (screen fails), TLS[1] (screen passes, then the complete probes).
-    expect(h.deps.probe.mock.calls.map((call) => call[2])).toEqual([undefined, undefined, 'web', 'web', undefined]);
+    // a, b (screens that fail), the baseline without the engine, TLS[0] (screen fails), TLS[1] (screen passes, then the complete probes).
+    expect(h.deps.probe.mock.calls.map((call) => call[2])).toEqual(['web', 'web', 'web', 'web', 'web', undefined]);
   });
 
   it('rejects a candidate that passes the screen but not the complete probes, and goes on', async () => {

@@ -13,6 +13,16 @@ interface PhaseStatusProps {
 export function PhaseStatus({ state, commandError }: PhaseStatusProps) {
   const t = strings.panel;
   const fallback = state.phase === 'off' ? t.hintOff : t.hintWaiting;
+  // The name is the strategy found for this computer, or (while searching) a candidate of the automatic search.
+  const auto =
+    state.phase === 'generating' || (!!state.generatedStrategy && state.strategy === state.generatedStrategy.name);
+  const tag = !auto
+    ? null
+    : state.phase === 'on'
+      ? t.autoOn
+      : state.phase === 'generating'
+        ? t.autoSearching
+        : t.autoSaved;
   return (
     <div className="control-copy">
       <PhaseTitle phase={state.phase} />
@@ -27,6 +37,7 @@ export function PhaseStatus({ state, commandError }: PhaseStatusProps) {
         <div className="strategy">
           <span>{t.strategyLabel}</span>
           <strong>{state.strategy}</strong>
+          {tag && <span className="strategy-tag">{tag}</span>}
         </div>
       )}
     </div>

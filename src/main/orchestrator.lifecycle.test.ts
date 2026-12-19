@@ -309,7 +309,7 @@ describe('ZapretOrchestrator — enabling', () => {
     };
     const state = await h.orchestrator.initialize();
     expect(h.logs.some((l) => l.includes('Процесс движка завершился до проверки'))).toBe(true);
-    expect(h.deps.probe).toHaveBeenCalledTimes(1); // strategy A never reached the probe
+    expect(h.deps.probe).toHaveBeenCalledTimes(2); // strategy A never reached the probe; B: screen, then the complete probes
     expect(state).toMatchObject({ phase: 'on', strategy: 'Strategy B' });
   });
 

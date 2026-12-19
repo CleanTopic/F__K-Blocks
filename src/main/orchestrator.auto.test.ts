@@ -175,23 +175,46 @@ describe('automatic search', () => {
   it('saves the found strategy as generatedStrategy with date and zapret2 version', async () => {
     const h = harness({ working: [CANDIDATES[1].id] });
     const state = await h.orchestrator.setEnabled(true);
-    const expected = { ...stored(CANDIDATES[1]), createdAt: NOW.toISOString() };
+    const expected = { ...stored(CANDIDATES[1]), createdAt: NOW.toISOString(), lastSuccessAt: NOW.toISOString() };
     expect(h.prefs()).toEqual({ enabled: true, lastStrategy: CANDIDATES[1].id, generatedStrategy: expected });
     expect(state.generatedStrategy).toEqual(expected);
   });
 
-  it('tries the saved generated strategy right after lastStrategy on the next start', async () => {
+  it('tries the saved generated strategy first on the next start, before the built-in ones', async () => {
     const found = CANDIDATES[3];
     const h = harness({
       prefs: { enabled: true, lastStrategy: 'b', generatedStrategy: stored(found) },
       working: [found.id],
     });
     await h.orchestrator.initialize();
-    expect(h.engine.ids).toEqual(['b', found.id]);
+    expect(h.engine.ids).toEqual([found.id]);
     expect(h.orchestrator.getState()).toMatchObject({ phase: 'on', strategy: found.name });
     expect(h.deps.autoCandidates).not.toHaveBeenCalled();
-    // The saved strategy is reused as it is: its date is not renewed.
-    expect(h.prefs().generatedStrategy?.createdAt).toBe('2026-12-01T00:00:00.000Z');
+    // The date of the search stays; the time of the last success is renewed.
+    expect(h.prefs().generatedStrategy).toMatchObject({
+      createdAt: '2026-12-01T00:00:00.000Z',
+      lastSuccessAt: NOW.toISOString(),
+    });
+  });
+
+  it('starts a new search when the saved strategy stopped working, and remembers the new one', async () => {
+    const stale = CANDIDATES[3];
+    const fresh = CANDIDATES[5];
+    const h = harness({
+      prefs: {
+        enabled: true,
+        lastStrategy: null,
+        generatedStrategy: { ...stored(stale), lastSuccessAt: '2026-12-02T00:00:00.000Z' },
+      },
+      working: [fresh.id],
+    });
+    await h.orchestrator.initialize();
+    // Saved first, then the built-in ones, then the search (which does not try the saved chain again).
+    expect(h.engine.ids.slice(0, 3)).toEqual([stale.id, 'a', 'b']);
+    expect(h.engine.ids.filter((id) => id === stale.id)).toHaveLength(1);
+    expect(h.orchestrator.getState()).toMatchObject({ phase: 'on', strategy: fresh.name });
+    expect(h.prefs().generatedStrategy).toMatchObject({ id: fresh.id, lastSuccessAt: NOW.toISOString() });
+    expect(h.logs.join('\n')).toContain('перестала работать (последний успех: 2026-12-02T00:00:00.000Z)');
   });
 
   it('tries the generated strategy first when it was the last one that worked', async () => {
@@ -379,5 +402,62 @@ describe('resetGeneratedStrategy', () => {
     h.deps.writePreferences.mockClear();
     await h.orchestrator.resetGeneratedStrategy();
     expect(h.deps.writePreferences).not.toHaveBeenCalled();
+  });
+});
+
+describe('journal of the selection', () => {
+  it('writes one line per candidate with its arguments, the baseline without the engine and the verdict', async () => {
+    const h = harness({ working: [CANDIDATES[1].id] });
+    await h.orchestrator.setEnabled(true);
+    const lines = h.logs.join('\n');
+    expect(lines).toContain('Проверка без обхода (движок остановлен)');
+    expect(lines).toContain(`[1 из 12] «${CANDIDATES[0].name}» | аргументы: ${CANDIDATES[0].args.join(' ')}`);
+    expect(lines).toMatch(/\[2 из 12\].*итог: ПОДОШЛА/);
+    expect(lines).toMatch(/\[1 из 2\] «Built-in a».*итог: не подошла/);
+  });
+});
+
+describe('speed of the search', () => {
+  const control = {
+    serviceId: 'control',
+    service: 'Контроль',
+    decisive: false,
+    target: 'www.google.com',
+    protocol: 'HTTP/1.1',
+    ok: true,
+    latencyMs: 300,
+    detail: '',
+  };
+
+  it('screens built-in strategies and candidates with fail-fast probes; a timeout that fits the network applies to the candidates', async () => {
+    const h = harness({
+      working: [CANDIDATES[1].id],
+      probeImpl: async (_signal, id) => probe(id === CANDIDATES[1].id, { results: [control] }),
+    });
+    await h.orchestrator.setEnabled(true);
+    const calls = h.deps.probe.mock.calls as unknown as Array<[AbortSignal, unknown, string | undefined, unknown]>;
+    // a, b: built-in strategies are screened too, with the default timeout (no search has started yet)
+    expect(calls.slice(0, 2).map((call) => [call[2], call[3]])).toEqual([
+      ['web', { failFast: true, timeoutMs: 3000 }],
+      ['web', { failFast: true, timeoutMs: 3000 }],
+    ]);
+    // candidates: the screen is quick and fail-fast (control answered in 300 ms: 5 × 300 + 500 = 2000 ms)
+    const screens = calls.filter((call) => (call[3] as { timeoutMs?: number } | undefined)?.timeoutMs === 2000);
+    expect(screens).toHaveLength(2);
+    for (const call of screens) expect(call[3]).toEqual({ failFast: true, timeoutMs: 2000 });
+    expect(h.logs.join('\n')).toContain('Таймаут быстрой проверки кандидата: 2000 мс');
+  });
+
+  it('keeps searching when the last built-in strategy failed to start (the earlier probe report decides)', async () => {
+    const h = harness({ working: [CANDIDATES[0].id] });
+    let calls = 0;
+    const start = h.engine.start.bind(h.engine);
+    h.engine.start = async (id, signal, generated) => {
+      if (++calls === 2) throw new Error('engine does not start');
+      return start(id, signal, generated);
+    };
+    const state = await h.orchestrator.setEnabled(true);
+    expect(state.phase).toBe('on');
+    expect(state.strategy).toBe(CANDIDATES[0].name);
   });
 });

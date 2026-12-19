@@ -2,6 +2,7 @@ import { openDonate } from './donate';
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   net,
@@ -11,6 +12,7 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runDiagnostics } from '../diagnostics/index';
@@ -37,6 +39,7 @@ import { BrowserProxy } from './browser-proxy';
 import { YOUTUBE_DOMAINS } from './youtube-pac';
 import { createEngineProcess, createMacEngineProcess, type EngineProcess } from './engine-process';
 import { ZapretOrchestrator } from './orchestrator';
+import { AppLog, logHeader } from './app-log';
 import { createLazyEngine } from './lazy-engine';
 import { createShutdown } from './shutdown';
 import { isAppUrl } from './navigation';
@@ -60,6 +63,7 @@ const Channel = {
   setEnabled: 'zapret:set-enabled',
   restart: 'zapret:restart',
   resetGenerated: 'zapret:reset-generated-strategy',
+  copyLog: 'zapret:copy-log',
   getSettings: 'zapret:get-settings',
   updateSettings: 'zapret:update-settings',
   state: 'zapret:state',
@@ -174,6 +178,8 @@ function createUpdateChecker(): UpdateChecker {
   });
 }
 
+/** The application journal (userData/app.log); the orchestrator and the engine write into it. */
+let appLog: AppLog | null = null;
 let browsers: BrowserProxy | undefined;
 let activeExclusions: readonly string[] = [];
 let mainWindow: BrowserWindow | null = null;
@@ -208,6 +214,8 @@ function handle<T>(channel: string, fn: (event: IpcMainInvokeEvent, ...args: unk
 
 function createOrchestrator(): ZapretOrchestrator {
   const mac = process.platform === 'darwin';
+  appLog = new AppLog(path.join(app.getPath('userData'), 'app.log'));
+  void appLog.rotate().then(() => appLog?.write(`Запуск приложения ${app.getVersion()}`));
   if (mac) {
     const helper = app.isPackaged
       ? path.join(process.resourcesPath, 'macos', 'browser-proxy')
@@ -247,6 +255,7 @@ function createOrchestrator(): ZapretOrchestrator {
       );
     },
     onState: broadcast,
+    log: (message) => appLog?.write(message),
   });
 }
 
@@ -408,6 +417,21 @@ function registerIpc(): void {
   });
   handle(Channel.restart, () => (browsers ? stopBrowsers(() => orchestrator!.restart()) : orchestrator!.restart()));
   handle(Channel.resetGenerated, () => orchestrator!.resetGeneratedStrategy());
+  handle(Channel.copyLog, async () => {
+    const log = appLog;
+    if (!log) return { lines: 0, file: null };
+    const header = logHeader({
+      version: app.getVersion(),
+      platform: process.platform,
+      osRelease: os.release(),
+      electron: process.versions.electron,
+      node: process.versions.node,
+      elevated: process.platform === 'win32' ? await isProcessElevated() : null,
+      autoSearch: (await store!.read()).settings.autoSearch,
+    });
+    clipboard.writeText(`${header}\n${log.text()}\n`);
+    return { lines: log.size, file: log.file };
+  });
   handle(Channel.getSettings, async (): Promise<UserSettings> => (await store!.read()).settings);
   handle(Channel.updateSettings, (_event, settings) => updateSettings(settings));
   handle(Channel.getUpdateState, () => updates!.getState());
