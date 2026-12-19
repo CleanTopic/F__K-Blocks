@@ -38,21 +38,31 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: ${{ startsWith(github.ref, 'refs/tags/v') && 0 || 1 }}
 
       # No engines.node in package.json and no .nvmrc, so Node 22 is used.
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           cache: npm
+
+      # A release may only be cut from a commit that is already on main.
+      - name: Check that the tag commit is on main
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -e
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "${GITHUB_SHA}" origin/main || { echo "Tag commit ${GITHUB_SHA} is not an ancestor of origin/main" >&2; exit 1; }
 
       - name: Check the release tag early
         if: startsWith(github.ref, 'refs/tags/v')
         run: node scripts/release-tag.cjs "${GITHUB_REF_NAME}"
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       # The embedded engine hashes must match provenance.json and the bundled files.
       - name: Verify engine integrity pins
@@ -80,16 +90,16 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       # electron >= 45 has no postinstall script: npm ci does not fetch the binary (it is downloaded lazily
       # on first run). Fetch it explicitly and fail early if it is still missing.
@@ -113,7 +123,7 @@ jobs:
         shell: pwsh
 
       - name: Upload release
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: fk-blocks-windows-x64
           path: release/
@@ -128,14 +138,23 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+
+      # Re-checked here, next to the only job that can publish: the tag commit must be reachable from main.
+      - name: Check that the tag commit is on main
+        run: |
+          set -e
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "${GITHUB_SHA}" origin/main || { echo "Tag commit ${GITHUB_SHA} is not an ancestor of origin/main" >&2; exit 1; }
 
       - name: Check that the tag matches package.json
         id: tag
         run: node scripts/release-tag.cjs "${GITHUB_REF_NAME}" | tee -a "$GITHUB_OUTPUT"
 
       - name: Download portable build
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: fk-blocks-windows-x64
           path: dist
