@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProbeResult } from '../shared/contracts';
-import { formatAttempt } from './attempt-log';
+import { formatAttempt, formatRemaining } from './attempt-log';
 
 const result = (overrides: Partial<ProbeResult>): ProbeResult => ({
   serviceId: 'discord',
@@ -53,5 +53,13 @@ describe('formatAttempt', () => {
     expect(line).toContain('готовность не подтверждена');
     expect(line).toContain('ошибка: Движок завершился');
     expect(line).not.toContain('аргументы');
+  });
+});
+
+describe('formatRemaining', () => {
+  it('rounds to minutes and stays silent for the last two', () => {
+    expect(formatRemaining(30_000)).toBe('');
+    expect(formatRemaining(7 * 60_000)).toBe('около 7 мин');
+    expect(formatRemaining((3 * 60 + 10) * 60_000)).toBe('около 3 ч 10 мин');
   });
 });

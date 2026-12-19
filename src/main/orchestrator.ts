@@ -7,7 +7,7 @@ import {
 } from '../engine/blockcheck';
 import type { Strategy } from '../engine/strategies';
 import type { ProbeOptions } from '../diagnostics/probes';
-import { describeProbe, formatAttempt } from './attempt-log';
+import { describeProbe, formatAttempt, formatRemaining } from './attempt-log';
 import type { ExtraProbeOutcome, ExtraProtocol } from '../diagnostics/extra-probes';
 import {
   AUTO_STRATEGY_BUDGETS,
@@ -517,16 +517,28 @@ export class ZapretOrchestrator {
             `Готовые стратегии не подошли. Автоподбор (${plan.autoSearch === 'full' ? 'полный' : 'быстрый'}): ${autoTotal} вариантов.`,
           );
           await this.logBaseline(controller.signal, plan);
+          const searchStarted = Date.now();
+          let inExtended = false;
           for (const candidate of candidates) {
             if (controller.signal.aborted) throw abortError();
             autoChecked++;
+            if (candidate.extended && !inExtended) {
+              inExtended = true;
+              this.log(
+                `Автоподбор: основные варианты закончились, дальше расширенные (полные списки blockcheck2), осталось ${autoTotal - autoChecked + 1}.`,
+              );
+            }
+            const remaining =
+              autoChecked > 5
+                ? formatRemaining(((Date.now() - searchStarted) / (autoChecked - 1)) * (autoTotal - autoChecked + 1))
+                : '';
             this.publish({
               ...this.state,
               phase: 'generating',
               enabled: false,
               strategy: candidate.name,
               progress: { current: autoChecked, total: autoTotal },
-              detail: `Готовые стратегии не подошли. Автоподбор: вариант ${autoChecked} из ${autoTotal}.`,
+              detail: `Готовые стратегии не подошли. Автоподбор: вариант ${autoChecked} из ${autoTotal}.${remaining ? ` Осталось ${remaining}.` : ''}`,
               results: [],
             });
             const launch = { name: candidate.name, args: candidate.args };

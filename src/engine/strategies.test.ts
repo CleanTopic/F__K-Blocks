@@ -178,7 +178,7 @@ describe('buildGeneratedStrategy with HTTP and QUIC chains', () => {
   });
 
   it('refuses a chain that is not a candidate of its own protocol', () => {
-    const tlsOnly = allCandidateList('tls').find((c) => c.family === 'seqovl')!;
+    const tlsOnly = allCandidateList('tls').find((c) => c.family === 'seqovl' && c.args[0].includes('sniext'))!;
     for (const extra of [
       { httpArgs: tlsOnly.args },
       { httpArgs: ['--lua-desync=exec:cmd=calc'] },

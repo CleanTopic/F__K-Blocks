@@ -12,10 +12,19 @@
  * (need_* flags) is implicit in that order.
  *
  * Two modes share one ordering: `fast` is the subset flagged `fast` (about forty candidates per protocol), `full`
- * is the same prefix followed by everything else.
+ * is the same prefix followed by the rest of the core (the value subsets of params.ts) and then by the extended
+ * candidates, which come from the complete blockcheck2 value lists.
  */
 import { AUTO_STRATEGY_MAX_CANDIDATES } from '../../shared/config';
 import {
+  ALL_AUTOTTL_DELTAS,
+  ALL_FAKED_SPLITS,
+  ALL_FOOLINGS,
+  ALL_SEQOVL_DISORDER_PAIRS,
+  ALL_SEQOVL_SPLITS,
+  ALL_TCPSEG_REPEATS,
+  ALL_TLS_SPLITS,
+  ALL_TTLS,
   AUTOTTL_DELTAS,
   AUTOTTL_RANGE,
   BLOB_FAKE_HTTP,
@@ -33,8 +42,11 @@ import {
   FIXED_TTLS,
   HOSTFAKE_DISORDER,
   HOSTFAKE_MIDHOST,
+  HOSTFAKE_VARIANTS,
   HTTP_BASIC,
   HTTP_FAKED_SPLIT,
+  HTTP_SEQOVL_DISORDER_PAIRS,
+  HTTP_SEQOVL_SPLITS,
   HTTP_SPLIT_POSITIONS,
   HTTP_TCPSEG_POSITIONS,
   OOB_URGENT_POINTERS,
@@ -51,7 +63,10 @@ import {
 export type CandidateProtocol = 'tls' | 'http' | 'quic';
 export const CANDIDATE_PROTOCOLS: readonly CandidateProtocol[] = ['tls', 'http', 'quic'];
 
-/** `fast`: about forty candidates per protocol, tried first; `full`: all of them (the fast ones come first). */
+/**
+ * `fast`: about forty candidates per protocol, tried first; `full`: everything blockcheck2 tests that can work with a
+ * hostlist: the fast ones, then the rest of the core, then the extended candidates (the complete value lists).
+ */
 export type SearchMode = 'fast' | 'full';
 export const SEARCH_MODES: readonly SearchMode[] = ['fast', 'full'];
 
@@ -85,9 +100,11 @@ export interface AutoCandidate {
   args: string[];
   /** Part of the quick mode. */
   fast: boolean;
+  /** Only in the full mode and after the whole core: a value or combination outside the core subsets. */
+  extended: boolean;
 }
 
-type Draft = Omit<AutoCandidate, 'id' | 'protocol'>;
+type Draft = Omit<AutoCandidate, 'id' | 'protocol' | 'extended'>;
 
 /** One way to make a fake packet die before the server: a fixed TTL, a fooling option or an automatic TTL. */
 interface Slot {
@@ -511,6 +528,247 @@ function* allQuic(): Generator<Draft> {
   }
 }
 
+// ------------------------------------------------------------------------------------------- extended
+
+/** Every TTL, fooling and automatic TTL delta of blockcheck2, in its order. Nothing is fast: those are in the core. */
+const fullSlots = (): Slot[] => [
+  ...ALL_TTLS.map((ttl) => ({ param: `ip_ttl=${ttl}:ip6_ttl=${ttl}`, label: `TTL ${ttl}`, fast: false })),
+  ...ALL_FOOLINGS.map((fooling) => ({ param: fooling, label: fooling, fast: false })),
+  ...ALL_AUTOTTL_DELTAS.map((delta) => ({
+    param: `ip_autottl=-${delta},${AUTOTTL_RANGE}:ip6_autottl=-${delta},${AUTOTTL_RANGE}`,
+    label: `автоTTL −${delta}`,
+    fast: false,
+  })),
+];
+
+/** A position in a name: the long list of positions would not fit. */
+const posLabel = (pos: string): string => (pos.length > 16 ? 'список позиций' : pos);
+
+interface Form {
+  label: string;
+  args: string[];
+}
+
+/** 25-fake.sh, 50, 55: the five forms of the fake ClientHello (the same fooling in all of them). */
+const tlsFakeForms = (param: string): Form[] => [
+  { label: 'вид 1', args: [desync(`fake:blob=${BLOB_FAKE_TLS}:${param}:${repeats}`)] },
+  { label: 'вид 2, нулевой', args: [desync(`fake:blob=${BLOB_ZERO}:${param}:${repeats}`)] },
+  {
+    label: 'вид 3, нулевой и подмена',
+    args: [
+      desync(`fake:blob=${BLOB_ZERO}:${param}:${repeats}`),
+      desync(`fake:blob=${BLOB_FAKE_TLS}:${param}:tls_mod=rnd,dupsid:${repeats}`),
+    ],
+  },
+  { label: 'вид 4, multisplit', args: [desync(`multisplit:blob=${BLOB_FAKE_TLS}:${param}:pos=2:nodrop:${repeats}`)] },
+  {
+    label: 'вид 5, padencap',
+    args: [desync(`fake:blob=${BLOB_FAKE_TLS}:${param}:tls_mod=rnd,dupsid,padencap:${repeats}`)],
+  },
+];
+
+/** The fake HTTP request and the zero blob (25-fake.sh, HTTP path). */
+const httpFakeForms = (param: string): Form[] => [
+  { label: 'HTTP-фейк', args: [desync(`fake:blob=${BLOB_FAKE_HTTP}:${param}:${repeats}`)] },
+  { label: 'нулевой', args: [desync(`fake:blob=${BLOB_ZERO}:${param}:${repeats}`)] },
+];
+
+/** 35-hostfake.sh: `hostfakesplit` with and without `disorder_after`, with the optional `nofake` and `midhost` parts. */
+const hostfakeSpecs = (param: string): Array<{ label: string; spec: string }> =>
+  ['', `${HOSTFAKE_DISORDER}:`].flatMap((disorder) =>
+    HOSTFAKE_VARIANTS.map((variant) => ({
+      label: `${disorder ? 'disorder_after ' : ''}${variant.replace(/:$/, '').replace(`midhost=${HOSTFAKE_MIDHOST}`, 'midhost').replace(':', '+') || 'простой'}`,
+      spec: `hostfakesplit:${disorder}${variant}${param}:${repeats}`,
+    })),
+  );
+
+function* extendedTls(): Generator<Draft> {
+  const slots = fullSlots();
+  const none = { fast: false } as const;
+  for (const func of ['multisplit', 'multidisorder'])
+    for (const pos of ALL_TLS_SPLITS)
+      yield {
+        family: 'split',
+        name: `${func}, позиция ${posLabel(pos)}`,
+        args: [desync(`${func}:pos=${pos}`)],
+        ...none,
+      };
+  for (const slot of slots)
+    for (const form of tlsFakeForms(slot.param))
+      yield { family: 'fake', name: `fake (${form.label}), ${slot.label}`, args: form.args, ...none };
+  for (const func of ['fakedsplit', 'fakeddisorder'])
+    for (const slot of slots)
+      for (const pos of ALL_FAKED_SPLITS)
+        yield {
+          family: 'faked',
+          name: `${func} ${posLabel(pos)}, ${slot.label}`,
+          args: [desync(`${func}:pos=${pos}:${slot.param}:${repeats}`)],
+          ...none,
+        };
+  for (const slot of slots)
+    for (const { label, spec } of hostfakeSpecs(slot.param))
+      yield { family: 'hostfake', name: `hostfakesplit ${label}, ${slot.label}`, args: [desync(spec)], ...none };
+  for (const func of ['multisplit', 'multidisorder'])
+    for (const slot of slots)
+      for (const pos of ALL_FAKED_SPLITS)
+        for (const form of tlsFakeForms(slot.param))
+          yield {
+            family: 'fake-split',
+            name: `fake (${form.label}) + ${func} ${posLabel(pos)}, ${slot.label}`,
+            args: [...form.args, desync(`${func}:pos=${pos}`)],
+            ...none,
+          };
+  yield* seqovlExtended(ALL_SEQOVL_SPLITS, ALL_SEQOVL_DISORDER_PAIRS, BLOB_FAKE_TLS);
+  for (const count of ALL_TCPSEG_REPEATS)
+    for (const pos of ['0,1', '0,midsld'])
+      yield {
+        family: 'tcpseg',
+        name: `Начало пакета ×${count}, ${pos}`,
+        args: [desync(`tcpseg:pos=${pos}:ip_id=rnd:repeats=${count}`)],
+        ...none,
+      };
+  for (const func of ['fakedsplit', 'fakeddisorder'])
+    for (const slot of slots)
+      for (const pos of ALL_FAKED_SPLITS)
+        for (const form of tlsFakeForms(slot.param))
+          yield {
+            family: 'fake-faked',
+            name: `fake (${form.label}) + ${func} ${posLabel(pos)}, ${slot.label}`,
+            args: [...form.args, desync(`${func}:pos=${pos}:${slot.param}`)],
+            ...none,
+          };
+  for (const slot of slots)
+    for (const { label, spec } of hostfakeSpecs(slot.param))
+      yield {
+        family: 'fake-hostfake',
+        name: `fake + hostfakesplit ${label}, ${slot.label}`,
+        args: [desync(`fake:blob=${BLOB_FAKE_TLS}:${slot.param}:${repeats}`), desync(spec)],
+        ...none,
+      };
+}
+
+/** 23-seqovl.sh without the pattern modifications that need Lua code: the `tcpseg`, `multisplit` and `multidisorder` forms. */
+function* seqovlExtended(
+  splits: readonly string[],
+  pairs: ReadonlyArray<readonly [string, string]>,
+  blob: string,
+): Generator<Draft> {
+  const none = { fast: false } as const;
+  const pattern = `seqovl=#${blob}:seqovl_pattern=${blob}`;
+  yield {
+    family: 'seqovl',
+    name: 'tcpseg + seqovl',
+    args: [desync('tcpseg:pos=0,-1:seqovl=1'), desync('drop')],
+    ...none,
+  };
+  yield {
+    family: 'seqovl',
+    name: 'tcpseg + seqovl с образцом',
+    args: [desync(`tcpseg:pos=0,-1:${pattern}`), desync('drop')],
+    ...none,
+  };
+  for (const pos of splits) {
+    yield {
+      family: 'seqovl',
+      name: `multisplit + seqovl, позиция ${pos}`,
+      args: [desync(`multisplit:pos=${pos}:seqovl=1`)],
+      ...none,
+    };
+    yield {
+      family: 'seqovl',
+      name: `multisplit + seqovl с образцом, позиция ${pos}`,
+      args: [desync(`multisplit:pos=${pos}:${pattern}`)],
+      ...none,
+    };
+  }
+  for (const [first, second] of pairs) {
+    yield {
+      family: 'seqovl',
+      name: `multidisorder + seqovl, позиция ${second}`,
+      args: [desync(`multidisorder:pos=${second}:seqovl=${first}`)],
+      ...none,
+    };
+    yield {
+      family: 'seqovl',
+      name: `multidisorder + seqovl с образцом, позиция ${second}`,
+      args: [desync(`multidisorder:pos=${second}:seqovl=${first}:seqovl_pattern=${blob}`)],
+      ...none,
+    };
+  }
+}
+
+function* extendedHttp(): Generator<Draft> {
+  const slots = fullSlots();
+  const none = { fast: false } as const;
+  for (const slot of slots)
+    for (const form of httpFakeForms(slot.param))
+      yield { family: 'fake', name: `HTTP: fake (${form.label}), ${slot.label}`, args: form.args, ...none };
+  for (const func of ['fakedsplit', 'fakeddisorder'])
+    for (const slot of slots)
+      for (const pos of HTTP_SPLIT_POSITIONS)
+        yield {
+          family: 'faked',
+          name: `HTTP: ${func} ${pos}, ${slot.label}`,
+          args: [desync(`${func}:pos=${pos}:${slot.param}:${repeats}`)],
+          ...none,
+        };
+  for (const slot of slots)
+    for (const { label, spec } of hostfakeSpecs(slot.param))
+      yield { family: 'hostfake', name: `HTTP: hostfakesplit ${label}, ${slot.label}`, args: [desync(spec)], ...none };
+  for (const func of ['multisplit', 'multidisorder'])
+    for (const slot of slots)
+      for (const pos of HTTP_SPLIT_POSITIONS)
+        for (const form of httpFakeForms(slot.param))
+          yield {
+            family: 'fake-split',
+            name: `HTTP: fake (${form.label}) + ${func} ${pos}, ${slot.label}`,
+            args: [...form.args, desync(`${func}:pos=${pos}`)],
+            ...none,
+          };
+  yield* seqovlExtended(HTTP_SEQOVL_SPLITS, HTTP_SEQOVL_DISORDER_PAIRS, BLOB_FAKE_HTTP);
+  for (const count of ALL_TCPSEG_REPEATS)
+    for (const pos of HTTP_TCPSEG_POSITIONS)
+      yield {
+        family: 'tcpseg',
+        name: `HTTP: начало пакета ×${count}, ${pos}`,
+        args: [desync(`tcpseg:pos=${pos}:ip_id=rnd:repeats=${count}`)],
+        ...none,
+      };
+  for (const func of ['fakedsplit', 'fakeddisorder'])
+    for (const slot of slots)
+      for (const pos of HTTP_SPLIT_POSITIONS)
+        for (const form of httpFakeForms(slot.param))
+          yield {
+            family: 'fake-faked',
+            name: `HTTP: fake (${form.label}) + ${func} ${pos}, ${slot.label}`,
+            args: [...form.args, desync(`${func}:pos=${pos}:${slot.param}:${repeats}`)],
+            ...none,
+          };
+  for (const slot of slots)
+    for (const { label, spec } of hostfakeSpecs(slot.param))
+      yield {
+        family: 'fake-hostfake',
+        name: `HTTP: fake + hostfakesplit ${label}, ${slot.label}`,
+        args: [desync(`fake:blob=${BLOB_FAKE_HTTP}:${slot.param}:${repeats}`), desync(spec)],
+        ...none,
+      };
+  for (const urp of OOB_URGENT_POINTERS)
+    yield {
+      family: 'oob',
+      name: `HTTP: срочные данные (OOB), urp ${urp}`,
+      args: ['--in-range=-s1', desync(`oob:urp=${urp}`)],
+      ...none,
+    };
+}
+
+const EXTENDED: Record<CandidateProtocol, () => Generator<Draft>> = {
+  tls: extendedTls,
+  http: extendedHttp,
+  quic: function* () {
+    // 90-quic.sh is already complete in the core (the IPv6-only header variants need an IPv6 test).
+  },
+};
+
 const SOURCES: Record<CandidateProtocol, () => Generator<Draft>> = { tls: allTls, http: allHttp, quic: allQuic };
 
 export interface GenerateOptions {
@@ -528,14 +786,27 @@ export interface GenerateOptions {
 function ordered(protocol: CandidateProtocol, mode: SearchMode): AutoCandidate[] {
   const seen = new Set<string>();
   const all: AutoCandidate[] = [];
-  for (const draft of SOURCES[protocol]()) {
-    const id = candidateId(draft.args, protocol);
-    if (seen.has(id)) continue;
-    seen.add(id);
-    all.push({ id, protocol, ...draft });
+  // The core first: a candidate the extended lists repeat keeps its core place, flags and name.
+  for (const [source, extended] of [
+    [SOURCES[protocol], false],
+    [mode === 'full' ? EXTENDED[protocol] : null, true],
+  ] as const) {
+    if (!source) continue;
+    for (const draft of source()) {
+      const id = candidateId(draft.args, protocol);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      all.push({ id, protocol, ...draft, extended });
+    }
   }
   const fast = all.filter((candidate) => candidate.fast);
-  return mode === 'fast' ? fast : [...fast, ...all.filter((candidate) => !candidate.fast)];
+  if (mode === 'fast') return fast;
+  const rest = all.filter((candidate) => !candidate.fast);
+  return [
+    ...fast,
+    ...rest.filter((candidate) => !candidate.extended),
+    ...rest.filter((candidate) => candidate.extended),
+  ];
 }
 
 /** Candidates in search order. Deterministic: the same call always returns the same list. */

@@ -46,3 +46,11 @@ export function formatAttempt(summary: AttemptSummary): string {
   ];
   return parts.filter(Boolean).join(' | ');
 }
+
+/** "около 3 ч 10 мин", "около 7 мин"; empty when under two minutes (no estimate worth showing). */
+export function formatRemaining(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 2) return '';
+  const hours = Math.floor(minutes / 60);
+  return `около ${hours ? `${hours} ч ${minutes % 60} мин` : `${minutes} мин`}`;
+}
