@@ -587,7 +587,15 @@ export class ZapretOrchestrator {
   private disable(persist: boolean): Promise<ZapretState> {
     if (this.action) {
       this.controller?.abort();
-      return this.action.then(async () => this.finishDisable(persist));
+      return this.action.then(async () => {
+        // The user may have switched protection back on while the aborted selection was winding down:
+        // stop without saving "off" and start again, like restart() does.
+        if (persist && this.wantEnabled && !this.closed && !this.shuttingDown) {
+          await this.finishDisable(false);
+          return this.wantEnabled ? this.enable() : this.finishDisable(true);
+        }
+        return this.finishDisable(persist);
+      });
     }
     return this.finishDisable(persist);
   }

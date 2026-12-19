@@ -413,6 +413,37 @@ describe('ZapretOrchestrator — selection timeout and cancellation', () => {
     expect(h.phases()).not.toContain('error');
   });
 
+  it('turning protection off and quickly on again during selection ends enabled and persisted', async () => {
+    const h = harness();
+    let attempts = 0;
+    h.deps.probe.mockImplementation((signal) => (attempts++ === 0 ? hangingProbe(signal) : Promise.resolve(probeOk())));
+    const first = h.orchestrator.setEnabled(true);
+    await flush();
+    expect(h.orchestrator.getState().phase).toBe('testing');
+
+    const disabling = h.orchestrator.setEnabled(false);
+    const enabling = h.orchestrator.setEnabled(true);
+    await Promise.all([first, disabling, enabling]);
+    await flush();
+    expect(h.orchestrator.getState()).toMatchObject({ phase: 'on', enabled: true });
+    expect(h.engine.isRunning()).toBe(true);
+    expect(h.prefs().enabled).toBe(true);
+    expect(h.deps.writePreferences.mock.calls.some(([value]) => value.enabled === false)).toBe(false);
+  });
+
+  it('keeps off when the last request during selection was to disable', async () => {
+    const h = harness();
+    h.deps.probe.mockImplementation((signal) => hangingProbe(signal));
+    const first = h.orchestrator.setEnabled(true);
+    await flush();
+    const settled = Promise.all([first, h.orchestrator.setEnabled(false), h.orchestrator.setEnabled(true)]);
+    const last = h.orchestrator.setEnabled(false);
+    await Promise.all([settled, last]);
+    await flush();
+    expect(h.orchestrator.getState()).toMatchObject({ phase: 'off', enabled: false });
+    expect(h.prefs().enabled).toBe(false);
+  });
+
   it('aborts a selection stuck inside engine.start', async () => {
     const h = harness();
     h.engine.startImpl = (_id, signal) =>
