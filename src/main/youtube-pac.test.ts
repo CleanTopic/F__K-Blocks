@@ -34,6 +34,16 @@ describe('YouTube PAC', () => {
       expect(find(url, host)).toBe('DIRECT');
   });
 
+  it('uses a custom SOCKS port for tests and rejects ports that could not be a local proxy', () => {
+    const find = vm.runInNewContext(`${buildYoutubePac([], 19877)}; FindProxyForURL`, {
+      dnsDomainIs: (host: string, suffix: string) => host.endsWith(suffix),
+    }) as (url: string, host: string) => string;
+    expect(find('https://rr1---sn-a.googlevideo.com/', 'rr1---sn-a.googlevideo.com')).toBe(
+      'SOCKS5 127.0.0.1:19877; SOCKS 127.0.0.1:19877; DIRECT',
+    );
+    for (const port of [0, 80, 65536, 1.5, Number.NaN]) expect(() => buildYoutubePac([], port)).toThrow();
+  });
+
   it('rejects invalid exclusions instead of interpolating them into PAC source', () => {
     expect(() => buildYoutubePac(['example.com; return "SOCKS evil"'])).toThrow();
   });

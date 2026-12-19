@@ -9,6 +9,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, it } from 'vitest';
 import { writeHostlists } from '../engine/hostlists';
 import { MAC_PROXY_PORT, macStrategies } from '../engine/macos';
+
+// Tests may use a different port (FKB_PROXY_PORT) so they never collide with a running app.
+const proxyPort = Number(process.env.FKB_PROXY_PORT ?? MAC_PROXY_PORT);
 import { createMacEngineProcess } from './engine-process';
 import { startYoutubePac, YOUTUBE_DOMAINS } from './youtube-pac';
 
@@ -104,14 +107,14 @@ async function checkPlayback(profile: string, pacUrl: string, video: string) {
         ].join('\n'),
       );
     const child = webkit
-      ? spawn(path.resolve('out/macos/video-webkit'), [url, String(MAC_PROXY_PORT), ...YOUTUBE_DOMAINS], {
+      ? spawn(path.resolve('out/macos/video-webkit'), [url, String(proxyPort), ...YOUTUBE_DOMAINS], {
           stdio: 'ignore',
         })
       : chromium
         ? spawn(
             path.resolve('node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'),
             [path.resolve('scripts/video-chromium.cjs'), profile, url],
-            { stdio: ['ignore', 'inherit', 'ignore'] },
+            { stdio: ['ignore', 'inherit', 'inherit'] },
           )
         : spawn(
             '/Applications/Firefox.app/Contents/MacOS/firefox',
@@ -161,10 +164,10 @@ it.skipIf(!enabled)(
         quicDomains: [...YOUTUBE_DOMAINS],
         excludeDomains: [],
       });
-      const engine = createMacEngineProcess(path.resolve('resources/macos'), () => hosts);
+      const engine = createMacEngineProcess(path.resolve('resources/macos'), () => hosts, proxyPort);
       try {
         await engine.start(strategy, new AbortController().signal);
-        const pac = await startYoutubePac([]);
+        const pac = await startYoutubePac([], proxyPort);
         try {
           console.log('Profile', strategy);
           await checkPlayback(await mkdtemp(path.join(root, 'profile-')), pac.url, video);

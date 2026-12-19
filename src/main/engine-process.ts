@@ -283,9 +283,14 @@ async function waitForPort(port: number, signal: AbortSignal, ownsChild: () => b
   throw new Error('Локальный SOCKS5-прокси не запустился.');
 }
 
-export function createMacEngineProcess(root: string, hostlists: () => HostlistFiles): EngineProcess {
+export function createMacEngineProcess(
+  root: string,
+  hostlists: () => HostlistFiles,
+  macProxyPort?: number,
+): EngineProcess {
   return createEngineProcessWith(root, [], defaultSpawn, {
     macos: true,
     hostlists,
+    macProxyPort,
   });
 }
