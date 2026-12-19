@@ -12,6 +12,8 @@ $appOut = Join-Path $root 'out'
 $zapret = Join-Path $root 'resources\zapret2'
 $vpnEngines = Join-Path $root 'resources\vpn'
 $vpnNotices = Join-Path $root 'build\third-party-vpn.txt'
+$licenseFile = Join-Path $root 'LICENSE'
+$thirdPartyNotices = Join-Path $root 'THIRD_PARTY_NOTICES.md'
 $icon = Join-Path $root 'build\icon.ico'
 $brandIcon = Join-Path $root 'scripts\brand-windows.ps1'
 $brandVersion = Join-Path $root 'scripts\brand-version.ps1'
@@ -22,7 +24,7 @@ $readmeSource = Join-Path $root 'build\readme-ru.txt'
 $readmeName = (-join ([char[]](0x41F, 0x420, 0x41E, 0x427, 0x422, 0x418))) + '.txt'
 
 # Validate the complete input set before creating or replacing any release files.
-foreach ($required in @((Join-Path $electron 'electron.exe'), (Join-Path $appOut 'main\index.js'), (Join-Path $appOut 'preload\index.cjs'), (Join-Path $appOut 'renderer\index.html'), $zapret, (Join-Path $zapret 'winws2.exe'), (Join-Path $zapret 'LICENSE.txt'), (Join-Path $zapret 'LICENSE-WINDIVERT.txt'), (Join-Path $zapret 'LICENSE-LUAJIT.txt'), (Join-Path $zapret 'THIRD_PARTY_NOTICES.txt'), (Join-Path $zapret 'provenance.json'), (Join-Path $fontDir 'Onest.ttf'), (Join-Path $fontDir 'OFL.txt'), $icon, $readmeSource, $brandIcon, $brandVersion, $adminManifest)) {
+foreach ($required in @((Join-Path $electron 'electron.exe'), (Join-Path $appOut 'main\index.js'), (Join-Path $appOut 'preload\index.cjs'), (Join-Path $appOut 'renderer\index.html'), $zapret, (Join-Path $zapret 'winws2.exe'), (Join-Path $zapret 'LICENSE.txt'), (Join-Path $zapret 'LICENSE-WINDIVERT.txt'), (Join-Path $zapret 'LICENSE-LUAJIT.txt'), (Join-Path $zapret 'THIRD_PARTY_NOTICES.txt'), (Join-Path $zapret 'provenance.json'), (Join-Path $fontDir 'Onest.ttf'), (Join-Path $fontDir 'OFL.txt'), $icon, $readmeSource, $licenseFile, $thirdPartyNotices, $brandIcon, $brandVersion, $adminManifest)) {
     if (-not (Test-Path -LiteralPath $required)) { throw "Required packaging input is missing: $required" }
 }
 if (Test-Path -LiteralPath $destination) { throw "Release destination already exists; refusing to overwrite: $destination" }
@@ -64,6 +66,8 @@ try {
     Copy-Item -LiteralPath $fontDir -Destination (Join-Path $appResources 'fonts') -Recurse
     Copy-Item -LiteralPath $icon -Destination (Join-Path $appResources 'icon.ico')
     Copy-Item -LiteralPath $readmeSource -Destination (Join-Path $destination $readmeName)
+    Copy-Item -LiteralPath $licenseFile -Destination (Join-Path $destination 'LICENSE')
+    Copy-Item -LiteralPath $thirdPartyNotices -Destination (Join-Path $destination 'THIRD_PARTY_NOTICES.md')
     $appPackage = [ordered]@{ name='f-k-blocks'; productName='F__K Blocks'; version=$version; type='module'; main='out/main/index.js' }
     $appPackage | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $appRoot 'package.json') -Encoding UTF8
     $exe = Join-Path $destination 'F__K Blocks.exe'

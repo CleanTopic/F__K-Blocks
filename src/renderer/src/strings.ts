@@ -22,6 +22,12 @@ export const strings = {
     navStatus: 'Состояние',
     navServices: 'Сервисы и исключения',
     navVpn: 'VPN',
+    donateTitle: 'Поддержать проект',
+    donateBoosty: 'Boosty',
+    donateAlerts: 'DonationAlerts',
+    donateOpenBoosty: 'Поддержать проект на Boosty (откроется в браузере)',
+    donateOpenAlerts: 'Поддержать проект на DonationAlerts (откроется в браузере)',
+    about: 'GPL-3.0-or-later · © 2026 CleanTopic',
   },
 
   /** Page titles (`<h1>`, visible to screen readers only: the sidebar already shows where the user is). */
