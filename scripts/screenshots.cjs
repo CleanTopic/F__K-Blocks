@@ -73,6 +73,7 @@ const settings = {
   ],
   exclusions: ['sberbank.ru', 'gosuslugi.ru', 'nalog.gov.ru'],
   checkUpdates: true,
+  autoSearch: 'fast',
 };
 // A made-up newer release for the update banner picture.
 const release = {
@@ -134,9 +135,9 @@ const shots = [
     state: {
       ...base,
       phase: 'generating',
-      detail: 'Готовые стратегии не подошли. Автоподбор: вариант 14 из 111.',
+      detail: 'Готовые стратегии не подошли. Автоподбор: вариант 14 из 46.',
       strategy: 'fake, TTL 4',
-      progress: { current: 14, total: 111 },
+      progress: { current: 14, total: 46 },
       results: [],
     },
   },

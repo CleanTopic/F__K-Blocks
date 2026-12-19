@@ -267,9 +267,11 @@ export function App() {
                     {!macPort && (
                       <GeneratedStrategySection
                         strategy={state.generatedStrategy}
+                        settings={loaded}
                         busy={resetBusy}
                         error={resetError}
                         onReset={() => void resetGenerated()}
+                        save={settingsHandle.save}
                       />
                     )}
                     <UpdatesSection

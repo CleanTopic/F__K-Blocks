@@ -88,6 +88,12 @@ export const strings = {
     foundLabel: 'Найдена',
     versionLabel: 'Версия zapret2',
     argsLabel: 'Параметры',
+    httpArgsLabel: 'Параметры HTTP',
+    quicArgsLabel: 'Параметры QUIC',
+    fullLabel: 'Полный перебор',
+    fullAria: 'Полный перебор вариантов при автоподборе',
+    fullHint:
+      'Выключено: быстрый подбор, около 45 самых результативных вариантов (3–5 минут). Включено: все варианты, до 25 минут. Действует при следующем автоподборе.',
     reset: 'Сбросить',
     resetAria: (name: string) => `Сбросить найденную стратегию ${name}`,
     resetting: 'Сбрасываем…',

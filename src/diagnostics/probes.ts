@@ -272,11 +272,16 @@ export async function runServiceProbes(
 }
 
 /** Uses only the planned targets and system networking, without shell scripts or downloaded code. */
-export function probeServices(signal: AbortSignal, plan: ProbePlan = DEFAULT_PROBE_PLAN): Promise<ProbeReport> {
+export function probeServices(
+  signal: AbortSignal,
+  plan: ProbePlan = DEFAULT_PROBE_PLAN,
+  mode: 'full' | 'web' = 'full',
+): Promise<ProbeReport> {
   return runServiceProbes(
     signal,
     (job, abortSignal) => (job.protocol === 'ping' ? pingProbe(job, abortSignal) : httpProbe(job, abortSignal)),
     networkAdapterPresent,
     plan,
+    mode,
   );
 }

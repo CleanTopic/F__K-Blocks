@@ -7,7 +7,7 @@ import {
   YOUTUBE_DOMAIN_LIST,
   type ProbeTarget,
 } from './config';
-import type { CustomService, UserSettings } from './contracts';
+import type { AutoSearchMode, CustomService, UserSettings } from './contracts';
 import { normalizeProbeUrl } from './domains';
 
 export interface CheckedService {
@@ -27,6 +27,8 @@ export interface ServicePlan {
   quicDomains: string[];
   /** Domains the engine must leave alone. */
   excludeDomains: string[];
+  /** How thorough the automatic search is. */
+  autoSearch: AutoSearchMode;
 }
 
 const unique = (values: Iterable<string>): string[] => [...new Set(values)];
@@ -77,5 +79,6 @@ export function buildServicePlan(settings: UserSettings): ServicePlan {
     tlsDomains: unique([...YOUTUBE_DOMAIN_LIST, ...DISCORD_DOMAIN_LIST, ...customDomains]),
     quicDomains: unique([...YOUTUBE_DOMAIN_LIST, ...customDomains]),
     excludeDomains: unique(settings.exclusions),
+    autoSearch: settings.autoSearch,
   };
 }

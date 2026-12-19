@@ -43,6 +43,10 @@ export interface GeneratedStrategy {
   name: string;
   /** Desync arguments of the TLS profile (an allowlisted candidate of src/engine/blockcheck). */
   args: string[];
+  /** Desync arguments of the HTTP profile (port 80), when the search had to change it; otherwise absent or null. */
+  httpArgs?: string[] | null;
+  /** Desync arguments of the QUIC profile, when the search had to change it; otherwise absent or null. */
+  quicArgs?: string[] | null;
   /** ISO 8601 date of the search that found it. */
   createdAt: string;
   /** zapret2 version it was found with, e.g. "v1.0.4". */
@@ -92,6 +96,9 @@ export interface ZapretState {
 
 export type BuiltinServiceId = 'discord' | 'youtube';
 
+/** How thorough the automatic strategy search is (src/engine/blockcheck: SearchMode). */
+export type AutoSearchMode = 'fast' | 'full';
+
 /** A service added by the user: its domains are both probed and bypassed. */
 export interface CustomService {
   id: string;
@@ -113,6 +120,8 @@ export interface UserSettings {
   exclusions: string[];
   /** Ask api.github.com once a day (shortly after start) whether a newer release exists. */
   checkUpdates: boolean;
+  /** Automatic search: `fast` tries the most promising variants (a few minutes), `full` tries all of them. */
+  autoSearch: AutoSearchMode;
 }
 
 export interface SettingsIssue {
