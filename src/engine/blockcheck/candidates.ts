@@ -15,6 +15,7 @@
  * is the same prefix followed by the rest of the core (the value subsets of params.ts) and then by the extended
  * candidates, which come from the complete blockcheck2 value lists.
  */
+import { BLOB_GOOGLE_QUIC, BLOB_GOOGLE_TLS } from '../blobs';
 import { AUTO_STRATEGY_MAX_CANDIDATES } from '../../shared/config';
 import {
   ALL_AUTOTTL_DELTAS,
@@ -585,6 +586,15 @@ const hostfakeSpecs = (param: string): Array<{ label: string; spec: string }> =>
 function* extendedTls(): Generator<Draft> {
   const slots = fullSlots();
   const none = { fast: false } as const;
+  // The real Google ClientHello of the zapret2 release (the 681-byte payload Flowseal's general.bat uses) as a pattern and as a fake.
+  yield* seqovlExtended(ALL_SEQOVL_SPLITS, ALL_SEQOVL_DISORDER_PAIRS, BLOB_GOOGLE_TLS, ' (ClientHello Google)');
+  for (const slot of slots)
+    yield {
+      family: 'fake',
+      name: `fake (ClientHello Google), ${slot.label}`,
+      args: [desync(`fake:blob=${BLOB_GOOGLE_TLS}:${slot.param}:${repeats}`)],
+      ...none,
+    };
   for (const func of ['multisplit', 'multidisorder'])
     for (const pos of ALL_TLS_SPLITS)
       yield {
@@ -652,6 +662,7 @@ function* seqovlExtended(
   splits: readonly string[],
   pairs: ReadonlyArray<readonly [string, string]>,
   blob: string,
+  suffix = '',
 ): Generator<Draft> {
   const none = { fast: false } as const;
   const pattern = `seqovl=#${blob}:seqovl_pattern=${blob}`;
@@ -663,7 +674,7 @@ function* seqovlExtended(
   };
   yield {
     family: 'seqovl',
-    name: 'tcpseg + seqovl с образцом',
+    name: `tcpseg + seqovl с образцом${suffix}`,
     args: [desync(`tcpseg:pos=0,-1:${pattern}`), desync('drop')],
     ...none,
   };
@@ -676,7 +687,7 @@ function* seqovlExtended(
     };
     yield {
       family: 'seqovl',
-      name: `multisplit + seqovl с образцом, позиция ${pos}`,
+      name: `multisplit + seqovl с образцом${suffix}, позиция ${pos}`,
       args: [desync(`multisplit:pos=${pos}:${pattern}`)],
       ...none,
     };
@@ -690,7 +701,7 @@ function* seqovlExtended(
     };
     yield {
       family: 'seqovl',
-      name: `multidisorder + seqovl с образцом, позиция ${second}`,
+      name: `multidisorder + seqovl с образцом${suffix}, позиция ${second}`,
       args: [desync(`multidisorder:pos=${second}:seqovl=${first}:seqovl_pattern=${blob}`)],
       ...none,
     };
@@ -765,7 +776,15 @@ const EXTENDED: Record<CandidateProtocol, () => Generator<Draft>> = {
   tls: extendedTls,
   http: extendedHttp,
   quic: function* () {
-    // 90-quic.sh is already complete in the core (the IPv6-only header variants need an IPv6 test).
+    // 90-quic.sh is already complete in the core (the IPv6-only header variants need an IPv6 test);
+    // the extra candidates use the real Google QUIC Initial of the zapret2 release instead of fake_default_quic.
+    for (const count of QUIC_FAKE_REPEATS)
+      yield {
+        family: 'quic-fake',
+        name: `QUIC: fake (Initial Google) ×${count}`,
+        args: [desync(`fake:blob=${BLOB_GOOGLE_QUIC}:repeats=${count}`)],
+        fast: false,
+      };
   },
 };
 

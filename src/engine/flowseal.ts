@@ -4,13 +4,15 @@
  * the zapret2 scripts it builds on are MIT, Copyright (c) 2016-2026 bol-van (see THIRD_PARTY_NOTICES.md).
  *
  * Flowseal 2.x runs the same engine as this app (winws2 with Lua desync), so the techniques carry over directly.
- * The one deliberate difference: Flowseal loads fake payloads from its own `.bin` files (a real Google or 4pda
- * ClientHello, a real Google QUIC Initial). This app does not ship them, so every such blob is replaced by the
- * built-in `fake_default_tls` / `fake_default_quic`, and a numeric `seqovl` by the length of that blob.
- * Variants that need a Flowseal-only blob (stun*.bin, ACTIVE_*_UDP.bin) or `syndata` are not ported.
+ * Fake payloads: Flowseal loads its own `.bin` files; this app uses the same-content files of the official zapret2
+ * v1.0.4 release instead (`tls_clienthello_www_google_com.bin` is the 681-byte `tls_google`, see blobs.ts).
+ * Flowseal's 4pda/sferum/sochi and its Discord UDP blobs have no counterpart in that release and are not ported
+ * (voice uses the release's `stun.bin`). `syndata` is not ported: it needs the experimental `--ipcache-hostname`.
  * The ALT variants are ported at the level of technique (the same fooling parameters, split positions and
  * overlaps), not byte for byte, and have not been run on Windows. The mapping is in docs/auto-strategy.md.
  */
+
+import { BLOB_GOOGLE_TLS } from './blobs';
 
 export interface FlowsealVariant {
   id: string;
@@ -21,7 +23,7 @@ export interface FlowsealVariant {
   quicRepeats: number;
 }
 
-const FAKE_TLS = 'fake_default_tls';
+const FAKE_TLS = BLOB_GOOGLE_TLS;
 const overlap = `seqovl=#${FAKE_TLS}:seqovl_pattern=${FAKE_TLS}`;
 const fake = (params: string) => `--lua-desync=fake:blob=${FAKE_TLS}:${params}`;
 const desync = (chain: string) => `--lua-desync=${chain}`;

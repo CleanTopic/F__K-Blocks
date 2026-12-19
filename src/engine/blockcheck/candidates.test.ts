@@ -36,9 +36,9 @@ describe('generateCandidates', () => {
   });
 
   it('counts: quick mode is a small prioritised subset, the core is the old full list, full mode adds the complete lists', () => {
-    expect([fast('tls').length, core('tls').length, full('tls').length]).toEqual([46, 160, 5174]);
+    expect([fast('tls').length, core('tls').length, full('tls').length]).toEqual([46, 160, 5209]);
     expect([fast('http').length, core('http').length, full('http').length]).toEqual([23, 87, 1435]);
-    expect([fast('quic').length, core('quic').length, full('quic').length]).toEqual([5 + 2, 13, 13]);
+    expect([fast('quic').length, core('quic').length, full('quic').length]).toEqual([5 + 2, 13, 18]);
     for (const protocol of CANDIDATE_PROTOCOLS)
       expect(full(protocol).length).toBeLessThanOrEqual(AUTO_STRATEGY_MAX_CANDIDATES);
   });
@@ -206,7 +206,7 @@ describe('HTTP candidates', () => {
 
 describe('QUIC candidates', () => {
   it('follow 90-quic.sh: fake repeats 1,2,5,10,20, then IP fragmentation alone and after a fake', () => {
-    expect(full('quic').map((c) => c.args.join(' '))).toEqual([
+    expect(core('quic').map((c) => c.args.join(' '))).toEqual([
       ...[1, 2, 5, 10, 20].map((n) => `--lua-desync=fake:blob=fake_default_quic:repeats=${n}`),
       ...[8, 32, 16, 64].map((p) => `--lua-desync=send:ipfrag:ipfrag_pos_udp=${p} --lua-desync=drop`),
       ...[8, 16, 32, 64].map(
@@ -311,12 +311,19 @@ describe('allowlist', () => {
     }
   });
 
-  it('only references the blobs of the bundled library and the inline zero blob', () => {
+  it('only references the blobs of the bundled library, the pinned fake files and the inline zero blob', () => {
     const blobs = new Set<string>();
     for (const candidate of everything())
       for (const arg of candidate.args)
         for (const match of arg.matchAll(/(?:blob|seqovl_pattern)=([^:]+)/g)) blobs.add(match[1]);
-    expect([...blobs].sort()).toEqual(['0x00000000', 'fake_default_http', 'fake_default_quic', 'fake_default_tls']);
+    expect([...blobs].sort()).toEqual([
+      '0x00000000',
+      'fake_default_http',
+      'fake_default_quic',
+      'fake_default_tls',
+      'quic_google',
+      'tls_google',
+    ]);
   });
 
   it('accepts exactly the generated argument lists, each only for its own protocol', () => {

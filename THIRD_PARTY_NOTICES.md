@@ -10,6 +10,8 @@ next to the binaries (`resources/zapret2/`, `resources/macos/`, `resources/vpn/*
 - Bundled: `winws2.exe`, Lua scripts (Windows). Version v1.0.4, commit 2c21faa80e1acb71ddceb8b49176f266b7d33f05.
 - Source: https://github.com/bol-van/zapret2/tree/v1.0.4
 - Licence: MIT, Copyright (c) 2016-2026 bol-van. Text: `resources/zapret2/LICENSE.txt`.
+- Also bundled, unmodified, from the same release archive (`files/fake/`, SHA-256 in `provenance.json`):
+  `resources/zapret2/fake/tls_clienthello_www_google_com.bin`, `quic_initial_www_google_com.bin`, `stun.bin`.
 - The automatic strategy search (`src/engine/blockcheck/`) is an independent TypeScript implementation of the
   test order and parameter values of `blockcheck2` from zapret2 (MIT). The MIT notice above applies to that
   derived knowledge; see `docs/auto-strategy.md`.

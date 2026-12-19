@@ -75,6 +75,21 @@
       "path": "lua/zapret-tests.lua",
       "sha256": "1d13e191cae02d9ed314ba41a91d2079965d07c16f80e08f1c9bf7c6e0e24100",
       "size": 37477
+    },
+    {
+      "path": "fake/quic_initial_www_google_com.bin",
+      "sha256": "f4589c57749f956bb30538197a521d7005f8b0a8723b4707e72405e51ddac50a",
+      "size": 1200
+    },
+    {
+      "path": "fake/stun.bin",
+      "sha256": "9cd5469309780ca56c0bd97266524a48c7ee529d02c3179cfecb20b260a59641",
+      "size": 100
+    },
+    {
+      "path": "fake/tls_clienthello_www_google_com.bin",
+      "sha256": "936c2bee4cfb80aa3c426b2dcbcc834b3fbcd1adb17172959dc569c73a14275c",
+      "size": 681
     }
   ]
 }

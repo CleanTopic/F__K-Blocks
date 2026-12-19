@@ -2,6 +2,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { HostlistFiles } from './hostlists';
 import { allCandidateList, composeStrategy, matchesArgumentGrammar } from './blockcheck';
+import { blobArgs, FAKE_BLOB_FILES } from './blobs';
 import { FLOWSEAL_VARIANTS } from './flowseal';
 import { buildGeneratedStrategy, buildStrategies } from './strategies';
 
@@ -79,14 +80,14 @@ describe('buildStrategies', () => {
     expect(() => buildStrategies(root, luaArgs, { ...hostlists, tls: 'include.txt' })).toThrow(TypeError);
   });
 
-  it('does not add external scripts or custom blobs', () => {
+  it('does not add external scripts; the only blobs are the pinned files of the bundled fake folder', () => {
     for (const strategy of buildStrategies(root, luaArgs, hostlists)) {
       const desyncArgs = strategy.args.filter((arg) => arg.startsWith('--lua-desync='));
       for (const arg of desyncArgs) {
         expect(arg).not.toContain('@/');
         expect(arg).not.toContain('@\\');
       }
-      expect(strategy.args.some((arg) => arg.startsWith('--blob='))).toBe(false);
+      expect(strategy.args.filter((arg) => arg.startsWith('--blob='))).toEqual(blobArgs(root));
     }
   });
 
@@ -102,17 +103,21 @@ describe('Flowseal ports', () => {
     }
   });
 
-  it('use only built-in blobs: no .bin files, no Flowseal-only blob names', () => {
+  it('reference only declared blobs and no Flowseal-only blob names', () => {
+    const declared = new Set(['fake_default_tls', 'fake_default_quic', ...Object.keys(FAKE_BLOB_FILES)]);
     for (const strategy of buildStrategies(root, luaArgs, hostlists)) {
       const text = strategy.args.join(' ');
-      expect(text).not.toMatch(/\.bin|tls_google|tls_4pda|quic_google|ACTIVE_|stun[0-9]?\.bin/);
+      expect(text).not.toMatch(/tls_4pda|tls_sferum|ACTIVE_|stun2/);
+      for (const arg of strategy.args.filter((item) => item.startsWith('--lua-desync=')))
+        for (const match of arg.matchAll(/(?:blob|seqovl_pattern)=([^:]+)/g)) expect(declared.has(match[1])).toBe(true);
     }
   });
 
   it('keep the QUIC chain per variant and the Discord voice profile on discord,stun', () => {
     for (const variant of FLOWSEAL_VARIANTS) {
       const strategy = buildStrategies(root, luaArgs, hostlists).find(({ id }) => id === variant.id)!;
-      expect(strategy.args).toContain(`--lua-desync=fake:blob=fake_default_quic:repeats=${variant.quicRepeats}`);
+      expect(strategy.args).toContain(`--lua-desync=fake:blob=quic_google:repeats=${variant.quicRepeats}`);
+      expect(strategy.args).toContain('--lua-desync=fake:blob=stun:repeats=6');
       expect(strategy.args).toContain('--filter-l7=discord,stun');
       // Like Flowseal, the TLS, HTTP and QUIC profiles are selected by port and hostlist, not by --filter-l7.
       expect(strategy.args.filter((arg) => arg.startsWith('--filter-l7='))).toEqual(['--filter-l7=discord,stun']);

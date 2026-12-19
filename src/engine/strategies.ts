@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { DISCORD_VOICE_PORTS, HTTP_PORT, QUIC_PORTS, TCP_PORTS, UDP_PORTS } from '../shared/config';
 import { resolveStoredStrategy } from './blockcheck/composite';
+import { BLOB_GOOGLE_QUIC, BLOB_STUN, blobArgs } from './blobs';
 import { FLOWSEAL_VARIANTS } from './flowseal';
 import type { HostlistFiles } from './hostlists';
 
@@ -16,6 +17,7 @@ type ProfileVariant = {
   tls: string[];
   quicRepeats: number;
   discordVoice: string[];
+  quic?: string[];
 };
 
 const legacyVariants: ProfileVariant[] = [
@@ -55,7 +57,8 @@ const variants: ProfileVariant[] = [
     name: variant.name,
     tls: variant.tls,
     quicRepeats: variant.quicRepeats,
-    discordVoice: ['--lua-desync=fake:blob=fake_default_quic:repeats=6'],
+    quic: [`--lua-desync=fake:blob=${BLOB_GOOGLE_QUIC}:repeats=${variant.quicRepeats}`],
+    discordVoice: [`--lua-desync=fake:blob=${BLOB_STUN}:repeats=6`],
   })),
   ...legacyVariants,
 ];
@@ -89,6 +92,7 @@ function buildArgs(root: string, luaArgs: string[], hostlists: HostlistFiles, ch
     `--chdir=${resolvedRoot}`,
     `--wf-tcp-out=${tcpPorts}`,
     `--wf-udp-out=${UDP_PORTS}`,
+    ...blobArgs(resolvedRoot),
     ...luaArgs,
     '--new',
     '--name=services-tls',
