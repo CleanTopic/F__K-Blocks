@@ -228,6 +228,15 @@ describe('parsePreferences: generatedStrategy (v4)', () => {
     });
   });
 
+  it('keeps a valid lastSuccessAt and drops a broken one without refusing the strategy', () => {
+    expect(
+      parsePreferences(file({ ...valid, lastSuccessAt: '2026-12-05T08:00:00Z' }), ids).generatedStrategy?.lastSuccessAt,
+    ).toBe('2026-12-05T08:00:00.000Z');
+    const broken = parsePreferences(file({ ...valid, lastSuccessAt: 'yesterday' }), ids).generatedStrategy;
+    expect(broken).not.toBeNull();
+    expect(broken).not.toHaveProperty('lastSuccessAt');
+  });
+
   it('migrates v1-v3 files that have no generatedStrategy', () => {
     for (const version of [undefined, 2, 3]) {
       const parsed = parsePreferences({ version, enabled: true, lastStrategy: 'tls-split' }, ids);

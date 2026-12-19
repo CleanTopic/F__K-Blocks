@@ -49,6 +49,8 @@ export interface GeneratedStrategy {
   quicArgs?: string[] | null;
   /** ISO 8601 date of the search that found it. */
   createdAt: string;
+  /** ISO 8601 time this strategy last passed the check on this computer; absent in files of older versions. */
+  lastSuccessAt?: string;
   /** zapret2 version it was found with, e.g. "v1.0.4". */
   zapretVersion: string;
 }

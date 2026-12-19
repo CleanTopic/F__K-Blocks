@@ -287,6 +287,8 @@ export function parseGeneratedStrategy(raw: unknown): GeneratedStrategy | null {
     createdAt: created.toISOString(),
     zapretVersion: raw.zapretVersion,
   };
+  const lastSuccess = typeof raw.lastSuccessAt === 'string' ? new Date(raw.lastSuccessAt) : null;
+  if (lastSuccess && !Number.isNaN(lastSuccess.getTime())) strategy.lastSuccessAt = lastSuccess.toISOString();
   if (resolved.http) strategy.httpArgs = [...resolved.http.args];
   if (resolved.quic) strategy.quicArgs = [...resolved.quic.args];
   return strategy;

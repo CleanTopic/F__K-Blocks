@@ -158,6 +158,7 @@ describe('automatic search: HTTP and QUIC stages', () => {
       name: TLS[1].name,
       args: TLS[1].args,
       createdAt: NOW.toISOString(),
+      lastSuccessAt: NOW.toISOString(),
       zapretVersion: 'v1.0.4',
     });
     expect(h.prefs().lastStrategy).toBe(TLS[1].id);
@@ -188,6 +189,7 @@ describe('automatic search: HTTP and QUIC stages', () => {
       args: TLS[1].args,
       httpArgs: HTTP[2].args,
       createdAt: NOW.toISOString(),
+      lastSuccessAt: NOW.toISOString(),
       zapretVersion: 'v1.0.4',
     });
     expect(h.prefs().lastStrategy).toBe(composed.id);
@@ -351,7 +353,7 @@ describe('a saved composed strategy', () => {
     ]);
     expect(h.orchestrator.getState()).toMatchObject({ phase: 'on', strategy: composed.name });
     expect(h.probeExtra).not.toHaveBeenCalled();
-    expect(h.prefs().generatedStrategy).toEqual(saved);
+    expect(h.prefs().generatedStrategy).toEqual({ ...saved, lastSuccessAt: NOW.toISOString() });
   });
 
   it('does not try its TLS chain a second time when it fails and the search starts', async () => {

@@ -47,6 +47,12 @@ export function GeneratedStrategySection({
             <dd>{strategy.name}</dd>
             <dt>{t.foundLabel}</dt>
             <dd>{t.date(strategy.createdAt)}</dd>
+            {strategy.lastSuccessAt ? (
+              <>
+                <dt>{t.lastSuccessLabel}</dt>
+                <dd>{t.dateTime(strategy.lastSuccessAt)}</dd>
+              </>
+            ) : null}
             <dt>{t.versionLabel}</dt>
             <dd>{strategy.zapretVersion}</dd>
             <dt>{t.argsLabel}</dt>

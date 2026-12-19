@@ -343,6 +343,10 @@ export class ZapretOrchestrator {
             this.logEngineTail(!this.deps.engine.isRunning());
           } else {
             let found = { id: strategy.id, name: strategy.name };
+            const confirmedAt = (this.deps.now?.() ?? new Date()).toISOString();
+            // The saved strategy of this computer passed again: remember when.
+            if (!discovered && launch && this.generated?.id === strategy.id)
+              this.generated = { ...this.generated, lastSuccessAt: confirmedAt };
             if (discovered) {
               // The TLS part works. Follow-up stages may add an HTTP and a QUIC chain; the engine keeps running.
               const final = await refine(composeStrategy({ tls: discovered, http: null, quic: null }));
@@ -353,7 +357,8 @@ export class ZapretOrchestrator {
                 args: [...final.tls.args],
                 ...(final.http ? { httpArgs: [...final.http.args] } : {}),
                 ...(final.quic ? { quicArgs: [...final.quic.args] } : {}),
-                createdAt: (this.deps.now?.() ?? new Date()).toISOString(),
+                createdAt: confirmedAt,
+                lastSuccessAt: confirmedAt,
                 zapretVersion: this.deps.zapretVersion ?? ZAPRET2_VERSION,
               };
             }
@@ -492,6 +497,10 @@ export class ZapretOrchestrator {
           results: [],
         });
         if (await attempt(strategy, launch, null, `${index + 1} из ${entries.length}`)) return this.getState();
+        if (launch && this.generated?.id === strategy.id)
+          this.log(
+            `Сохранённая стратегия «${strategy.name}» перестала работать (последний успех: ${this.generated.lastSuccessAt ?? this.generated.createdAt}). Проверим готовые, затем подберём новую.`,
+          );
       }
 
       // Every ready-made strategy failed. The search makes sense only if the network itself works:
@@ -590,14 +599,14 @@ export class ZapretOrchestrator {
       if (this.controller === controller) this.controller = null;
     }
   }
-  /** Order of the ready-made strategies: the last working one first, the generated one right after it. */
+  /** Order of the strategies: the one found for this computer first, then the built-in ones, the last working first. */
   private orderEntries(strategies: Strategy[]): Array<{ strategy: Strategy; launch?: GeneratedLaunch }> {
     const last = this.preferences.lastStrategy;
     const builtins = [...strategies].sort((a, b) => Number(b.id === last) - Number(a.id === last));
     const entries: Array<{ strategy: Strategy; launch?: GeneratedLaunch }> = builtins.map((strategy) => ({ strategy }));
     const generated = this.generated;
     if (!generated) return entries;
-    const entry = {
+    entries.unshift({
       strategy: { id: generated.id, name: generated.name, args: [] },
       launch: {
         name: generated.name,
@@ -605,9 +614,7 @@ export class ZapretOrchestrator {
         ...(generated.httpArgs?.length ? { httpArgs: generated.httpArgs } : {}),
         ...(generated.quicArgs?.length ? { quicArgs: generated.quicArgs } : {}),
       },
-    };
-    // After the last working strategy (built-in); first when that was the generated one or there is none.
-    entries.splice(builtins[0]?.id === last && last !== generated.id ? 1 : 0, 0, entry);
+    });
     return entries;
   }
   /**

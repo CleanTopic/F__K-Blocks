@@ -400,6 +400,9 @@ h2[tabindex='-1']:focus:not(:focus-visible),
   font-size: var(--fs-sm);
   color: var(--ink-3);
 }
+.strategy-tag {
+  color: var(--accent, var(--ink-2));
+}
 .strategy strong {
   font-weight: var(--fw-medium);
   color: var(--ink);
