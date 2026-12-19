@@ -14,3 +14,4 @@ package-lock.json
 # Markdown docs are written by hand and are not reflowed by the formatter yet
 *.md
 docs
+src/main/integrity.generated.ts
