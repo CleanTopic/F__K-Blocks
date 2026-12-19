@@ -119,6 +119,53 @@ HTTP: 87 + 1348 = 1435 (полные списки для `fake` с `fake_default
 - «Выход при первом успехе» заменяет `need_*`-логику blockcheck2: поиск заканчивается на первом работающем кандидате, а составные семейства (`fake+multisplit`, `fake-faked`, `fake-hostfake`) идут после простых — как и там.
 - Остальное (порты, hostlist-файлы, исключения, профиль голоса Discord) берётся от встроенного профиля без изменений. HTTP-профиль появляется в командной строке только у стратегии, у которой есть HTTP-цепочка: тогда фильтр WinDivert получает ещё и порт 80 (`--wf-tcp-out=…,80`), а профиль `services-http` использует тот же hostlist доменов, что и TLS.
 
+## Flowseal и наши стратегии
+
+Поводом стала проверка на реальном компьютере: стратегии [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) (`general.bat`) подходят с первой попытки, а наши три готовых и автоподбор — нет. Значит, провайдер обходится, а проблема в нашем движке, фильтре или аргументах. Репозиторий читался как данные (запускать и скачивать из него ничего не запускалось и не скачивалось).
+
+**Движок тот же.** Релиз Flowseal 2.0.0 использует `winws2.exe` с Lua (`blobs.lua`, `zapret-lib.lua`, `zapret-antidpi.lua`), то есть тот же zapret2, что и у нас. Запасной движок `winws.exe` (zapret v1) для этих техник не нужен: любая цепочка Flowseal выражается в синтаксисе `--lua-desync`. Версии Flowseal 1.x использовали `winws.exe`; их перевод на v1 выглядел бы как `--dpi-desync=multisplit --dpi-desync-split-pos=1 --dpi-desync-split-seqovl=681 --dpi-desync-split-seqovl-pattern=tls_clienthello_www_google_com.bin`. Поставлять второй движок значило бы: ещё один бинарник с закреплённым SHA-256 и загрузкой в CI, ещё одна ветка запуска, остановки, проверки целостности и разбора журнала, а WinDivert остаётся под LGPL/GPL — выигрыша по технике нет, цена большая.
+
+**Лицензия.** `LICENSE.txt` репозитория — MIT (Copyright (c) 2024-2026 Flowseal; в нём же Copyright (c) 2016-2026 bol-van). Мы переносим приёмы в собственные аргументы, не копируем скрипты и `.bin`; атрибуция — в `THIRD_PARTY_NOTICES.md` и шапке `src/engine/flowseal.ts`.
+
+### Найденные расхождения
+
+| Что | Flowseal | У нас было | Сейчас |
+| --- | --- | --- | --- |
+| Приёмы против DPI | `multisplit:pos=1` с большим `seqovl` и реальным ClientHello в качестве шаблона; `tcp_ts=-600000`; `tcp_seq`/`tcp_ack` со сдвигом; `ip_id=zero`; `repeats` 6–11 | три готовые стратегии вообще без «порчи» поддельных пакетов (поддельный `fake` доходит до сервера и портит поток); в автоподборе этих приёмов не было | порты Flowseal идут первыми (после сохранённой), старые три — последними |
+| `--filter-l7` | нет у TCP/QUIC-профилей; только `discord,stun` у голоса | `tls`, `http`, `quic` | убран у TLS/HTTP/QUIC, оставлен у голоса |
+| Блобы | реальные `.bin` (Google/4pda ClientHello, Google QUIC Initial) | встроенные `fake_default_*` | то же, что и было: `.bin` мы не поставляем (см. риски) |
+| Порты WinDivert | TCP 80, 443, 2053, 2083, 2087, 2096, 8443 + игровой фильтр; UDP 443, 19294-19344, 50000-50100 + игровой | то же без игровых и без 80 (добавляется только при HTTP-цепочке) | без изменений |
+| Проверка запуска | `.bat` не проверяет | гонка: проверка начиналась через 400 мс после запуска, до открытия WinDivert | ждём строку «windivert initialized» (см. раздел о журнале) |
+
+### Таблица переноса
+
+Blob-имена Flowseal заменены встроенными: `tls_google`/`tls_4pda`/`tls_sferum` → `fake_default_tls`, `quic_google` → `fake_default_quic`, числовой `seqovl` → `#fake_default_tls` (длина блоба). Перенос ALT-вариантов сделан на уровне приёма (те же параметры, позиции разбиения и перекрытия), не побайтно, и на Windows не запускался.
+
+| ID | Приём у Flowseal | Наши аргументы TLS |
+| --- | --- | --- |
+| `flowseal-general` | `multisplit:pos=1:seqovl=681:seqovl_pattern=tls_google` | `multisplit:pos=1:seqovl=#fake_default_tls:seqovl_pattern=fake_default_tls` |
+| `flowseal-general-ipid` | то же + `ip_id=zero` (профиль YouTube) | то же + `ip_id=zero` |
+| `flowseal-alt-ts` | `tcp_ts=-600000`, `multisplit:pos=2:seqovl=652` | `fake:…:tcp_ts=-600000:repeats=6` + `multisplit:pos=2:seqovl=652:seqovl_pattern=fake_default_tls` |
+| `flowseal-alt-seq2` | `tcp_seq=2:tcp_ack=-66000:tcp_ts_up`, `multidisorder:pos=1,midsld` | то же |
+| `flowseal-alt-seq-neg` | `tcp_seq=-10000:tcp_ack=-66000`, `multisplit:pos=1,midsld-1,endhost-1:seqovl=717` | то же, шаблон `fake_default_tls` |
+| `flowseal-alt-seq-big` | `tcp_seq=10000000:tcp_ack=-66000`, `multisplit:pos=sld,sld+3,endhost-1:seqovl=600` | то же |
+| `flowseal-alt-sni` | `tls_mod=rnd,dupsid,sni=www.google.com`, `multidisorder:pos=1,sld+2,midsld+2,endhost-3` | то же |
+| `flowseal-alt-fakedsplit` | `fakedsplit:pos=1,sld+1,midsld+1:nofake4` | то же, после `fake:…:tcp_ts=-600000` |
+| `flowseal-alt-hostfake-google` / `-ya` | `hostfakesplit:host=www.google.com` (`ya.ru`, `ozon.ru`, `mail.ru`) `:tcp_ts=-600000:repeats=4` | то же (google.com и ya.ru) |
+| `flowseal-alt-md5` | `fake` с `tcp_md5`, много повторов | `fake:…:tcp_md5:repeats=11` |
+
+QUIC: `fake:blob=quic_google:repeats=N` → `fake:blob=fake_default_quic:repeats=N` (N от 6 до 11, как у варианта). Голос Discord: `fake:blob=ACTIVE_DISCORD:repeats=6` → `fake:blob=fake_default_quic:repeats=6`. Не перенесены: варианты на `syndata` (ALT5, ALT7), на `stun.bin`/`stun2.bin` и `ACTIVE_*_UDP.bin`, EXP и игровой фильтр.
+
+### Как они проверяются
+
+Порядок: сохранённая стратегия компьютера → 11 портов Flowseal → три прежние → автоподбор (blockcheck2). Готовые стратегии теперь тоже проверяются быстрым проходом (`web`, fail-fast), полная проба — только у прошедшей; поэтому общий лимит подбора поднят с 90 до 180 секунд. Тесты проверяют, что аргументы портов проходят грамматику allowlist (`matchesArgumentGrammar`), что в них нет `.bin` и имён блобов Flowseal, и что Flowseal идёт первым.
+
+### Риски и что не проверено
+
+- Самое вероятное отличие остаётся в блобах. Реальный ClientHello Google (681 байт) выглядит для DPI правдоподобнее встроенного `fake_default_tls`; если порты не сработают, следующий шаг — поставлять `.bin` с закреплёнными хешами и подключать через `--blob=name:@path`. Это требует скачать файлы (нужно явное разрешение пользователя) и не сделано.
+- Не проверено на Windows: что `winws2` принимает все аргументы портов (`nofake4`, `tls_mod=…`, `ip_id=zero`), что снятие `--filter-l7` ведёт себя как у Flowseal, и что любой из портов открывает сервисы у конкретного провайдера.
+- Гипотеза без проверки: `ip_autottl` может требовать `--wf-tcp-in`; порты Flowseal его не используют, а фильтр мы не меняли.
+
 ## Порядок и режимы
 
 В blockcheck2 порядок семейств — порядок имён файлов (`15-misc`, `17-oob`, `20-multi`, …), так что первыми идут дешёвые, но редко решающие `tcpseg` и `oob`. Для поиска с ограничением по времени это неудачно, поэтому **порядок семейств в приложении — приоритет**, а внутри семейства сохранён порядок blockcheck2 (фиксированные TTL → «порча» → автоTTL; `multisplit` → `multidisorder`):

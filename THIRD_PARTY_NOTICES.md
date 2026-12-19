@@ -53,10 +53,13 @@ next to the binaries (`resources/zapret2/`, `resources/macos/`, `resources/vpn/*
 
 - Copyright The Onest Project Authors. Text: `src/renderer/src/fonts/OFL.txt`.
 
-## Address set for checks
+## Flowseal/zapret-discord-youtube — MIT
 
-- The list of probe addresses is adapted from the tests of Flowseal/zapret-discord-youtube (MIT); none of its
-  script code is copied or run.
+- Copyright (c) 2024-2026 Flowseal (the repository's LICENSE.txt also carries Copyright (c) 2016-2026 bol-van).
+  Source: https://github.com/Flowseal/zapret-discord-youtube
+- The built-in strategies `flowseal-*` (`src/engine/flowseal.ts`) are the techniques of its `general.bat` and
+  `general (ALT*).bat` translated into winws2 arguments with this app's own blobs; no script, `.bin` file or
+  binary of that repository is copied, bundled or run. The list of probe addresses is adapted from its tests.
 
 ## npm dependencies
 

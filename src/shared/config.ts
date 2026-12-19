@@ -4,7 +4,7 @@
  */
 
 /** Overall budget for one strategy-selection run (all strategies together). */
-export const SELECTION_TIMEOUT_MS = 90_000;
+export const SELECTION_TIMEOUT_MS = 180_000;
 /** Version of the bundled zapret2 (resources/zapret2/provenance.json; a test keeps the two in sync). */
 export const ZAPRET2_VERSION = 'v1.0.4';
 

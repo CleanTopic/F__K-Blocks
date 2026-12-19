@@ -327,17 +327,18 @@ export class ZapretOrchestrator {
           active = true;
           if (!this.deps.engine.isRunning()) throw new Error('Процесс движка завершился до проверки.');
           if (launch) await this.settle(controller.signal, ready ? AUTO_STRATEGY_READY_SETTLE_MS : undefined);
-          // A candidate of the search is screened with the decisive pages only (one 3 s wave instead of ~40 probes);
-          // only a candidate that passes the screen gets the complete set of probes.
+          // Everything except the saved strategy is screened with the decisive pages only (one short wave instead of
+          // ~40 probes); only a strategy that passes the screen gets the complete set of probes.
+          const screened = discovered !== null || !launch;
           const probeStarted = Date.now();
           // The screen gives up on a candidate as soon as one key request fails, and after a timeout that fits this network.
           lastReport = thisReport = await this.deps.probe(
             controller.signal,
             plan,
-            discovered ? 'web' : undefined,
-            discovered ? { failFast: true, timeoutMs: screenTimeout } : undefined,
+            screened ? 'web' : undefined,
+            screened ? { failFast: true, timeoutMs: screenTimeout } : undefined,
           );
-          if (discovered && lastReport.ok && this.deps.engine.isRunning() && !controller.signal.aborted)
+          if (screened && lastReport.ok && this.deps.engine.isRunning() && !controller.signal.aborted)
             lastReport = thisReport = await this.deps.probe(controller.signal, plan);
           probeMs = Date.now() - probeStarted;
           this.publish({ ...this.state, results: lastReport.results });

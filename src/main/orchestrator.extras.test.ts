@@ -372,15 +372,8 @@ describe('automatic search: screening of candidates', () => {
   it('screens candidates with the decisive pages only and confirms the winner with the complete probes', async () => {
     const h = harness();
     await h.orchestrator.setEnabled(true);
-    // a, b (complete probes), the baseline without the engine, TLS[0] (screen fails), TLS[1] (screen passes, then the complete probes).
-    expect(h.deps.probe.mock.calls.map((call) => call[2])).toEqual([
-      undefined,
-      undefined,
-      'web',
-      'web',
-      'web',
-      undefined,
-    ]);
+    // a, b (screens that fail), the baseline without the engine, TLS[0] (screen fails), TLS[1] (screen passes, then the complete probes).
+    expect(h.deps.probe.mock.calls.map((call) => call[2])).toEqual(['web', 'web', 'web', 'web', 'web', undefined]);
   });
 
   it('rejects a candidate that passes the screen but not the complete probes, and goes on', async () => {

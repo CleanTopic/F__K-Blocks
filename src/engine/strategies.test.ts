@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { HostlistFiles } from './hostlists';
-import { allCandidateList, composeStrategy } from './blockcheck';
+import { allCandidateList, composeStrategy, matchesArgumentGrammar } from './blockcheck';
+import { FLOWSEAL_VARIANTS } from './flowseal';
 import { buildGeneratedStrategy, buildStrategies } from './strategies';
 
 const root = path.resolve('resources', 'zapret2');
@@ -16,10 +17,14 @@ const luaArgs = [
 ];
 
 describe('buildStrategies', () => {
-  it('returns three fixed full profiles with unique identifiers', () => {
+  it('returns fixed full profiles with unique identifiers: Flowseal ports first, the three original ones last', () => {
     const strategies = buildStrategies(root, luaArgs, hostlists);
 
-    expect(strategies).toHaveLength(3);
+    expect(strategies).toHaveLength(FLOWSEAL_VARIANTS.length + 3);
+    expect(strategies.slice(0, FLOWSEAL_VARIANTS.length).map(({ id }) => id)).toEqual(
+      FLOWSEAL_VARIANTS.map(({ id }) => id),
+    );
+    expect(strategies.slice(-3).map(({ id }) => id)).toEqual(['balanced-fake', 'tls-split', 'tls-hostfake']);
     expect(new Set(strategies.map(({ id }) => id)).size).toBe(strategies.length);
     for (const strategy of strategies) {
       expect(strategy.name.length).toBeGreaterThan(0);
@@ -90,12 +95,37 @@ describe('buildStrategies', () => {
   });
 });
 
+describe('Flowseal ports', () => {
+  it('pass the argument grammar of the allowlist and fit its length limit', () => {
+    for (const variant of FLOWSEAL_VARIANTS) {
+      expect(matchesArgumentGrammar(variant.tls), variant.id).toBe(true);
+    }
+  });
+
+  it('use only built-in blobs: no .bin files, no Flowseal-only blob names', () => {
+    for (const strategy of buildStrategies(root, luaArgs, hostlists)) {
+      const text = strategy.args.join(' ');
+      expect(text).not.toMatch(/\.bin|tls_google|tls_4pda|quic_google|ACTIVE_|stun[0-9]?\.bin/);
+    }
+  });
+
+  it('keep the QUIC chain per variant and the Discord voice profile on discord,stun', () => {
+    for (const variant of FLOWSEAL_VARIANTS) {
+      const strategy = buildStrategies(root, luaArgs, hostlists).find(({ id }) => id === variant.id)!;
+      expect(strategy.args).toContain(`--lua-desync=fake:blob=fake_default_quic:repeats=${variant.quicRepeats}`);
+      expect(strategy.args).toContain('--filter-l7=discord,stun');
+      // Like Flowseal, the TLS, HTTP and QUIC profiles are selected by port and hostlist, not by --filter-l7.
+      expect(strategy.args.filter((arg) => arg.startsWith('--filter-l7='))).toEqual(['--filter-l7=discord,stun']);
+    }
+  });
+});
+
 describe('buildGeneratedStrategy', () => {
   const candidate = allCandidateList().find((c) => c.family === 'split')!;
   const generated = { id: candidate.id, name: candidate.name, args: candidate.args };
 
   it('replaces only the TLS desync chain of the first built-in profile', () => {
-    const [balanced] = buildStrategies(root, luaArgs, hostlists);
+    const balanced = buildStrategies(root, luaArgs, hostlists).find(({ id }) => id === 'balanced-fake')!;
     const strategy = buildGeneratedStrategy(root, luaArgs, hostlists, generated);
     expect(strategy).toMatchObject({ id: candidate.id, name: candidate.name });
     const tlsStart = strategy.args.indexOf('--payload=tls_client_hello') + 1;
@@ -142,7 +172,6 @@ describe('buildGeneratedStrategy with HTTP and QUIC chains', () => {
     expect(section(withHttp.args, 'services-http')).toEqual([
       '--name=services-http',
       '--filter-tcp=80',
-      '--filter-l7=http',
       `--hostlist=${hostlists.tls}`,
       `--hostlist-exclude=${hostlists.exclude}`,
       '--payload=http_req',

@@ -429,20 +429,20 @@ describe('speed of the search', () => {
     detail: '',
   };
 
-  it('screens candidates with fail-fast probes and a timeout that fits the network; built-in ones keep the regular probes', async () => {
+  it('screens built-in strategies and candidates with fail-fast probes; a timeout that fits the network applies to the candidates', async () => {
     const h = harness({
       working: [CANDIDATES[1].id],
       probeImpl: async (_signal, id) => probe(id === CANDIDATES[1].id, { results: [control] }),
     });
     await h.orchestrator.setEnabled(true);
     const calls = h.deps.probe.mock.calls as unknown as Array<[AbortSignal, unknown, string | undefined, unknown]>;
-    // a, b: complete probes without options
+    // a, b: built-in strategies are screened too, with the default timeout (no search has started yet)
     expect(calls.slice(0, 2).map((call) => [call[2], call[3]])).toEqual([
-      [undefined, undefined],
-      [undefined, undefined],
+      ['web', { failFast: true, timeoutMs: 3000 }],
+      ['web', { failFast: true, timeoutMs: 3000 }],
     ]);
     // candidates: the screen is quick and fail-fast (control answered in 300 ms: 5 × 300 + 500 = 2000 ms)
-    const screens = calls.filter((call) => (call[3] as { failFast?: boolean } | undefined)?.failFast === true);
+    const screens = calls.filter((call) => (call[3] as { timeoutMs?: number } | undefined)?.timeoutMs === 2000);
     expect(screens).toHaveLength(2);
     for (const call of screens) expect(call[3]).toEqual({ failFast: true, timeoutMs: 2000 });
     expect(h.logs.join('\n')).toContain('Таймаут быстрой проверки кандидата: 2000 мс');
