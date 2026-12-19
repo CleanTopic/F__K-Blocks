@@ -22,7 +22,7 @@ describe('DomainMemory', () => {
     await memory.load();
     expect(memory.seedArgs()).toEqual([]);
     memory.observe('FKB_OK Site.Example 6');
-    expect(memory.seedArgs()).toEqual(["--lua-init=fkb_seeds={['site.example']=6}"]);
+    expect(memory.seedArgs()).toEqual(["--lua-init=fkb_seeds = {['site.example']=6}"]);
     const first = memory.flush();
     memory.observe('FKB_NEXT site.example 1');
     expect(memory.current('SITE.Example')).toBe(1);
@@ -75,7 +75,7 @@ describe('DomainMemory', () => {
       ['try.example', 4],
     ]);
     expect(memory.seedArgs(temporary)).toEqual([
-      "--lua-init=fkb_seeds={['a.example']=5,['try.example']=4,['b.example']=2}",
+      "--lua-init=fkb_seeds = {['a.example']=5;['try.example']=4;['b.example']=2}",
     ]);
     expect(memory.current('a.example')).toBe(3);
     expect(memory.current('try.example')).toBeUndefined();

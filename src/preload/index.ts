@@ -13,6 +13,7 @@ const Channel = {
   updateSettings: 'zapret:update-settings',
   state: 'zapret:state',
   getUpdateState: 'zapret:get-update-state',
+  installUpdate: 'zapret:install-update',
   checkForUpdates: 'zapret:check-for-updates',
   openReleasePage: 'zapret:open-release-page',
   openDonate: 'zapret:open-donate',
@@ -87,6 +88,7 @@ const api: ZapretApi = {
     };
   },
   getUpdateState: () => ipcRenderer.invoke(Channel.getUpdateState),
+  ...(process.platform === 'win32' ? { installUpdate: () => ipcRenderer.invoke(Channel.installUpdate) } : {}),
   checkForUpdates: () => ipcRenderer.invoke(Channel.checkForUpdates),
   // No arguments: the main process opens only the release it found itself.
   openReleasePage: () => ipcRenderer.invoke(Channel.openReleasePage),

@@ -417,7 +417,7 @@ describe('engine readiness', () => {
 });
 
 it('loads the auto modules in order and keeps split Lua events out of the public log', async () => {
-  const domainSearch = { seedArgs: () => ["--lua-init=fkb_seeds={['test.example']=3}"], observe: vi.fn() };
+  const domainSearch = { seedArgs: () => ["--lua-init=fkb_seeds = {['test.example']=3}"], observe: vi.fn() };
   const { engine, children, spawn } = harness(await fixture(), { domainSearch });
   const started = engine.start('domain-auto', new AbortController().signal);
   await vi.waitFor(() => expect(children).toHaveLength(1));

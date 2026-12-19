@@ -11,6 +11,7 @@ export interface UpdatesHandle {
   update: UpdateState;
   checking: boolean;
   outcome: CheckOutcome;
+  checkError?: string;
   checkNow: () => Promise<void>;
   openRelease: () => Promise<void>;
   hide: () => Promise<void>;
@@ -25,6 +26,7 @@ export function useUpdates(): UpdatesHandle {
   const available = typeof api?.getUpdateState === 'function' && typeof api.onUpdateState === 'function';
   const [update, setUpdate] = useState<UpdateState>(NONE);
   const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState<string>();
   const [outcome, setOutcome] = useState<CheckOutcome>(null);
 
   useEffect(() => {
@@ -49,12 +51,14 @@ export function useUpdates(): UpdatesHandle {
 
   const checkNow = useCallback(async () => {
     const current = window.zapret;
-    if (typeof current?.checkForUpdates !== 'function') return;
+    setCheckError(undefined);
+    if (typeof current?.checkForUpdates !== 'function') return setOutcome('error');
     setChecking(true);
     setOutcome(null);
     try {
       const result = await current.checkForUpdates();
-      setUpdate(result.status === 'available' ? result : NONE);
+      if (result.status === 'error') setCheckError(result.message);
+      else setUpdate(result.status === 'available' ? result : NONE);
       setOutcome(result.status === 'available' ? 'found' : result.status === 'error' ? 'error' : 'latest');
     } catch {
       setOutcome('error');
@@ -81,5 +85,5 @@ export function useUpdates(): UpdatesHandle {
     setOutcome(null);
   }, []);
 
-  return { update: available ? update : NONE, checking, outcome, checkNow, openRelease, hide };
+  return { update: available ? update : NONE, checking, outcome, checkError, checkNow, openRelease, hide };
 }

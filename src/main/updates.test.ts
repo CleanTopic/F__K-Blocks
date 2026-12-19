@@ -93,10 +93,11 @@ describe('UpdateChecker: results', () => {
     expect(t.stored().latest).toBeNull();
   });
 
-  it('treats 404 as "no releases yet": quiet, remembered as checked', async () => {
+  it('does not cache a private repository 404 as a successful check', async () => {
     const t = setup({ fetch: async () => reply(404, { message: 'Not Found' }) });
     expect(await t.checker.checkOnStartup()).toEqual({ status: 'none' });
-    expect(t.stored().lastCheckedAt).toBe(NOW);
+    expect(t.stored().lastCheckedAt).toBeNull();
+    expect(await t.checker.checkNow()).toMatchObject({ status: 'error', message: expect.stringContaining('GitHub') });
     expect(t.states).toEqual([]);
   });
 });

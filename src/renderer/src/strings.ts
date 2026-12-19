@@ -7,7 +7,13 @@ export const strings = {
   documentTitle: (section: string) => `F__K Blocks · ${section}`,
 
   titleBar: {
-    sections: { status: 'zapret', services: 'Сервисы и исключения', vpn: 'VPN', sandbox: 'sandbox' },
+    sections: {
+      status: 'zapret',
+      services: 'Сервисы и исключения',
+      vpn: 'VPN',
+      sandbox: 'sandbox',
+      settings: 'Настройки',
+    },
     brandBold: 'Blocks',
     minimize: 'Свернуть',
     maximize: 'Развернуть',
@@ -23,6 +29,7 @@ export const strings = {
     navServices: 'Сервисы и исключения',
     navVpn: 'VPN',
     navSandbox: 'sandbox',
+    navSettings: 'Настройки',
     donateTitle: 'Поддержать проект',
     donateBoosty: 'Boosty',
     donateAlerts: 'DonationAlerts',
@@ -37,6 +44,7 @@ export const strings = {
     services: 'Сервисы и исключения',
     vpn: 'VPN',
     sandbox: 'sandbox',
+    settings: 'Настройки',
   },
 
   phase: {
@@ -137,6 +145,10 @@ export const strings = {
   },
 
   update: {
+    install: 'Обновить и перезапустить',
+    installing: 'Устанавливаем…',
+    installHint: 'Новая версия запустится из соседней папки. Старый ярлык по-прежнему откроет прежнюю версию.',
+    installError: 'Не удалось установить обновление. Скачайте архив со страницы релиза.',
     available: (version: string) => `Доступна версия ${version}`,
     open: 'Открыть страницу релиза',
     openAria: (version: string) => `Открыть страницу релиза версии ${version}`,
@@ -147,9 +159,12 @@ export const strings = {
 
   updates: {
     title: 'Обновления',
-    hint: 'Приложение не обновляется само: оно только сообщает о новой версии и даёт ссылку на страницу релиза. Раз в сутки после запуска оно запрашивает у api.github.com последний релиз и ничего о вас не отправляет.',
-    switchLabel: 'Проверять при запуске',
-    switchAria: 'Проверять обновления при запуске',
+    hint: 'При запуске и во время работы приложение проверяет обновления на GitHub. Вы сами выбираете, когда установить новую версию.',
+    gitLogin: 'Вход через Git Credential Manager',
+    gitHint:
+      'Для закрытого репозитория разрешите использовать сохранённый вход в GitHub. Приложение передаст токен только API GitHub и не сохранит его.',
+    switchLabel: 'Проверять автоматически',
+    switchAria: 'Проверять обновления автоматически',
     checkNow: 'Проверить сейчас',
     checking: 'Проверяем…',
     upToDate: 'Установлена последняя версия.',

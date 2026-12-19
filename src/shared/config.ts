@@ -114,6 +114,8 @@ export const YOUTUBE_DOMAIN_LIST: readonly string[] = [
   'youtube-nocookie.com',
   'youtu.be',
   'googlevideo.com',
+  'ytimg.com',
+  'youtubei.googleapis.com',
 ];
 export const DISCORD_DOMAIN_LIST: readonly string[] = [
   'discord.com',

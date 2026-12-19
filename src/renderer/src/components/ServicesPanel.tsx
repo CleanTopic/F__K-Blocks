@@ -1,6 +1,6 @@
 import { Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
+import type { CSSProperties } from 'react';
 import { BUILTIN_SERVICES, MAX_CUSTOM_SERVICES } from '../../../shared/config';
 import type { BuiltinServiceId, CustomService, SettingsUpdateResult, UserSettings } from '../../../shared/contracts';
 import type { SettingsInput } from '../hooks/useSettings';
@@ -13,13 +13,8 @@ import { Switch } from './Switch';
 const CHIP_LIMIT = 6;
 
 interface ServicesPanelProps {
-  settings: UserSettings | null;
-  loading: boolean;
-  error: string | null;
-  onReload: () => void;
+  settings: UserSettings;
   save: (next: SettingsInput) => Promise<SettingsUpdateResult>;
-  /** Extra blocks rendered after the exclusions (the update settings), given the loaded settings. */
-  renderExtra?: (settings: UserSettings) => ReactNode;
 }
 
 function DomainChips({ name, domains }: { name: string; domains: readonly string[] }) {
@@ -47,7 +42,7 @@ function DomainChips({ name, domains }: { name: string; domains: readonly string
 }
 
 /** Screen "Services and exclusions": every action is saved immediately; only the form keeps a draft. */
-export function ServicesPanel({ settings, loading, error, onReload, save, renderExtra }: ServicesPanelProps) {
+export function ServicesPanel({ settings, save }: ServicesPanelProps) {
   const t = strings.services;
   /** null: no form; 'new': add form; otherwise the id of the edited service. */
   const [editing, setEditing] = useState<string | null>(null);
@@ -59,24 +54,6 @@ export function ServicesPanel({ settings, loading, error, onReload, save, render
   useEffect(() => {
     if (focusRequest) document.querySelector<HTMLElement>(focusRequest.selector)?.focus();
   }, [focusRequest]);
-
-  if (loading) {
-    return (
-      <p className="loading-note" role="status">
-        {t.loading}
-      </p>
-    );
-  }
-  if (!settings) {
-    return (
-      <div className="notice notice-error" role="alert">
-        <p>{error}</p>
-        <button type="button" className="btn" onClick={onReload}>
-          {t.retry}
-        </button>
-      </div>
-    );
-  }
 
   const noneEnabled =
     !settings.builtin.discord && !settings.builtin.youtube && settings.services.every((s) => !s.enabled);
@@ -262,8 +239,6 @@ export function ServicesPanel({ settings, loading, error, onReload, save, render
           }
         />
       </section>
-
-      {renderExtra?.(settings)}
     </div>
   );
 }

@@ -23,7 +23,9 @@ describe('buildServicePlan', () => {
   it('checks both built-ins by default and bypasses their domains', () => {
     const plan = buildServicePlan(defaultSettings());
     expect(plan.checked.map((service) => service.id)).toEqual(['discord', 'youtube']);
-    expect(plan.tlsDomains).toEqual(expect.arrayContaining(['discord.com', 'youtube.com', 'googlevideo.com']));
+    expect(plan.tlsDomains).toEqual(
+      expect.arrayContaining(['discord.com', 'youtube.com', 'googlevideo.com', 'ytimg.com', 'youtubei.googleapis.com']),
+    );
     expect(plan.quicDomains).toContain('youtube.com');
     expect(plan.quicDomains).not.toContain('discord.com');
     expect(plan.excludeDomains).toEqual([]);

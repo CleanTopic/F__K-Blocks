@@ -30,7 +30,7 @@ const DEFAULT_SETTINGS = defaultSettings();
 export function App() {
   const { state, applyState } = useZapretState();
   const settingsHandle = useSettings();
-  const { save } = settingsHandle;
+  const { settings, save } = settingsHandle;
   const updates = useUpdates();
   const [view, setView] = useState<View>('status');
   const [settingsChanged, setSettingsChanged] = useState(false);
@@ -186,6 +186,7 @@ export function App() {
             )}
             {updates.update.status === 'available' && (
               <UpdateBanner
+                key={updates.update.version}
                 release={updates.update}
                 onOpen={() => void updates.openRelease()}
                 onHide={() => void hideUpdate()}
@@ -275,37 +276,42 @@ export function App() {
               </>
             ) : view === 'vpn' || view === 'sandbox' ? (
               <VpnPanel sandbox={view === 'sandbox'} />
+            ) : settingsHandle.loading ? (
+              <p className="loading-note" role="status">
+                {strings.services.loading}
+              </p>
+            ) : !settings ? (
+              <div className="notice notice-error" role="alert">
+                <p>{settingsHandle.error}</p>
+                <button type="button" className="btn" onClick={settingsHandle.reload}>
+                  {strings.services.retry}
+                </button>
+              </div>
+            ) : view === 'services' ? (
+              <ServicesPanel settings={settings} save={saveSettings} />
             ) : (
-              <ServicesPanel
-                settings={settingsHandle.settings}
-                loading={settingsHandle.loading}
-                error={settingsHandle.error}
-                onReload={settingsHandle.reload}
-                save={saveSettings}
-                renderExtra={(loaded) => (
-                  <>
-                    {!macPort && (
-                      <GeneratedStrategySection
-                        strategy={state.generatedStrategy}
-                        settings={loaded}
-                        busy={resetBusy}
-                        error={resetError}
-                        onReset={() => void resetGenerated()}
-                        save={settingsHandle.save}
-                      />
-                    )}
-                    <LogSection />
-                    <UpdatesSection
-                      settings={loaded}
-                      checking={updates.checking}
-                      outcome={updates.outcome}
-                      announced={updates.update.status === 'available' ? updates.update.version : null}
-                      onCheck={() => void updates.checkNow()}
-                      save={settingsHandle.save}
-                    />
-                  </>
+              <div className="services-screen">
+                <UpdatesSection
+                  settings={settings}
+                  checking={updates.checking}
+                  outcome={updates.outcome}
+                  checkError={updates.checkError}
+                  announced={updates.update.status === 'available' ? updates.update.version : null}
+                  onCheck={() => void updates.checkNow()}
+                  save={save}
+                />
+                {!macPort && (
+                  <GeneratedStrategySection
+                    strategy={state.generatedStrategy}
+                    settings={settings}
+                    busy={resetBusy}
+                    error={resetError}
+                    onReset={() => void resetGenerated()}
+                    save={save}
+                  />
                 )}
-              />
+                <LogSection />
+              </div>
             )}
           </div>
         </main>

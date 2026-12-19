@@ -305,6 +305,8 @@ export class ZapretOrchestrator {
           startMs = Date.now() - began;
           ready = this.deps.engine.readyConfirmed?.() ?? null;
           active = true;
+          // WinDivert reports ready before Lua initialization has completed.
+          if (strategy.id === 'domain-auto') await this.settle(controller.signal, AUTO_STRATEGY_READY_SETTLE_MS);
           if (!this.deps.engine.isRunning()) throw new Error('Процесс движка завершился до проверки.');
           if (launch) await this.settle(controller.signal, ready ? AUTO_STRATEGY_READY_SETTLE_MS : undefined);
           // Everything except the saved strategy is screened with the decisive pages only (one short wave instead of

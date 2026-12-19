@@ -129,6 +129,7 @@ function validate(input) {
     services: [],
     exclusions: [],
     checkUpdates: input.checkUpdates !== false,
+    useGitHubLogin: input.useGitHubLogin === true,
     autoSearch: input.autoSearch === 'full' ? 'full' : 'fast',
   };
   input.services.forEach((raw, index) => {
@@ -331,6 +332,7 @@ contextBridge.exposeInMainWorld('zapret', {
     await sleep(100);
     return update;
   },
+  installUpdate: async () => (calls.push('installUpdate'), false),
   openReleasePage: async () => (calls.push('openReleasePage'), update.status === 'available'),
   openDonate: async () => (calls.push('openDonate'), false),
   dismissUpdate: async () => {

@@ -20,6 +20,7 @@ it('shows zapret, VPN and sandbox first and marks the active page', () => {
     'zapret',
     'VPN',
     'sandbox',
+    'Настройки',
     'Сервисы и исключения',
   ]);
   expect(html).toMatch(/aria-current="page"[^]*?<span>sandbox<\/span>/);

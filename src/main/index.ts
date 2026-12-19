@@ -7,7 +7,6 @@ import {
   clipboard,
   dialog,
   ipcMain,
-  net,
   safeStorage,
   session,
   shell,
@@ -45,6 +44,7 @@ import { createLazyEngine } from './lazy-engine';
 import { createShutdown } from './shutdown';
 import { isAppUrl } from './navigation';
 import { PreferencesStore } from './preferences-store';
+import { fetchGitHub, prepareUpdate } from './windows-update';
 import { UpdateChecker } from './updates';
 import { isProcessElevated } from './elevation';
 import { createAwgBackend, createSingBoxBackend, runCommand } from './vpn-backends';
@@ -71,6 +71,7 @@ const Channel = {
   updateSettings: 'zapret:update-settings',
   state: 'zapret:state',
   getUpdateState: 'zapret:get-update-state',
+  installUpdate: 'zapret:install-update',
   checkForUpdates: 'zapret:check-for-updates',
   openReleasePage: 'zapret:open-release-page',
   openDonate: 'zapret:open-donate',
@@ -146,7 +147,9 @@ async function updateSettings(input: unknown): Promise<SettingsUpdateResult> {
   const previous = (await store!.read()).settings;
   await store!.update({ settings });
   // Switching the update check on or off changes what the banner may show right away.
-  if (previous.checkUpdates !== settings.checkUpdates) void updates?.refresh().catch(() => undefined);
+  if (previous.checkUpdates !== settings.checkUpdates || previous.useGitHubLogin !== settings.useGitHubLogin) {
+    void (settings.checkUpdates ? updates?.checkNow() : updates?.refresh())?.catch(() => undefined);
+  }
   return { ok: true, settings };
 }
 
@@ -163,10 +166,34 @@ function broadcastUpdate(state: UpdateState): void {
   sendToWindow(Channel.updateState, state);
 }
 
+let installingUpdate = false;
+async function installUpdate(): Promise<boolean> {
+  const state = updates?.getState();
+  if (process.platform !== 'win32' || !app.isPackaged || installingUpdate || shutdown || state?.status !== 'available')
+    return false;
+  installingUpdate = true;
+  try {
+    const execPath = await prepareUpdate(
+      process.execPath,
+      state.version,
+      app.getVersion(),
+      !!(await store!.read()).settings.useGitHubLogin,
+    );
+    if (shutdown) return false;
+    app.relaunch({ execPath, args: [] });
+    app.quit();
+    return true;
+  } catch (error) {
+    appLog?.write('[updates] installation failed: ' + (error instanceof Error ? error.name : 'error'));
+    installingUpdate = false;
+    return false;
+  }
+}
+
 function createUpdateChecker(): UpdateChecker {
   return new UpdateChecker({
     currentVersion: app.getVersion(),
-    fetch: (url, init) => net.fetch(url, init),
+    fetch: async (url, init) => fetchGitHub(url, init, !!(await store!.read()).settings.useGitHubLogin),
     read: async () => {
       const { settings, updates: stored } = await store!.read();
       return { checkUpdates: settings.checkUpdates, updates: stored };
@@ -180,7 +207,7 @@ function createUpdateChecker(): UpdateChecker {
       if (!isReleaseUrl(url)) throw new Error('Недопустимый адрес страницы релиза.');
       await shell.openExternal(url);
     },
-    log: (message) => console.warn(message),
+    log: (message) => appLog?.write(message),
     onState: broadcastUpdate,
   });
 }
@@ -468,6 +495,7 @@ function registerIpc(): void {
   });
   handle(Channel.getSettings, async (): Promise<UserSettings> => (await store!.read()).settings);
   handle(Channel.updateSettings, (_event, settings) => updateSettings(settings));
+  handle(Channel.installUpdate, installUpdate);
   handle(Channel.getUpdateState, () => updates!.getState());
   handle(Channel.checkForUpdates, () => updates!.checkNow());
   handle(Channel.openReleasePage, () => updates!.openReleasePage());
@@ -643,7 +671,12 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow = createWindow();
     void orchestrator.initialize().catch(() => undefined);
     // A few seconds after start, so the check never competes with the strategy selection.
-    updateTimer = setTimeout(() => void updates?.checkOnStartup().catch(() => undefined), UPDATE_CHECK_DELAY_MS);
+    const checkUpdates = () => void updates?.checkOnStartup().catch(() => undefined);
+    updateTimer = setTimeout(() => {
+      checkUpdates();
+      updateTimer = setInterval(checkUpdates, 60 * 60 * 1000);
+      updateTimer.unref();
+    }, UPDATE_CHECK_DELAY_MS);
     updateTimer.unref();
   });
 }

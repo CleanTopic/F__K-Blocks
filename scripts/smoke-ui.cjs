@@ -39,7 +39,7 @@ const flow = `(async () => {
   const sw = (name) => document.querySelector('[role=switch][aria-label="Проверять при подборе: ' + name + '"]');
   const out = {};
 
-  // --- Update banner: a newer release is announced; only the link to its page is offered ---
+  // --- Update banner: a newer release is announced ---
   out.updateBanner = await waitFor(() => updateBanner()?.getAttribute('role') === 'status' && updateBanner().innerText.includes('Доступна версия 9.9.9'));
   out.updateNotes = !!updateBanner()?.querySelector('details pre')?.textContent.includes('Исправления');
   out.updateButtonsLabelled = !!button('Открыть страницу релиза версии 9.9.9') && !!button('Скрыть версию 9.9.9');
@@ -134,15 +134,24 @@ const flow = `(async () => {
   out.bannerDismissed = await waitFor(() => !banner());
 
   // --- Updates: switch, manual check, hiding the announced version ---
-  const updatesSwitch = () => document.querySelector('[role=switch][aria-label="Проверять обновления при запуске"]');
+  out.updatesMoved = !document.getElementById('updates-title');
+  button('Настройки').click();
+  out.settingsScreen = await waitFor(() => document.title === 'F__K Blocks · Настройки' && !!document.getElementById('updates-title'));
+  const updatesSwitch = () => document.querySelector('[role=switch][aria-label="Проверять обновления автоматически"]');
   out.updatesSwitchOn = updatesSwitch()?.getAttribute('aria-checked') === 'true';
   updatesSwitch().click();
   out.updatesSwitchOff = await waitFor(() => updatesSwitch()?.getAttribute('aria-checked') === 'false');
   updatesSwitch().click();
   out.updatesSwitchOnAgain = await waitFor(() => updatesSwitch()?.getAttribute('aria-checked') === 'true');
+  const gitLogin = () => button('Вход через Git Credential Manager');
+  out.loginOptIn = gitLogin()?.getAttribute('aria-checked') === 'false';
+  gitLogin().click();
+  out.loginEnabled = await waitFor(() => gitLogin()?.getAttribute('aria-checked') === 'true');
   out.noRestartForUpdateSwitch = !banner();
   button('Проверить сейчас').click();
   out.checkFound = await waitFor(() => text().includes('Найдена версия 9.9.9'));
+  button('Обновить и перезапустить').click();
+  out.installFallback = await waitFor(() => text().includes('Не удалось установить обновление') && !!button('Открыть страницу релиза версии 9.9.9'));
   button('Скрыть версию 9.9.9').click();
   out.updateHidden = await waitFor(() => !updateBanner());
   button('Проверить сейчас').click();
@@ -256,7 +265,9 @@ app
       update, // Steam removed
       update, // update check off
       update, // update check on
+      update, // opt into GitHub credentials
       'checkForUpdates',
+      'installUpdate',
       'dismissUpdate',
       'checkForUpdates',
       'resetGeneratedStrategy',
@@ -276,7 +287,8 @@ app
       'vpn:setKillSwitch:false',
     ];
     const payloadsOk = (payloads) =>
-      payloads.length === 10 &&
+      payloads.length === 11 &&
+      payloads[10].useGitHubLogin === true &&
       payloads[0].services[0].name === '' &&
       payloads[0].services[0].domains.join() === 'steampowered.com,steamcommunity.com' &&
       payloads[1].services[0].name === 'Steam' &&

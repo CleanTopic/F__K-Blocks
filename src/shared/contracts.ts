@@ -125,6 +125,7 @@ export interface UserSettings {
   exclusions: string[];
   /** Ask api.github.com once a day (shortly after start) whether a newer release exists. */
   checkUpdates: boolean;
+  useGitHubLogin?: boolean;
   /** Automatic search: `fast` tries the most promising variants (a few minutes), `full` tries all of them. */
   autoSearch: AutoSearchMode;
 }
@@ -147,7 +148,8 @@ export interface ReleaseInfo {
 }
 
 /** `error` is only ever the result of a manual check; automatic checks fail silently. */
-export type UpdateState = { status: 'none' } | ({ status: 'available' } & ReleaseInfo) | { status: 'error' };
+export type UpdateState =
+  { status: 'none' } | ({ status: 'available' } & ReleaseInfo) | { status: 'error'; message?: string };
 
 /** Experimental VPN (sing-box / AmneziaWG). Secrets never leave the main process: the renderer only sees this metadata. */
 export type VpnProfileKind = 'vless' | 'awg';
@@ -259,6 +261,7 @@ export interface ZapretApi {
   getUpdateState(): Promise<UpdateState>;
   /** Manual check: ignores the 24 h throttle and the "enabled" switch, never installs anything. */
   checkForUpdates(): Promise<UpdateState>;
+  installUpdate?(): Promise<boolean>;
   /** Opens the page of the release the main process knows about; the renderer cannot pass a URL. */
   openReleasePage(): Promise<boolean>;
   /** Opens the donation page of a known service; the main process owns the URLs. False when not configured. */

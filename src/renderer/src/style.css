@@ -597,6 +597,7 @@ h2[tabindex='-1']:focus:not(:focus-visible),
 }
 .notice-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--s-2);
 }
 .notice-restart {

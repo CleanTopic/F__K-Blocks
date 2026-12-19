@@ -35,11 +35,7 @@ const NONE: UpdateState = { status: 'none' };
 const asAvailable = (release: ReleaseInfo): UpdateState => ({ status: 'available', ...release });
 
 type FetchOutcome =
-  | { kind: 'release'; release: ReleaseInfo }
-  | { kind: 'no-update' }
-  /** 404: the project has no published release yet. */
-  | { kind: 'no-releases' }
-  | { kind: 'failed'; reason: string };
+  { kind: 'release'; release: ReleaseInfo } | { kind: 'no-update' } | { kind: 'failed'; reason: string };
 
 /**
  * Checks GitHub for a newer release and keeps the resulting state.
@@ -123,6 +119,12 @@ export class UpdateChecker {
     const outcome = await this.fetchLatest();
     if (outcome.kind === 'failed') {
       this.deps.log(`[updates] check failed: ${outcome.reason}`);
+      if (manual && outcome.reason === 'GitHub access denied')
+        return {
+          status: 'error',
+          message:
+            'GitHub не предоставил доступ к релизу. Для закрытого проекта включите вход через Git Credential Manager и проверьте доступ аккаунта.',
+        };
       return manual ? { status: 'error' } : this.state;
     }
     const next = await this.locked(async () => {
@@ -139,7 +141,6 @@ export class UpdateChecker {
       await this.deps.write(stored);
       return stored;
     });
-    if (outcome.kind === 'no-releases') this.deps.log('[updates] the project has no releases yet');
     return this.setState(this.visibleRelease(next));
   }
 
@@ -169,7 +170,7 @@ export class UpdateChecker {
         },
         signal,
       });
-      if (response.status === 404) return { kind: 'no-releases' };
+      if (response.status === 404 || response.status === 401) return { kind: 'failed', reason: 'GitHub access denied' };
       if (!response.ok) return { kind: 'failed', reason: `HTTP ${response.status}` };
       const body = await response.text();
       if (body.length > UPDATE_MAX_RESPONSE_CHARS) return { kind: 'failed', reason: 'response too large' };

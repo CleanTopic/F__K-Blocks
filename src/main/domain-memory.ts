@@ -60,18 +60,20 @@ export class DomainMemory {
       if (seeds.size === MAX_HOSTS) break;
       if (!seeds.has(host)) seeds.set(host, n);
     }
-    const prefix = '--lua-init=fkb_seeds={';
+    // Spaces force Node to quote this Windows argument, preserving the Lua quotes through Cygwin.
+    // Lua accepts semicolons between fields without triggering Cygwin's {a,b} expansion.
+    const prefix = '--lua-init=fkb_seeds = {';
     const entries: string[] = [];
     let length = prefix.length + 2; // Surrounding quotes in the Windows command line.
     for (const [host, n] of seeds) {
       // Only a validated ASCII DNS name and a single decimal digit can reach this fixed Lua literal.
       const field = `['${host}']=${n}`;
-      const cost = field.length + 1; // Comma or closing brace.
+      const cost = field.length + 1; // Separator or closing brace.
       if (length + cost > MAX_SEED_LENGTH) continue;
       entries.push(field);
       length += cost;
     }
-    return entries.length ? [prefix + entries.join(',') + '}'] : [];
+    return entries.length ? [prefix + entries.join(';') + '}'] : [];
   }
 
   current(host: string): number | undefined {

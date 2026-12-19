@@ -197,6 +197,7 @@ export function validateSettings(
   });
 
   // Update check switch.
+  if (input.useGitHubLogin === true) settings.useGitHubLogin = true;
   if (typeof input.checkUpdates === 'boolean') settings.checkUpdates = input.checkUpdates;
   else if (input.checkUpdates !== undefined) issue('checkUpdates', 'Значение должно быть «включено» или «выключено».');
 
