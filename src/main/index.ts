@@ -38,6 +38,7 @@ import { createEngineProcess, createMacEngineProcess, type EngineProcess } from 
 import { ZapretOrchestrator } from './orchestrator';
 import { createLazyEngine } from './lazy-engine';
 import { createShutdown } from './shutdown';
+import { isAppUrl } from './navigation';
 import { PreferencesStore } from './preferences-store';
 import { UpdateChecker } from './updates';
 import { isProcessElevated } from './elevation';
@@ -438,11 +439,6 @@ function registerIpc(): void {
   });
 }
 
-function isAppUrl(url: string): boolean {
-  if (devServerUrl) return url.startsWith(devServerUrl);
-  return url.startsWith('file://');
-}
-
 function createWindow(): BrowserWindow {
   const window = new BrowserWindow({
     width: 1040,
@@ -466,9 +462,12 @@ function createWindow(): BrowserWindow {
   window.once('ready-to-show', () => window.show());
   // The app is a single local page: no new windows, no navigation away from it.
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  window.webContents.on('will-navigate', (event, url) => {
-    if (!isAppUrl(url)) event.preventDefault();
-  });
+  const guardNavigation = (event: { preventDefault(): void; url: string }) => {
+    if (!isAppUrl(event.url, rendererIndex, devServerUrl)) event.preventDefault();
+  };
+  window.webContents.on('will-navigate', guardNavigation);
+  window.webContents.on('will-redirect', guardNavigation);
+  window.webContents.on('will-frame-navigate', guardNavigation);
   window.on('closed', () => {
     if (mainWindow === window) {
       mainWindow = null;
