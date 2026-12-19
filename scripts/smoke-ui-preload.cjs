@@ -94,8 +94,9 @@ let settings = demo
       ],
       exclusions: ['gosuslugi.ru', 'sberbank.ru'],
       checkUpdates: true,
+      autoSearch: 'fast',
     }
-  : { builtin: { discord: true, youtube: true }, services: [], exclusions: [], checkUpdates: true };
+  : { builtin: { discord: true, youtube: true }, services: [], exclusions: [], checkUpdates: true, autoSearch: 'fast' };
 
 // Update check mock: the smoke scenario starts with a newer release announced, the demo with none.
 const release = {
@@ -128,6 +129,7 @@ function validate(input) {
     services: [],
     exclusions: [],
     checkUpdates: input.checkUpdates !== false,
+    autoSearch: input.autoSearch === 'full' ? 'full' : 'fast',
   };
   input.services.forEach((raw, index) => {
     const at = `services.${index}`;

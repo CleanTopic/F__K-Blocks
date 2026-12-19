@@ -11,13 +11,31 @@ export const ZAPRET2_VERSION = 'v1.0.4';
 /**
  * Automatic strategy search (a port of the blockcheck2 algorithm, see docs/auto-strategy.md).
  * It starts only after every ready-made strategy failed and has its own budget, on top of SELECTION_TIMEOUT_MS.
+ * Two modes: `fast` tries about forty TLS candidates, `full` about a hundred and sixty (the fast ones first).
  */
-/** Upper bound of candidates tried by one search (the generator yields about 110 in total). */
-export const AUTO_STRATEGY_MAX_CANDIDATES = 120;
-/** Overall time budget of one search; at about 4-6 s per candidate the whole list takes 8-10 minutes. */
-export const AUTO_STRATEGY_TIMEOUT_MS = 600_000;
+/** Upper bound of candidates of one protocol tried by one search. */
+export const AUTO_STRATEGY_MAX_CANDIDATES = 200;
+/**
+ * Time budgets of one search by mode, in milliseconds. At about 4-6 s per candidate (engine start, a pause,
+ * probes with a 3 s timeout) the TLS stage of the quick mode (43 candidates) takes 3-4.5 minutes and the
+ * whole list of the full mode (160) 11-16 minutes. HTTP and QUIC stages start only after a TLS strategy was
+ * found; they are soft budgets, checked between candidates, and running out of one is not a failure.
+ */
+export const AUTO_STRATEGY_BUDGETS = {
+  fast: { tlsMs: 360_000, httpMs: 150_000, quicMs: 90_000 },
+  full: { tlsMs: 1_500_000, httpMs: 600_000, quicMs: 180_000 },
+} as const;
 /** Pause between starting the engine and probing a generated candidate, so winws2 can set its filter up. */
 export const AUTO_STRATEGY_SETTLE_MS = 400;
+/** TCP port of the HTTP profile of a generated strategy; the filter of the engine is extended by it. */
+export const HTTP_PORT = '80';
+/** Domains whose plain-HTTP side is probed by the search (they redirect to HTTPS), per built-in service. */
+export const HTTP_PROBE_HOSTS: Readonly<Record<string, string>> = {
+  discord: 'discord.com',
+  youtube: 'www.youtube.com',
+};
+/** The QUIC probe target (a host with HTTP/3): YouTube is the only built-in service that uses QUIC. */
+export const QUIC_PROBE_HOST = 'www.youtube.com';
 
 /** Number of trailing engine log lines included in failure logs. */
 export const ENGINE_LOG_TAIL_LINES = 20;

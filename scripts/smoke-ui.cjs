@@ -151,6 +151,8 @@ const flow = `(async () => {
   // --- Found strategy: details of the automatic search result, then the reset button ---
   out.generatedSection = text().includes('Найденная стратегия') && text().includes('multisplit, позиция midsld') && text().includes('v1.0.4');
   out.generatedArgs = text().includes('--lua-desync=multisplit:pos=midsld');
+  const searchSwitch = document.querySelector('[role=switch][aria-label="Полный перебор вариантов при автоподборе"]');
+  out.autoSearchSwitchOff = searchSwitch?.getAttribute('aria-checked') === 'false';
   button('Сбросить найденную стратегию multisplit, позиция midsld').click();
   out.generatedReset = await waitFor(() => text().includes('Автоподбор не понадобился') && !button('Сбросить'));
   out.noRestartForReset = !banner();

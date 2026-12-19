@@ -1,6 +1,6 @@
 import path from 'node:path';
-import { DISCORD_VOICE_PORTS, QUIC_PORTS, TCP_PORTS, UDP_PORTS } from '../shared/config';
-import { isAllowedDesyncArgs } from './blockcheck/allowlist';
+import { DISCORD_VOICE_PORTS, HTTP_PORT, QUIC_PORTS, TCP_PORTS, UDP_PORTS } from '../shared/config';
+import { resolveStoredStrategy } from './blockcheck/composite';
 import type { HostlistFiles } from './hostlists';
 
 export interface Strategy {
@@ -56,18 +56,25 @@ function checkInputs(root: string, hostlists: HostlistFiles): void {
   }
 }
 
-/** The three profiles (TLS, QUIC, Discord voice) around one TLS desync chain. */
-function buildArgs(
-  root: string,
-  luaArgs: string[],
-  hostlists: HostlistFiles,
-  variant: Pick<ProfileVariant, 'tls' | 'quicRepeats' | 'discordVoice'>,
-): string[] {
+/** Desync chains that replace the defaults of a profile set; the HTTP profile exists only when `http` is given. */
+interface ProfileChains {
+  tls: string[];
+  quicRepeats: number;
+  discordVoice: string[];
+  /** Replaces the QUIC `fake` chain of the variant. */
+  quic?: string[];
+  /** Adds a profile for plain HTTP (TCP port 80) and extends the WinDivert filter by that port. */
+  http?: string[];
+}
+
+/** The profiles (TLS, optional HTTP, QUIC, Discord voice) around one TLS desync chain. */
+function buildArgs(root: string, luaArgs: string[], hostlists: HostlistFiles, chains: ProfileChains): string[] {
   const exclude = hostlists.exclude ? [`--hostlist-exclude=${hostlists.exclude}`] : [];
   const resolvedRoot = path.resolve(root);
+  const tcpPorts = chains.http ? `${TCP_PORTS},${HTTP_PORT}` : TCP_PORTS;
   return [
     `--chdir=${resolvedRoot}`,
-    `--wf-tcp-out=${TCP_PORTS}`,
+    `--wf-tcp-out=${tcpPorts}`,
     `--wf-udp-out=${UDP_PORTS}`,
     ...luaArgs,
     '--new',
@@ -77,7 +84,19 @@ function buildArgs(
     `--hostlist=${hostlists.tls}`,
     ...exclude,
     '--payload=tls_client_hello',
-    ...variant.tls,
+    ...chains.tls,
+    ...(chains.http
+      ? [
+          '--new',
+          '--name=services-http',
+          `--filter-tcp=${HTTP_PORT}`,
+          '--filter-l7=http',
+          `--hostlist=${hostlists.tls}`,
+          ...exclude,
+          '--payload=http_req',
+          ...chains.http,
+        ]
+      : []),
     '--new',
     '--name=services-quic',
     `--filter-udp=${QUIC_PORTS}`,
@@ -85,13 +104,13 @@ function buildArgs(
     `--hostlist=${hostlists.quic}`,
     ...exclude,
     '--payload=quic_initial',
-    `--lua-desync=fake:blob=fake_default_quic:repeats=${variant.quicRepeats}`,
+    ...(chains.quic ?? [`--lua-desync=fake:blob=fake_default_quic:repeats=${chains.quicRepeats}`]),
     '--new',
     '--name=discord-voice',
     `--filter-udp=${DISCORD_VOICE_PORTS}`,
     '--filter-l7=discord,stun',
     '--payload=discord_ip_discovery,stun',
-    ...variant.discordVoice,
+    ...chains.discordVoice,
   ];
 }
 
@@ -110,22 +129,35 @@ export function buildStrategies(root: string, luaArgs: string[], hostlists: Host
 }
 
 /**
- * Profile of an automatically found strategy: the QUIC and Discord voice profiles of the first built-in
- * variant, and the TLS desync chain `desync`. Throws unless `desync` is exactly a candidate of the blockcheck
- * generator (src/engine/blockcheck): the chain may come from the preferences file, which is not trusted.
+ * Profile of an automatically found strategy: the Discord voice profile of the first built-in variant, the TLS
+ * chain `generated.args`, and optionally an HTTP profile (`httpArgs`) and a replacement of the QUIC chain
+ * (`quicArgs`). Throws unless every chain is exactly a candidate of the blockcheck generator for its protocol
+ * (src/engine/blockcheck): the chains may come from the preferences file, which is not trusted.
  */
 export function buildGeneratedStrategy(
   root: string,
   luaArgs: string[],
   hostlists: HostlistFiles,
-  generated: { id: string; name: string; args: readonly string[] },
+  generated: {
+    id: string;
+    name: string;
+    args: readonly string[];
+    httpArgs?: readonly string[] | null;
+    quicArgs?: readonly string[] | null;
+  },
 ): Strategy {
   checkInputs(root, hostlists);
-  if (!isAllowedDesyncArgs(generated.args)) throw new TypeError('desync arguments are not in the allowlist');
+  const resolved = resolveStoredStrategy(generated);
+  if (!resolved) throw new TypeError('desync arguments are not in the allowlist');
   const base = variants[0];
   return {
     id: generated.id,
     name: generated.name,
-    args: buildArgs(root, luaArgs, hostlists, { ...base, tls: [...generated.args] }),
+    args: buildArgs(root, luaArgs, hostlists, {
+      ...base,
+      tls: [...resolved.tls.args],
+      ...(resolved.http ? { http: [...resolved.http.args] } : {}),
+      ...(resolved.quic ? { quic: [...resolved.quic.args] } : {}),
+    }),
   };
 }

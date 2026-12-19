@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { HostlistFiles } from './hostlists';
-import { allCandidateList } from './blockcheck';
+import { allCandidateList, composeStrategy } from './blockcheck';
 import { buildGeneratedStrategy, buildStrategies } from './strategies';
 
 const root = path.resolve('resources', 'zapret2');
@@ -117,5 +117,81 @@ describe('buildGeneratedStrategy', () => {
 
   it('keeps the checks of the built-in builder', () => {
     expect(() => buildGeneratedStrategy('relative', luaArgs, hostlists, generated)).toThrow(TypeError);
+  });
+});
+
+describe('buildGeneratedStrategy with HTTP and QUIC chains', () => {
+  const tls = allCandidateList('tls').find((c) => c.family === 'split')!;
+  const http = allCandidateList('http').find((c) => c.family === 'split')!;
+  const quic = allCandidateList('quic')[2];
+  const base = { id: 'auto-test', name: 'test', args: tls.args };
+  const section = (args: string[], name: string) => {
+    const start = args.indexOf(`--name=${name}`);
+    return start < 0
+      ? null
+      : args.slice(start, args.indexOf('--new', start) < 0 ? undefined : args.indexOf('--new', start));
+  };
+
+  it('adds an HTTP profile on port 80 and extends the TCP filter only when an HTTP chain is given', () => {
+    const plain = buildGeneratedStrategy(root, luaArgs, hostlists, base);
+    expect(plain.args.some((arg) => arg.includes('services-http'))).toBe(false);
+    expect(plain.args).toContain('--wf-tcp-out=443,2053,2083,2087,2096,8443');
+
+    const withHttp = buildGeneratedStrategy(root, luaArgs, hostlists, { ...base, httpArgs: http.args });
+    expect(withHttp.args).toContain('--wf-tcp-out=443,2053,2083,2087,2096,8443,80');
+    expect(section(withHttp.args, 'services-http')).toEqual([
+      '--name=services-http',
+      '--filter-tcp=80',
+      '--filter-l7=http',
+      `--hostlist=${hostlists.tls}`,
+      `--hostlist-exclude=${hostlists.exclude}`,
+      '--payload=http_req',
+      ...http.args,
+    ]);
+    // The TLS profile is untouched and still comes first.
+    expect(section(withHttp.args, 'services-tls')).toEqual(section(plain.args, 'services-tls'));
+    expect(withHttp.args.indexOf('--name=services-tls')).toBeLessThan(withHttp.args.indexOf('--name=services-http'));
+  });
+
+  it('replaces only the QUIC chain when a QUIC chain is given', () => {
+    const plain = buildGeneratedStrategy(root, luaArgs, hostlists, base);
+    const withQuic = buildGeneratedStrategy(root, luaArgs, hostlists, { ...base, quicArgs: quic.args });
+    expect(section(withQuic.args, 'services-quic')).toEqual([
+      ...section(plain.args, 'services-quic')!.slice(0, -1),
+      ...quic.args,
+    ]);
+    expect(section(withQuic.args, 'discord-voice')).toEqual(section(plain.args, 'discord-voice'));
+    expect(withQuic.args).toContain('--wf-tcp-out=443,2053,2083,2087,2096,8443');
+  });
+
+  it('builds the composed strategy of the generator', () => {
+    const composed = composeStrategy({ tls, http, quic });
+    const built = buildGeneratedStrategy(root, luaArgs, hostlists, {
+      id: composed.id,
+      name: composed.name,
+      args: composed.tls.args,
+      httpArgs: composed.http!.args,
+      quicArgs: composed.quic!.args,
+    });
+    expect(built.id).toBe(composed.id);
+    expect(section(built.args, 'services-http')).not.toBeNull();
+  });
+
+  it('refuses a chain that is not a candidate of its own protocol', () => {
+    const tlsOnly = allCandidateList('tls').find((c) => c.family === 'seqovl')!;
+    for (const extra of [
+      { httpArgs: tlsOnly.args },
+      { httpArgs: ['--lua-desync=exec:cmd=calc'] },
+      { httpArgs: [...http.args, '--debug'] },
+      { httpArgs: [] },
+      { quicArgs: http.args },
+      { quicArgs: ['--filter-udp=1-65535'] },
+    ]) {
+      expect(() => buildGeneratedStrategy(root, luaArgs, hostlists, { ...base, ...extra })).toThrow(TypeError);
+    }
+    // An HTTP chain in the TLS slot is refused too.
+    expect(() => buildGeneratedStrategy(root, luaArgs, hostlists, { ...base, args: [...http.args, '--x'] })).toThrow(
+      TypeError,
+    );
   });
 });

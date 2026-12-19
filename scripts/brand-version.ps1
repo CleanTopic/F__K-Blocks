@@ -4,10 +4,13 @@ $exe=[IO.Path]::GetFullPath($ExePath)
 if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Target executable not found' }
 $repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if (-not $Version) { $Version = [string](Get-Content -LiteralPath (Join-Path $repoRoot 'package.json') -Raw | ConvertFrom-Json).version }
-if ($Version -notmatch '^(\d+)\.(\d+)\.(\d+)$') { throw 'Windows version must use numeric major.minor.patch format.' }
+# $Version is X.Y.Z or a pre-release X.Y.Z-beta.N / X.Y.Z-rc.N. FileVersion is numeric (X.Y.Z.0),
+# ProductVersion (AssemblyInformationalVersion) keeps the full string.
+if ($Version -notmatch '^(\d+)\.(\d+)\.(\d+)(-(beta|rc)\.[1-9]\d*)?$') { throw 'Windows version must be X.Y.Z, X.Y.Z-beta.N or X.Y.Z-rc.N.' }
 $versionParts = @($Matches[1], $Matches[2], $Matches[3])
 foreach ($part in $versionParts) { if ([long]$part -gt 65535) { throw 'Each Windows version component must be at most 65535.' } }
-$fileVersion = "$Version.0"
+$numericVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+$fileVersion = "$numericVersion.0"
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 Add-Type @"
 using System;
@@ -30,7 +33,7 @@ $dir=Join-Path $workRoot ('fkb-version-'+[guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($dir) | Out-Null
 try {
  $source=Join-Path $dir 'version.cs'; $stub=Join-Path $dir 'F__K Blocks.exe'
- $code=@('using System.Reflection;', '[assembly: AssemblyTitle("F__K Blocks")]', '[assembly: AssemblyProduct("F__K Blocks")]', '[assembly: AssemblyDescription("F__K Blocks")]', "[assembly: AssemblyVersion(`"$fileVersion`")]", "[assembly: AssemblyFileVersion(`"$fileVersion`")]", 'class Stub { static void Main() {} }')
+ $code=@('using System.Reflection;', '[assembly: AssemblyTitle("F__K Blocks")]', '[assembly: AssemblyProduct("F__K Blocks")]', '[assembly: AssemblyDescription("F__K Blocks")]', "[assembly: AssemblyVersion(`"$fileVersion`")]", "[assembly: AssemblyFileVersion(`"$fileVersion`")]", "[assembly: AssemblyInformationalVersion(`"$Version`")]", 'class Stub { static void Main() {} }')
  [IO.File]::WriteAllLines($source,$code)
  & $csc /nologo /target:exe "/out:$stub" $source
  if ($LASTEXITCODE -ne 0) { throw 'Version resource generation failed' }

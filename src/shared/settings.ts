@@ -10,7 +10,7 @@ import {
   MAX_SERVICE_NAME_LENGTH,
   PROBE_TARGETS,
 } from './config';
-import { findCandidate } from '../engine/blockcheck/allowlist';
+import { resolveStoredStrategy } from '../engine/blockcheck/composite';
 import type {
   BuiltinServiceId,
   CustomService,
@@ -55,6 +55,7 @@ export const defaultSettings = (): UserSettings => ({
   services: [],
   exclusions: [],
   checkUpdates: true,
+  autoSearch: 'fast',
 });
 
 export const defaultPreferences = (): Preferences => ({
@@ -194,6 +195,10 @@ export function validateSettings(
   if (typeof input.checkUpdates === 'boolean') settings.checkUpdates = input.checkUpdates;
   else if (input.checkUpdates !== undefined) issue('checkUpdates', 'Значение должно быть «включено» или «выключено».');
 
+  // Automatic search mode.
+  if (input.autoSearch === 'fast' || input.autoSearch === 'full') settings.autoSearch = input.autoSearch;
+  else if (input.autoSearch !== undefined) issue('autoSearch', 'Режим автоподбора должен быть «быстрый» или «полный».');
+
   // Exclusions.
   const rawExclusions = input.exclusions;
   if (rawExclusions !== undefined && !Array.isArray(rawExclusions))
@@ -256,23 +261,28 @@ export function parsePreferences(raw: unknown, idFactory: IdFactory = randomId):
 const ZAPRET_VERSION_PATTERN = /^v\d{1,3}(?:\.\d{1,3}){1,3}$/;
 
 /**
- * The preferences file is user-writable, so the arguments are accepted only if they are exactly a candidate of
- * the blockcheck generator; the id and the name are taken from that candidate, never from the file.
+ * The preferences file is user-writable, so every chain is accepted only if it is exactly a candidate of the
+ * blockcheck generator for its protocol (`args`: TLS, `httpArgs`: HTTP, `quicArgs`: QUIC); the id and the name
+ * are rebuilt from the candidates, never taken from the file. Files written before HTTP and QUIC were searched
+ * have only `args` and read as a TLS-only strategy.
  */
 export function parseGeneratedStrategy(raw: unknown): GeneratedStrategy | null {
   if (!isRecord(raw)) return null;
-  const candidate = findCandidate(raw.args);
-  if (!candidate) return null;
+  const resolved = resolveStoredStrategy(raw);
+  if (!resolved) return null;
   const created = typeof raw.createdAt === 'string' ? new Date(raw.createdAt) : null;
   if (!created || Number.isNaN(created.getTime())) return null;
   if (typeof raw.zapretVersion !== 'string' || !ZAPRET_VERSION_PATTERN.test(raw.zapretVersion)) return null;
-  return {
-    id: candidate.id,
-    name: candidate.name,
-    args: [...candidate.args],
+  const strategy: GeneratedStrategy = {
+    id: resolved.id,
+    name: resolved.name,
+    args: [...resolved.tls.args],
     createdAt: created.toISOString(),
     zapretVersion: raw.zapretVersion,
   };
+  if (resolved.http) strategy.httpArgs = [...resolved.http.args];
+  if (resolved.quic) strategy.quicArgs = [...resolved.quic.args];
+  return strategy;
 }
 
 function parseUpdatePreferences(raw: Record<string, unknown>): UpdatePreferences {

@@ -7,8 +7,8 @@
  * bash and curl; only its search order and its parameter values are reused here. See docs/auto-strategy.md.
  *
  * Every list below is a subset of the blockcheck2 list, in the same relative order. blockcheck2 would run
- * thousands of tests; the subsets keep one search to about a hundred candidates. All values are fixed
- * literals: no user input ever reaches winws2 arguments.
+ * thousands of tests; the subsets keep a search to a few hundred candidates, and the `FAST_*` subsets (the quick
+ * mode) to about forty per protocol. All values are fixed literals: no user input ever reaches winws2 arguments.
  */
 
 export const BLOCKCHECK_SOURCE = {
@@ -39,6 +39,13 @@ export const SEQOVL_DISORDER_PAIRS = [
 export const FIXED_TTLS = [3, 4, 6, 8] as const;
 /** def.inc FOOLINGS46_TCP (the part shared by IPv4 and IPv6), subset and in the same order. */
 export const TCP_FOOLINGS = ['tcp_md5', 'badsum', 'tcp_seq=-3000', 'tcp_ack=-66000:tcp_ts_up', 'tcp_ts=-1000'] as const;
+/** Quick mode: the fixed TTLs, foolings and automatic TTL deltas tried first (a heuristic, see docs/auto-strategy.md). */
+export const FAST_TTLS = [4, 8] as const;
+export const FAST_FOOLINGS = ['tcp_md5', 'badsum'] as const;
+export const FAST_AUTOTTL_DELTAS = [2, 3] as const;
+/** Quick mode: split positions of 20-multi.sh for TLS. */
+export const FAST_SPLIT_POSITIONS = ['2', 'sniext+1', 'midsld', '1,midsld'] as const;
+
 /** def.inc MIN_AUTOTTL_DELTA..MAX_AUTOTTL_DELTA = 1..5; subset. Written as `-delta,3-20`, as in blockcheck2. */
 export const AUTOTTL_DELTAS = [2, 3] as const;
 export const AUTOTTL_RANGE = '3-20';
@@ -56,3 +63,32 @@ export const HOSTFAKE_MIDHOST = 'midsld';
 /** Built-in blob of zapret-lib.lua v1.0.4 and an inline all-zero blob; the only blobs candidates may reference. */
 export const BLOB_FAKE_TLS = 'fake_default_tls';
 export const BLOB_ZERO = '0x00000000';
+
+/** 35-hostfake.sh: `disorder_after` variant of hostfakesplit (kept for the plain variant only). */
+export const HOSTFAKE_DISORDER = 'disorder_after';
+
+/** Built-in blobs of the engine for the other two protocols (the same set as for TLS: nothing from files). */
+export const BLOB_FAKE_HTTP = 'fake_default_http';
+export const BLOB_FAKE_QUIC = 'fake_default_quic';
+
+/** 10-http-basic.sh, unchanged (the `http_*` functions of zapret-antidpi.lua). */
+export const HTTP_BASIC = [
+  'http_hostcase',
+  'http_hostcase:spell=hoSt',
+  'http_domcase',
+  'http_methodeol',
+  'http_unixeol',
+] as const;
+/** 15-misc.sh, HTTP: tcpseg positions (repeats 1 and 20 as for TLS). */
+export const HTTP_TCPSEG_POSITIONS = ['0,method+2', '0,midsld'] as const;
+/** 20-multi.sh, HTTP: `method+2 midsld method+2,midsld`, unchanged. */
+export const HTTP_SPLIT_POSITIONS = ['method+2', 'midsld', 'method+2,midsld'] as const;
+/** Quick mode: the HTTP split positions tried first. */
+export const FAST_HTTP_SPLIT_POSITIONS = ['method+2', 'midsld'] as const;
+/** 30-faked.sh / 50-fake-multi.sh, HTTP: one of the three split positions. */
+export const HTTP_FAKED_SPLIT = 'midsld';
+
+/** 90-quic.sh: `fake` repeats, unchanged. */
+export const QUIC_FAKE_REPEATS = [1, 2, 5, 10, 20] as const;
+/** 90-quic.sh: UDP fragment positions for `send:ipfrag:ipfrag_pos_udp=`, unchanged. */
+export const QUIC_IPFRAG_POSITIONS = [8, 16, 32, 64] as const;

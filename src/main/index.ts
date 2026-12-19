@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, net, session, shell, type IpcMainInvokeEve
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runDiagnostics } from '../diagnostics/index';
+import { probeExtra } from '../diagnostics/extra-probes';
 import { probeServices } from '../diagnostics/probes';
 import { inspectBundledInstallation } from '../engine/index';
 import { writeHostlists, type HostlistFiles } from '../engine/hostlists';
@@ -188,7 +189,8 @@ function createOrchestrator(): ZapretOrchestrator {
             : [],
     probe: mac ? probeMac : probeServices,
     engine,
-    autoCandidates: mac ? undefined : generateCandidates,
+    autoCandidates: mac ? undefined : (protocol, mode) => generateCandidates({ protocol, mode }),
+    probeExtra: mac ? undefined : probeExtra,
     readPreferences: async () => {
       const { enabled, lastStrategy, generatedStrategy } = await store!.read();
       return { enabled, lastStrategy, generatedStrategy: mac ? null : generatedStrategy };

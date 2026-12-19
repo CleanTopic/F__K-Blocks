@@ -9,12 +9,21 @@ import { LogBuffer } from './log-buffer';
 import { MAC_PROXY_PORT, macStrategies } from '../engine/macos';
 import { forgetPid, reapOrphan, recordPid } from './orphan-process';
 
+/** Desync chains of an automatically found strategy. */
+export interface GeneratedChains {
+  name: string;
+  args: readonly string[];
+  httpArgs?: readonly string[] | null;
+  quicArgs?: readonly string[] | null;
+}
+
 export interface EngineProcess {
   /**
-   * `generated` selects a strategy of the automatic search instead of a built-in one by `id`; its arguments
-   * must be an allowlisted candidate (src/engine/blockcheck), otherwise start() fails before any process is spawned.
+   * `generated` selects a strategy of the automatic search instead of a built-in one by `id`; each chain
+   * (`args`: TLS, `httpArgs`, `quicArgs`) must be an allowlisted candidate of its protocol (src/engine/blockcheck),
+   * otherwise start() fails before any process is spawned.
    */
-  start(id: string, signal: AbortSignal, generated?: { name: string; args: readonly string[] }): Promise<void>;
+  start(id: string, signal: AbortSignal, generated?: GeneratedChains): Promise<void>;
   stop(): Promise<void>;
   dispose(): Promise<void>;
   isRunning(): boolean;
