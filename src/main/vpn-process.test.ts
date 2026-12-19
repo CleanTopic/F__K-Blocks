@@ -56,6 +56,20 @@ const spawned = async (children: unknown[]) => {
   for (let i = 0; i < 200 && children.length === 0; i++) await tick();
 };
 
+describe('createVpnEngineProcess integrity', () => {
+  it('does not spawn when verification fails', async () => {
+    const root = await fixture();
+    const verify = vi.fn().mockRejectedValue(new Error('integrity'));
+    const { engine, spawn } = harness(root, { verify });
+    await expect(engine.start({ executable: 'sing-box.exe', args: [] }, new AbortController().signal)).rejects.toThrow(
+      'integrity',
+    );
+    await expect(engine.runOnce({ executable: 'sing-box.exe', args: [] }, 1000)).rejects.toThrow('integrity');
+    expect(verify).toHaveBeenCalledWith(root, 'sing-box.exe');
+    expect(spawn).not.toHaveBeenCalled();
+  });
+});
+
 describe('createVpnEngineProcess', () => {
   it('rejects a relative engine directory', () => {
     expect(() => createVpnEngineProcess('engines')).toThrow();

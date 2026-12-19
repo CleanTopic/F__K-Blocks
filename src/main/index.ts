@@ -43,6 +43,8 @@ import { createAwgBackend, createSingBoxBackend, runCommand } from './vpn-backen
 import { VpnFirewall } from './vpn-firewall';
 import { VpnManager } from './vpn-manager';
 import { createVpnEngineProcess } from './vpn-process';
+import { verifyPinnedFiles, IntegrityError } from './integrity';
+import { VPN_HASHES } from './integrity.generated';
 import { VpnProfileStore } from './vpn-store';
 import type { VpnAppList, VpnState } from '../shared/contracts';
 import { normalizeAppPath } from '../shared/vpn';
@@ -309,7 +311,15 @@ function createVpnManager(): VpnManager {
   const runDirectory = path.join(vpnDirectory(), 'run');
   const system32 = path.join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32');
   const elevated = () => isProcessElevated();
-  const engineFor = (name: string) => createVpnEngineProcess(vpnEngineRoot(name), { ensureElevated: elevated });
+  const engineFor = (name: string) =>
+    createVpnEngineProcess(vpnEngineRoot(name), {
+      ensureElevated: elevated,
+      verify: (directory, executable) => {
+        const pins = VPN_HASHES[name];
+        if (!pins) return Promise.reject(new IntegrityError(executable, 'unpinned'));
+        return verifyPinnedFiles(directory, pins, [executable]);
+      },
+    });
   const journalFile = path.join(vpnDirectory(), 'firewall-journal.json');
   const firewall = new VpnFirewall(
     (args) =>

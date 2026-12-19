@@ -76,6 +76,31 @@ try {
     if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw 'Version branding failed.' }
     & (Join-Path $root 'scripts\set-admin-manifest.ps1') -ExePath $exe
     if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw 'Administrator manifest update failed.' }
+    # Integrity: the engines run elevated, so the copied files must equal the sums embedded in the application code
+    # (src/main/integrity.generated.ts, generated from provenance.json) and the committed VPN pins.
+    $generatedModule = Get-Content -LiteralPath (Join-Path $root 'src\main\integrity.generated.ts') -Raw
+    $provenance = Get-Content -LiteralPath (Join-Path $zapret 'provenance.json') -Raw | ConvertFrom-Json
+    foreach ($component in $provenance.components) {
+        $copied = Join-Path (Join-Path $appResources 'zapret2') ($component.path -replace '/', '\')
+        if (-not (Test-Path -LiteralPath $copied)) { throw "Bundled engine file is missing: $($component.path)" }
+        $actual = (Get-FileHash -LiteralPath $copied -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -ne $component.sha256) { throw "SHA-256 mismatch for bundled $($component.path): expected $($component.sha256), got $actual." }
+        if (-not $generatedModule.Contains($component.sha256)) { throw "integrity.generated.ts is stale for $($component.path). Run npm run gen:integrity and rebuild." }
+    }
+    if ($vpnPresent) {
+        $pins = Get-Content -LiteralPath (Join-Path $root 'scripts\vpn-pins.json') -Raw | ConvertFrom-Json
+        foreach ($engineName in @('sing-box', 'amneziawg')) {
+            $enginePins = $pins.$engineName
+            if (-not $enginePins) { throw "No pinned SHA-256 for the $engineName engine. Run npm run pin:vpn, review and commit scripts/vpn-pins.json, rebuild." }
+            foreach ($pin in $enginePins.PSObject.Properties) {
+                $copied = Join-Path (Join-Path (Join-Path $appResources 'vpn') $engineName) $pin.Name
+                if (-not (Test-Path -LiteralPath $copied)) { throw "VPN engine file is missing: $engineName\$($pin.Name)" }
+                $actual = (Get-FileHash -LiteralPath $copied -Algorithm SHA256).Hash.ToLowerInvariant()
+                if ($actual -ne $pin.Value) { throw "SHA-256 mismatch for $engineName\$($pin.Name): expected $($pin.Value), got $actual." }
+                if (-not $generatedModule.Contains($pin.Value)) { throw "integrity.generated.ts is stale for $engineName\$($pin.Name). Run npm run gen:integrity and rebuild." }
+            }
+        }
+    }
     foreach ($required in @($exe, (Join-Path $appRoot 'package.json'), (Join-Path $appRoot 'out\main\index.js'), (Join-Path $appRoot 'out\preload\index.cjs'), (Join-Path $appRoot 'out\renderer\index.html'), (Join-Path $appResources 'icon.ico'), (Join-Path $destination $readmeName), (Join-Path $appResources 'zapret2\LICENSE.txt'), (Join-Path $appResources 'zapret2\LICENSE-WINDIVERT.txt'), (Join-Path $appResources 'zapret2\LICENSE-LUAJIT.txt'), (Join-Path $appResources 'zapret2\THIRD_PARTY_NOTICES.txt'), (Join-Path $appResources 'fonts\Onest.ttf'), (Join-Path $appResources 'fonts\OFL.txt'))) {
         if (-not (Test-Path -LiteralPath $required)) { throw "Release verification failed: $required" }
     }

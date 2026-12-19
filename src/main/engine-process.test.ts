@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { spawn as spawnChild } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -71,6 +72,26 @@ function harness(root: string, options: Parameters<typeof createEngineProcessWit
     spawn,
   };
 }
+
+describe('engine integrity check', () => {
+  const sum = (text: string) => createHash('sha256').update(text).digest('hex');
+  it('spawns only after the pinned files match', async () => {
+    const root = await fixture();
+    const { engine, spawn, children } = harness(root, { integrity: { 'winws2.exe': sum('not executed') } });
+    const started = engine.start('mock-a', new AbortController().signal);
+    await vi.waitFor(() => expect(children.length).toBe(1));
+    children[0].spawn();
+    await started;
+    expect(spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses to spawn a modified engine with a clear message', async () => {
+    const root = await fixture();
+    const { engine, spawn } = harness(root, { integrity: { 'winws2.exe': sum('original') } });
+    await expect(engine.start('mock-a', new AbortController().signal)).rejects.toThrow(/проверку целостности/);
+    expect(spawn).not.toHaveBeenCalled();
+  });
+});
 
 describe('engine process lifecycle', () => {
   it.skipIf(process.platform !== 'darwin')('runs bundled tpws locally with hostlists and stops cleanly', async () => {

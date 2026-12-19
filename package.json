@@ -6,8 +6,12 @@
   "type": "module",
   "main": "./out/main/index.js",
   "scripts": {
-    "predev": "node scripts/build-mac-helper.cjs",
+    "predev": "node scripts/gen-integrity.cjs && node scripts/build-mac-helper.cjs",
     "dev": "electron-vite dev",
+    "gen:integrity": "node scripts/gen-integrity.cjs",
+    "verify:integrity": "node scripts/gen-integrity.cjs --check",
+    "pin:vpn": "node scripts/gen-integrity.cjs --pin-vpn",
+    "prebuild": "node scripts/gen-integrity.cjs",
     "build": "electron-vite build",
     "fetch-engines": "node scripts/fetch-engines.cjs",
     "package:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1",

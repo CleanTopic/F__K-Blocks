@@ -41,6 +41,11 @@ export interface RunOnceResult {
 export interface VpnEngineOptions {
   /** Resolves false when the app lacks administrator rights (TUN / tunnel services need them). */
   ensureElevated?: () => Promise<boolean>;
+  /**
+   * Called with the realpath'd engine directory and file name right before every spawn; it must throw when the files
+   * do not match their pinned SHA-256 (see integrity.ts).
+   */
+  verify?: (directory: string, executable: string) => Promise<void>;
   readyTimeoutMs?: number;
   stopTimeoutMs?: number;
   logLines?: number;
@@ -86,6 +91,7 @@ export function createVpnEngineProcess(
     await access(exe).catch(() => {
       throw new Error('Нет доступа к файлу движка VPN.');
     });
+    await options.verify?.(cwd, name);
     return { exe, cwd };
   }
 

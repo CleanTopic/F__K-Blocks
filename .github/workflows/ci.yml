@@ -54,6 +54,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # The embedded engine hashes must match provenance.json and the bundled files.
+      - name: Verify engine integrity pins
+        run: npm run verify:integrity
+
       - name: Typecheck
         run: npm run typecheck
 

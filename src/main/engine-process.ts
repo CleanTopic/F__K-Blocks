@@ -8,6 +8,8 @@ import { isProcessElevated } from './elevation';
 import { LogBuffer } from './log-buffer';
 import { MAC_PROXY_PORT, macStrategies } from '../engine/macos';
 import { forgetPid, reapOrphan, recordPid } from './orphan-process';
+import { verifyPinnedFiles } from './integrity';
+import { ZAPRET2_HASHES } from './integrity.generated';
 
 /** Desync chains of an automatically found strategy. */
 export interface GeneratedChains {
@@ -44,7 +46,7 @@ export const NOT_ELEVATED_MESSAGE =
  */
 export function createEngineProcess(root: string, luaArgs: string[], hostlists: () => HostlistFiles): EngineProcess {
   const ensureElevated = process.platform === 'win32' ? () => isProcessElevated() : undefined;
-  return createEngineProcessWith(root, luaArgs, defaultSpawn, { ensureElevated, hostlists });
+  return createEngineProcessWith(root, luaArgs, defaultSpawn, { ensureElevated, hostlists, integrity: ZAPRET2_HASHES });
 }
 
 export interface EngineProcessOptions {
@@ -55,6 +57,8 @@ export interface EngineProcessOptions {
   logLines?: number;
   macos?: boolean;
   macProxyPort?: number;
+  /** Expected SHA-256 of every engine file (relative path -> hex), checked right before each spawn. */
+  integrity?: Readonly<Record<string, string>>;
   /** macOS: file recording the tpws pid so a leftover from a crashed run can be ended at the next start. */
   pidFile?: string;
 }
@@ -161,6 +165,7 @@ export function createEngineProcessWith(
           throw new Error(`Нет доступа к встроенному ${executableName}.`);
         });
         if (options.ensureElevated && !(await options.ensureElevated())) throw new Error(NOT_ELEVATED_MESSAGE);
+        if (options.integrity) await verifyPinnedFiles(canonicalRoot, options.integrity, [executableName]);
         if (options.macos && options.pidFile) await reapOrphan(options.pidFile, macPort).catch(() => false);
         if (options.macos) await assertPortFree(macPort);
         if (signal.aborted || disposed) throw stopped();
