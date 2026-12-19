@@ -99,6 +99,7 @@
 
 - Ключи профилей хранятся зашифрованными (`safeStorage`, на Windows DPAPI) в `userData/vpn/` и не показываются в интерфейсе и журнале.
 - Движки не входят в репозиторий: `npm run fetch-engines` (Windows) скачивает закреплённые версии [sing-box](https://github.com/SagerNet/sing-box) и [AmneziaWG для Windows](https://github.com/amnezia-vpn/amneziawg-windows-client) с проверкой SHA-256; в CI это шаг `package-windows`. Без них экран «VPN» сообщает, что движок не установлен.
+- Хэши движков VPN вшиваются в код (как и хэши `winws2`): после `npm run fetch-engines` выполните `npm run pin:vpn`, проверьте и закоммитьте `scripts/vpn-pins.json`. Пока хэши не закреплены, приложение отказывается запускать движок VPN, а упаковка (`package-windows.ps1`) завершается ошибкой. При упаковке для Windows также отключаются fuses Electron `RunAsNode`, `NODE_OPTIONS` и `--inspect` (`scripts/flip-fuses.cjs`).
 - Подключение на реальной Windows пока не проверялось. Обход блокировок (winws2) и VPN одновременно не тестировались и могут мешать друг другу.
 - Исследование, архитектура, ограничения и вопросы лицензий — в [docs/vpn.md](docs/vpn.md).
 
