@@ -29,6 +29,8 @@ export interface EngineProcess {
   stop(): Promise<void>;
   dispose(): Promise<void>;
   isRunning(): boolean;
+  /** Synchronous last resort for a hung shutdown: kills the child at once without waiting for it. */
+  killNow?(): void;
   onExit(listener: (code: number | null) => void): () => void;
   /** Recent winws2 stdout/stderr lines (bounded ring buffer) for diagnostics. */
   getLog(): string[];
@@ -288,6 +290,16 @@ export function createEngineProcessWith(
       generation++;
       await stop();
       exits.clear();
+    },
+    killNow() {
+      const current = child;
+      if (!current || exited(current)) return;
+      try {
+        current.kill('SIGKILL');
+      } catch {
+        /* already gone */
+      }
+      void (options.forceKill ?? defaultForceKill)(current.pid).catch(() => undefined);
     },
     isRunning() {
       return child !== null && child.exitCode === null && child.signalCode === null;

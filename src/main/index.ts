@@ -36,6 +36,8 @@ import { BrowserProxy } from './browser-proxy';
 import { YOUTUBE_DOMAINS } from './youtube-pac';
 import { createEngineProcess, createMacEngineProcess, type EngineProcess } from './engine-process';
 import { ZapretOrchestrator } from './orchestrator';
+import { createLazyEngine } from './lazy-engine';
+import { createShutdown } from './shutdown';
 import { PreferencesStore } from './preferences-store';
 import { UpdateChecker } from './updates';
 import { isProcessElevated } from './elevation';
@@ -174,7 +176,7 @@ let activeExclusions: readonly string[] = [];
 let mainWindow: BrowserWindow | null = null;
 let orchestrator: ZapretOrchestrator | null = null;
 let engine: EngineProcess | null = null;
-let shutdown: Promise<void> | null = null;
+let shutdown: ReturnType<typeof createShutdown> | null = null;
 
 function withBrowserState(state: ZapretState) {
   return browsers ? { ...state, browserProxy: browsers.state } : state;
@@ -250,65 +252,19 @@ async function inspectBundled(): Promise<InspectionReport> {
   return runDiagnostics(await inspectBundledInstallation(resourcesDirectory()));
 }
 
-/**
- * The engine factory needs the bundled root and Lua init arguments, which come from the
- * (async) installation inspection. The proxy resolves them on first start and delegates.
- */
+/** The real engine needs the bundled root and Lua init arguments from the (async) installation inspection. */
 function createEngineProcessLazy(): EngineProcess {
-  let inner: EngineProcess | null = null;
-  let disposed = false;
-  const exits = new Set<(code: number | null) => void>();
-  const logListeners = new Set<(line: string) => void>();
-  const unsubscribers: Array<() => void> = [];
-  return {
-    async start(id, signal, generated) {
-      if (disposed) throw new Error('Управление движком уже завершено.');
-      if (!inner) {
-        const report = await inspectBundled();
-        if (!report.installation.root || report.luaInitArgs.length < 2)
-          throw new Error('Встроенный комплект не прошёл локальную проверку.');
-        inner = createEngineProcess(
-          report.installation.root,
-          report.luaInitArgs,
-          currentHostlists,
-          path.join(app.getPath('userData'), 'winws2.pid'),
-        );
-        for (const listener of exits) unsubscribers.push(inner.onExit(listener));
-        for (const listener of logListeners) unsubscribers.push(inner.onLog(listener));
-      }
-      await inner.start(id, signal, generated);
-    },
-    async stop() {
-      await inner?.stop();
-    },
-    async dispose() {
-      disposed = true;
-      await inner?.dispose();
-      for (const off of unsubscribers) off();
-      exits.clear();
-      logListeners.clear();
-    },
-    isRunning() {
-      return inner?.isRunning() ?? false;
-    },
-    onExit(listener) {
-      exits.add(listener);
-      if (inner) unsubscribers.push(inner.onExit(listener));
-      return () => {
-        exits.delete(listener);
-      };
-    },
-    getLog() {
-      return inner?.getLog() ?? [];
-    },
-    onLog(listener) {
-      logListeners.add(listener);
-      if (inner) unsubscribers.push(inner.onLog(listener));
-      return () => {
-        logListeners.delete(listener);
-      };
-    },
-  };
+  return createLazyEngine(async () => {
+    const report = await inspectBundled();
+    if (!report.installation.root || report.luaInitArgs.length < 2)
+      throw new Error('Встроенный комплект не прошёл локальную проверку.');
+    return createEngineProcess(
+      report.installation.root,
+      report.luaInitArgs,
+      currentHostlists,
+      path.join(app.getPath('userData'), 'winws2.pid'),
+    );
+  });
 }
 
 function createVpnManager(): VpnManager {
@@ -543,25 +499,42 @@ function hardenSession(): void {
   }
 }
 
-/** Stops the engine exactly once; safe to call from several quit paths. */
-function shutdownOnce(): Promise<void> {
+/** Longest a quit may wait for the orderly shutdown; the macOS network helper has its own, longer rollback budget. */
+const SHUTDOWN_DEADLINE_MS = 10_000;
+const SHUTDOWN_DEADLINE_WITH_BROWSERS_MS = 35_000;
+let quitAllowed = false;
+
+async function orderlyShutdown(): Promise<void> {
+  // Never let a stuck network helper block quitting: BrowserProxy kills it after 20 s, this is the backstop.
+  if (browsers) await Promise.race([browsers.stop(), new Promise<void>((resolve) => setTimeout(resolve, 30_000))]);
+  await vpn?.close().catch(() => undefined);
+  try {
+    await orchestrator?.close();
+  } catch {
+    /* fall through to the hard dispose below */
+  }
+  try {
+    await engine?.dispose();
+  } catch {
+    /* nothing more can be done at exit */
+  }
+}
+
+/**
+ * Stops everything exactly once; safe to call from several quit paths. If the orderly shutdown does not finish in
+ * time the engine is killed outright, so the process never exits with an engine still holding WinDivert.
+ */
+function shutdownOnce(): Promise<unknown> {
   if (updateTimer) clearTimeout(updateTimer);
-  shutdown ??= (async () => {
-    // Never let a stuck network helper block quitting: BrowserProxy kills it after 20 s, this is the backstop.
-    if (browsers) await Promise.race([browsers.stop(), new Promise<void>((resolve) => setTimeout(resolve, 30_000))]);
-    await vpn?.close().catch(() => undefined);
-    try {
-      await orchestrator?.close();
-    } catch {
-      /* fall through to the hard dispose below */
-    }
-    try {
-      await engine?.dispose();
-    } catch {
-      /* nothing more can be done at exit */
-    }
-  })();
-  return shutdown;
+  shutdown ??= createShutdown(
+    orderlyShutdown,
+    () => {
+      console.warn('[shutdown] orderly shutdown timed out; killing the engine');
+      engine?.killNow?.();
+    },
+    browsers ? SHUTDOWN_DEADLINE_WITH_BROWSERS_MS : SHUTDOWN_DEADLINE_MS,
+  );
+  return shutdown.run();
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -578,10 +551,14 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('before-quit', (event) => {
-    if (shutdown) return;
-    // Finish stopping the engine before the process exits.
+    // Quitting is held back for as long as the shutdown runs, however many times quit is requested; only the
+    // quit issued after it has finished (or timed out) goes through, and app.exit() cannot be vetoed.
+    if (quitAllowed) return;
     event.preventDefault();
-    void shutdownOnce().finally(() => app.quit());
+    void shutdownOnce().finally(() => {
+      quitAllowed = true;
+      app.exit(0);
+    });
   });
   app.on('window-all-closed', () => {
     app.quit();
