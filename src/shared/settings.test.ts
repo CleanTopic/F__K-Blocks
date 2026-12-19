@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { allCandidateList, composeStrategy } from '../engine/blockcheck';
+import { defaultVpnSettings, MAX_VPN_APPS } from './vpn';
 import { MAX_CUSTOM_SERVICES, MAX_DOMAINS_PER_SERVICE, MAX_EXCLUSIONS } from './config';
 import {
+  defaultPreferences,
   defaultSettings,
   defaultUpdatePreferences,
   parsePreferences,
@@ -269,6 +271,7 @@ describe('parsePreferences (migration)', () => {
       generatedStrategy: null,
       settings: defaultSettings(),
       updates: defaultUpdatePreferences(),
+      vpn: defaultVpnSettings(),
     });
   });
 
@@ -279,6 +282,7 @@ describe('parsePreferences (migration)', () => {
       generatedStrategy: null,
       settings: defaultSettings(),
       updates: defaultUpdatePreferences(),
+      vpn: defaultVpnSettings(),
     });
   });
 
@@ -315,9 +319,16 @@ describe('parsePreferences (migration)', () => {
           notes: 'Fixes',
         },
       },
+      vpn: {
+        experimental: true,
+        activeProfileId: 'vpn-abc123def456',
+        bypassApps: ['C:\\Games\\game.exe'],
+        blockedApps: ['C:\\Tools\\tracker.exe'],
+        blockWithFirewall: true,
+      },
     };
     const text = serializePreferences(preferences);
-    expect(JSON.parse(text).version).toBe(4);
+    expect(JSON.parse(text).version).toBe(5);
     expect(parsePreferences(JSON.parse(text), ids)).toEqual(preferences);
   });
 
@@ -444,5 +455,72 @@ describe('settings: autoSearch', () => {
     const bad = validateSettings({ autoSearch: 'everything' }, ids);
     expect(bad.settings.autoSearch).toBe('fast');
     expect(bad.issues.map((issue) => issue.path)).toContain('autoSearch');
+  });
+});
+
+describe('VPN preferences (v5)', () => {
+  it('migrates v1-v4 files to the defaults: experimental mode off, no programs', () => {
+    for (const version of [undefined, 1, 2, 3, 4]) {
+      const parsed = parsePreferences(
+        { version, enabled: true, lastStrategy: 'tls-split', settings: defaultSettings() },
+        ids,
+      );
+      expect(parsed.vpn).toEqual({
+        experimental: false,
+        activeProfileId: null,
+        bypassApps: [],
+        blockedApps: [],
+        blockWithFirewall: false,
+      });
+      expect(parsed.lastStrategy).toBe('tls-split');
+    }
+  });
+
+  it('keeps valid VPN fields and drops hostile program paths', () => {
+    const parsed = parsePreferences(
+      {
+        version: 5,
+        vpn: {
+          experimental: true,
+          activeProfileId: 'vpn-abc123def456',
+          bypassApps: [
+            'c:/Games/Game.exe',
+            'C:\\Games\\game.EXE',
+            'calc.exe',
+            '\\\\host\\share\\x.exe',
+            'C:\\a\\..\\b.exe',
+            'C:\\x\\y.exe" /x',
+            42,
+          ],
+          blockedApps: ['D:\\Apps\\Spy.exe'],
+          blockWithFirewall: 'yes',
+        },
+      },
+      ids,
+    );
+    expect(parsed.vpn.experimental).toBe(true);
+    expect(parsed.vpn.activeProfileId).toBe('vpn-abc123def456');
+    expect(parsed.vpn.bypassApps).toEqual(['C:\\Games\\Game.exe']);
+    expect(parsed.vpn.blockedApps).toEqual(['D:\\Apps\\Spy.exe']);
+    expect(parsed.vpn.blockWithFirewall).toBe(false);
+  });
+
+  it('keeps a program that is in both lists only in the block list', () => {
+    const parsed = parsePreferences(
+      { vpn: { bypassApps: ['C:\\a.exe', 'C:\\b.exe'], blockedApps: ['c:\\A.EXE'] } },
+      ids,
+    );
+    expect(parsed.vpn.blockedApps).toEqual(['C:\\A.EXE']);
+    expect(parsed.vpn.bypassApps).toEqual(['C:\\b.exe']);
+  });
+
+  it('ignores a malformed profile id and non-object VPN data', () => {
+    expect(parsePreferences({ vpn: { activeProfileId: '../../x' } }, ids).vpn.activeProfileId).toBeNull();
+    expect(parsePreferences({ vpn: 'on' }, ids).vpn).toEqual(defaultPreferences().vpn);
+  });
+
+  it('caps the list size', () => {
+    const many = Array.from({ length: 500 }, (_, index) => `C:\\apps\\app${index}.exe`);
+    expect(parsePreferences({ vpn: { bypassApps: many } }, ids).vpn.bypassApps).toHaveLength(MAX_VPN_APPS);
   });
 });

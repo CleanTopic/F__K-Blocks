@@ -9,6 +9,7 @@
     "predev": "node scripts/build-mac-helper.cjs",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "fetch-engines": "node scripts/fetch-engines.cjs",
     "package:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1",
     "preview": "electron-vite preview",
     "screenshots": "npm run build && electron scripts/screenshots.cjs",

@@ -7,7 +7,7 @@ export const strings = {
   documentTitle: (section: string) => `F__K Blocks · ${section}`,
 
   titleBar: {
-    sections: { status: 'Состояние', services: 'Сервисы и исключения' },
+    sections: { status: 'Состояние', services: 'Сервисы и исключения', vpn: 'VPN' },
     brandBold: 'Blocks',
     minimize: 'Свернуть',
     maximize: 'Развернуть',
@@ -21,12 +21,14 @@ export const strings = {
     navLabel: 'Разделы приложения',
     navStatus: 'Состояние',
     navServices: 'Сервисы и исключения',
+    navVpn: 'VPN',
   },
 
   /** Page titles (`<h1>`, visible to screen readers only: the sidebar already shows where the user is). */
   heading: {
     status: 'Состояние',
     services: 'Сервисы и исключения',
+    vpn: 'VPN',
   },
 
   phase: {
@@ -192,6 +194,64 @@ export const strings = {
     failureFallback: 'Ошибка',
     latency: (ms: number) => `${ms}\u00a0мс`,
     bundle: (ready: boolean) => `Файлы встроенного комплекта: ${ready ? 'проверены' : 'требуют внимания'}.`,
+  },
+
+  vpn: {
+    loading: 'Загружаем состояние VPN…',
+    retry: 'Повторить',
+    title: 'VPN',
+    badge: 'экспериментально',
+    hint: 'Подключение по VLESS (sing-box) или AmneziaWG с правилами для отдельных программ. Режим экспериментальный, работает только в Windows и по умолчанию выключен.',
+    experimentalLabel: 'Экспериментальный режим',
+    experimentalAria: 'Включить экспериментальный режим VPN',
+    unsupported: 'VPN доступен только в Windows. На этом компьютере его включить нельзя.',
+    engineMissing:
+      'Движок VPN не установлен. Скачайте его командой npm run fetch-engines (в готовой сборке он лежит рядом с приложением).',
+    needsProfile: 'Сначала добавьте профиль.',
+    needsExperimental: 'Включите экспериментальный режим, чтобы подключиться.',
+    phase: {
+      off: 'VPN выключен',
+      starting: 'Подключаем…',
+      on: 'VPN включён',
+      stopping: 'Отключаем…',
+      error: 'Не удалось подключиться',
+    },
+    connect: 'Подключить',
+    disconnect: 'Отключить',
+    connecting: 'Подключаем…',
+    disconnecting: 'Отключаем…',
+    logSummary: 'Журнал движка',
+    logEmpty: 'Записей пока нет.',
+    profilesTitle: 'Профиль',
+    profilesHint:
+      'Вставьте ссылку vless:// или конфигурацию AmneziaWG (.conf). Ключи хранятся в зашифрованном виде и не показываются.',
+    profilesLabel: 'Сохранённые профили',
+    importLabel: 'Ссылка vless:// или текст конфигурации',
+    importPlaceholder: 'vless://…',
+    importAdd: 'Добавить профиль',
+    importFile: 'Открыть файл .conf',
+    importing: 'Проверяем…',
+    emptyProfiles: 'Профилей пока нет.',
+    select: 'Выбрать',
+    selected: 'Выбран',
+    selectAria: (name: string) => `Выбрать профиль ${name}`,
+    remove: 'Удалить',
+    removeAria: (name: string) => `Удалить профиль ${name}`,
+    kind: { vless: 'VLESS', awg: 'AmneziaWG' },
+    bypassTitle: 'Мимо VPN',
+    bypassHint:
+      'Трафик этих программ идёт напрямую, минуя VPN. Правила по программам работают только с профилем VLESS: у AmneziaWG разделения по программам нет.',
+    blockedTitle: 'Запретить сеть',
+    blockedHint:
+      'Этим программам закрыт доступ в сеть, пока VPN включён. Правило sing-box работает только при подключённом VPN; брандмауэр Windows держит запрет и при сбое движка.',
+    firewallLabel: 'Запрет через брандмауэр Windows',
+    firewallAria: 'Дополнительно запрещать сеть через брандмауэр Windows',
+    addApp: 'Добавить программу',
+    appsLabel: (title: string) => `Список: ${title}`,
+    appsEmpty: 'Программ пока нет.',
+    removeApp: 'Убрать',
+    removeAppAria: (name: string) => `Убрать программу ${name} из списка`,
+    awgNoRules: 'С профилем AmneziaWG списки программ не применяются: весь трафик идёт через туннель.',
   },
 
   errors: {

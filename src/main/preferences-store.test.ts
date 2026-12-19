@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaultSettings, defaultUpdatePreferences } from '../shared/settings';
+import { defaultVpnSettings } from '../shared/vpn';
 import { PreferencesStore } from './preferences-store';
 
 const dirs: string[] = [];
@@ -30,6 +31,7 @@ describe('PreferencesStore', () => {
       generatedStrategy: null,
       settings: defaultSettings(),
       updates: defaultUpdatePreferences(),
+      vpn: defaultVpnSettings(),
     });
   });
 
@@ -46,10 +48,11 @@ describe('PreferencesStore', () => {
       generatedStrategy: null,
       settings: defaultSettings(),
       updates: defaultUpdatePreferences(),
+      vpn: defaultVpnSettings(),
     });
     await store.update({ lastStrategy: 'balanced-fake' });
     expect(await saved(target)).toMatchObject({
-      version: 4,
+      version: 5,
       enabled: false,
       lastStrategy: 'balanced-fake',
       settings: defaultSettings(),
@@ -63,7 +66,7 @@ describe('PreferencesStore', () => {
     await store.update({ settings: { ...defaultSettings(), services: [custom], exclusions: ['gosuslugi.ru'] } });
     await store.update({ enabled: false, lastStrategy: 'tls-hostfake' });
     const data = await saved(target);
-    expect(data).toMatchObject({ version: 4, enabled: false, lastStrategy: 'tls-hostfake' });
+    expect(data).toMatchObject({ version: 5, enabled: false, lastStrategy: 'tls-hostfake' });
     expect(data.settings).toMatchObject({ services: [custom], exclusions: ['gosuslugi.ru'] });
     // A fresh store sees the same thing.
     expect((await new PreferencesStore(target).read()).settings.exclusions).toEqual(['gosuslugi.ru']);

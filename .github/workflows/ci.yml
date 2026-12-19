@@ -3,7 +3,8 @@
 # Jobs:
 #   check            ubuntu-latest. npm ci, then typecheck, test, build.
 #                    lint and format:check run too and block the job on failure.
-#   package-windows  windows-latest. Portable Windows x64 build via scripts/package-windows.ps1.
+#   package-windows  windows-latest. Fetches the pinned VPN engines (scripts/fetch-engines.ps1), then builds the
+#                    portable Windows x64 package via scripts/package-windows.ps1.
 #                    Runs only on workflow_dispatch or on tags v*, after check passes.
 #   release          ubuntu-latest. On tags vX.Y.Z, vX.Y.Z-beta.N and vX.Y.Z-rc.N (rules: scripts/release-tag.cjs): zips the portable
 #                    build (+ .sha256) and publishes a GitHub Release; -beta.N / -rc.N become a GitHub pre-release, which the
@@ -92,6 +93,12 @@ jobs:
         run: |
           node node_modules/electron/install.js
           if (-not (Test-Path -LiteralPath 'node_modules/electron/dist/electron.exe')) { throw 'electron.exe was not downloaded' }
+        shell: pwsh
+
+      # Experimental VPN: official engine releases pinned by version and SHA-256 in scripts/fetch-engines.ps1.
+      # The step fails on any checksum mismatch; the binaries are never committed.
+      - name: Fetch VPN engines
+        run: npm run fetch-engines
         shell: pwsh
 
       - name: Build

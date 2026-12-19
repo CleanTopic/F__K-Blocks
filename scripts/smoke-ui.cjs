@@ -166,6 +166,36 @@ const flow = `(async () => {
 
   power().click();
   out.turnedOff = await waitFor(() => text().includes('Выключено'));
+  // --- Experimental VPN screen: off by default; profiles and per-program lists; connect and disconnect ---
+  button('VPN').click();
+  out.vpnScreen = await waitFor(() => document.querySelector('h1')?.innerText === 'VPN' && text().includes('Экспериментальный режим'));
+  out.vpnTitle = document.title === 'F__K Blocks · VPN';
+  out.vpnOffByDefault = document.querySelector('[role=switch][aria-label="Включить экспериментальный режим VPN"]')?.getAttribute('aria-checked') === 'false';
+  out.vpnConnectBlocked = button('Подключить')?.disabled === true;
+  document.querySelector('[role=switch][aria-label="Включить экспериментальный режим VPN"]').click();
+  out.vpnExperimentalOn = await waitFor(() => document.querySelector('[role=switch][aria-label="Включить экспериментальный режим VPN"]')?.getAttribute('aria-checked') === 'true');
+  out.vpnNeedsProfile = text().includes('Сначала добавьте профиль.');
+  fill(document.getElementById('vpn-import-text'), 'hello world');
+  button('Добавить профиль').click();
+  out.vpnBadImport = await waitFor(() => !!document.querySelector('.form-errors[role=alert]')?.innerText.includes('Не похоже'));
+  fill(document.getElementById('vpn-import-text'), 'vless://3f1c2a7e-9b4d-4e6a-8c11-0a2b3c4d5e6f@vpn.example.com:443?security=tls');
+  button('Добавить профиль').click();
+  out.vpnProfileAdded = await waitFor(() => text().includes('Мой сервер') && text().includes('Reality · xtls-rprx-vision'));
+  out.vpnSecretCleared = document.getElementById('vpn-import-text').value === '';
+  out.vpnSelected = await waitFor(() => !!button('Выбрать профиль Мой сервер')?.disabled);
+  const addButtons = () => [...document.querySelectorAll('button')].filter((b) => b.innerText.trim() === 'Добавить программу');
+  addButtons()[0].click();
+  out.vpnBypassAdded = await waitFor(() => text().includes('Game.exe') && text().includes('Games'));
+  addButtons()[1].click();
+  out.vpnBlockedAdded = await waitFor(() => text().includes('Tracker.exe'));
+  out.vpnRemoveLabelled = !!button('Убрать программу Tracker.exe из списка');
+  out.vpnConnectEnabled = button('Подключить')?.disabled === false;
+  button('Подключить').click();
+  out.vpnConnected = await waitFor(() => text().includes('VPN включён') && !!button('Отключить'));
+  out.vpnLog = text().includes('Журнал движка');
+  button('Отключить').click();
+  out.vpnDisconnected = await waitFor(() => text().includes('VPN выключен') && !!button('Подключить'));
+
   out.payloads = window.smokeProbe.payloads();
   out.calls = window.smokeProbe.calls();
   return out;
@@ -203,6 +233,14 @@ app
       'checkForUpdates',
       'resetGeneratedStrategy',
       'setEnabled:false',
+      'vpn:getState',
+      'vpn:setExperimental:true',
+      'vpn:importProfile', // rejected
+      'vpn:importProfile',
+      'vpn:addApp:bypass',
+      'vpn:addApp:blocked',
+      'vpn:connect',
+      'vpn:disconnect',
     ];
     const payloadsOk = (payloads) =>
       payloads.length === 10 &&

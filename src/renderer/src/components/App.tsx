@@ -20,6 +20,7 @@ import type { View } from './Sidebar';
 import { TitleBar } from './TitleBar';
 import { UpdateBanner } from './UpdateBanner';
 import { UpdatesSection } from './UpdatesSection';
+import { VpnPanel } from './VpnPanel';
 
 /** Shown until the real settings arrive: the built-in services, both checked. */
 const DEFAULT_SETTINGS = defaultSettings();
@@ -255,6 +256,8 @@ export function App() {
                 <ServiceList results={state.results} settings={settingsHandle.settings ?? DEFAULT_SETTINGS} />
                 <ProbeDetails state={state} />
               </>
+            ) : view === 'vpn' ? (
+              <VpnPanel />
             ) : (
               <ServicesPanel
                 settings={settingsHandle.settings}

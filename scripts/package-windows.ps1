@@ -10,6 +10,8 @@ $destination = Join-Path $root (Join-Path 'release' $releaseName)
 $electron = Join-Path $root 'node_modules\electron\dist'
 $appOut = Join-Path $root 'out'
 $zapret = Join-Path $root 'resources\zapret2'
+$vpnEngines = Join-Path $root 'resources\vpn'
+$vpnNotices = Join-Path $root 'build\third-party-vpn.txt'
 $icon = Join-Path $root 'build\icon.ico'
 $brandIcon = Join-Path $root 'scripts\brand-windows.ps1'
 $brandVersion = Join-Path $root 'scripts\brand-version.ps1'
@@ -37,6 +39,14 @@ foreach ($import in $externalImports) {
         throw "External main-process dependency is not included in the portable package: $module"
     }
 }
+# Experimental VPN engines come from scripts/fetch-engines.ps1 (not committed). A package without them still works:
+# the VPN screen then reports that the engine is not installed. When they are present they must be complete.
+$vpnPresent = Test-Path -LiteralPath $vpnEngines
+if ($vpnPresent) {
+    foreach ($required in @((Join-Path $vpnEngines 'sing-box\sing-box.exe'), (Join-Path $vpnEngines 'sing-box\provenance.json'), (Join-Path $vpnEngines 'amneziawg\amneziawg.exe'), (Join-Path $vpnEngines 'amneziawg\provenance.json'), $vpnNotices)) {
+        if (-not (Test-Path -LiteralPath $required)) { throw "VPN engine input is incomplete: $required. Run npm run fetch-engines." }
+    }
+}
 $zapretFiles = @(Get-ChildItem -LiteralPath $zapret -File -Recurse)
 if ($zapretFiles.Count -eq 0) { throw "Bundled engine directory is empty: $zapret" }
 
@@ -47,6 +57,10 @@ try {
     Get-ChildItem -LiteralPath $electron -Force | Copy-Item -Destination $destination -Recurse -Force
     Copy-Item -LiteralPath $appOut -Destination (Join-Path $appRoot 'out') -Recurse
     Copy-Item -LiteralPath $zapret -Destination (Join-Path $appResources 'zapret2') -Recurse
+    if ($vpnPresent) {
+        Copy-Item -LiteralPath $vpnEngines -Destination (Join-Path $appResources 'vpn') -Recurse
+        Copy-Item -LiteralPath $vpnNotices -Destination (Join-Path $appResources 'vpn\THIRD_PARTY_NOTICES.txt')
+    }
     Copy-Item -LiteralPath $fontDir -Destination (Join-Path $appResources 'fonts') -Recurse
     Copy-Item -LiteralPath $icon -Destination (Join-Path $appResources 'icon.ico')
     Copy-Item -LiteralPath $readmeSource -Destination (Join-Path $destination $readmeName)

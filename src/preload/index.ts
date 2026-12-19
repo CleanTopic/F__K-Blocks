@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import type { UpdateState, ZapretApi, ZapretState } from '../shared/contracts';
+import type { UpdateState, VpnApi, VpnState, ZapretApi, ZapretState } from '../shared/contracts';
 
 /** IPC channel names; must stay in sync with src/main/index.ts. */
 const Channel = {
@@ -22,7 +22,45 @@ const Channel = {
   close: 'zapret:window-close',
 } as const;
 
+const VpnChannel = {
+  getState: 'vpn:get-state',
+  setExperimental: 'vpn:set-experimental',
+  importProfile: 'vpn:import-profile',
+  importProfileFile: 'vpn:import-profile-file',
+  removeProfile: 'vpn:remove-profile',
+  selectProfile: 'vpn:select-profile',
+  addApp: 'vpn:add-app',
+  removeApp: 'vpn:remove-app',
+  setBlockWithFirewall: 'vpn:set-block-with-firewall',
+  connect: 'vpn:connect',
+  disconnect: 'vpn:disconnect',
+  state: 'vpn:state',
+} as const;
+
+const vpn: VpnApi = {
+  getState: () => ipcRenderer.invoke(VpnChannel.getState),
+  setExperimental: (enabled) => ipcRenderer.invoke(VpnChannel.setExperimental, enabled === true),
+  importProfile: (text) => ipcRenderer.invoke(VpnChannel.importProfile, String(text)),
+  importProfileFile: () => ipcRenderer.invoke(VpnChannel.importProfileFile),
+  removeProfile: (id) => ipcRenderer.invoke(VpnChannel.removeProfile, String(id)),
+  selectProfile: (id) => ipcRenderer.invoke(VpnChannel.selectProfile, String(id)),
+  // The main process shows the file dialog; the renderer never supplies a path to add.
+  addApp: (list) => ipcRenderer.invoke(VpnChannel.addApp, list),
+  removeApp: (list, path) => ipcRenderer.invoke(VpnChannel.removeApp, list, String(path)),
+  setBlockWithFirewall: (enabled) => ipcRenderer.invoke(VpnChannel.setBlockWithFirewall, enabled === true),
+  connect: () => ipcRenderer.invoke(VpnChannel.connect),
+  disconnect: () => ipcRenderer.invoke(VpnChannel.disconnect),
+  onState(listener) {
+    const wrapped = (_event: IpcRendererEvent, state: VpnState) => listener(state);
+    ipcRenderer.on(VpnChannel.state, wrapped);
+    return () => {
+      ipcRenderer.removeListener(VpnChannel.state, wrapped);
+    };
+  },
+};
+
 const api: ZapretApi = {
+  vpn,
   inspect: () => ipcRenderer.invoke(Channel.inspect),
   getState: () => ipcRenderer.invoke(Channel.getState),
   setEnabled: (enabled) => ipcRenderer.invoke(Channel.setEnabled, enabled === true),

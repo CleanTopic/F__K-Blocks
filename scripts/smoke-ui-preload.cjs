@@ -163,7 +163,95 @@ function validate(input) {
   return { next, issues };
 }
 
+// Experimental VPN mock (src/shared/contracts.ts VpnApi): in-memory profiles and program lists.
+const vpnListeners = new Set();
+const vpnApps = ['C:\\Games\\Game.exe', 'C:\\Tools\\Tracker.exe'];
+let vpnState = {
+  phase: 'off',
+  detail: '',
+  supported: true,
+  engineInstalled: true,
+  settings: { experimental: false, activeProfileId: null, bypassApps: [], blockedApps: [], blockWithFirewall: false },
+  profiles: [],
+  log: [],
+};
+const vpnEmit = (next) => {
+  vpnState = { ...vpnState, ...next };
+  vpnListeners.forEach((listener) => listener(clone(vpnState)));
+};
+const vpnOk = () => ({ ok: true, state: clone(vpnState) });
+const vpnSettings = (patch) => vpnEmit({ settings: { ...vpnState.settings, ...patch } });
+const vpn = {
+  getState: async () => (calls.push('vpn:getState'), clone(vpnState)),
+  setExperimental: async (enabled) => {
+    calls.push(`vpn:setExperimental:${enabled}`);
+    vpnSettings({ experimental: enabled });
+    return vpnOk();
+  },
+  importProfile: async (text) => {
+    calls.push('vpn:importProfile');
+    if (!String(text).startsWith('vless://')) {
+      return { ok: false, message: 'Не похоже ни на ссылку vless://, ни на конфигурацию AmneziaWG.' };
+    }
+    const id = `vpn-mock${String(vpnState.profiles.length + 1).padStart(6, '0')}`;
+    const profile = {
+      id,
+      name: 'Мой сервер',
+      kind: 'vless',
+      endpoint: 'vpn.example.com:443',
+      summary: 'Reality · xtls-rprx-vision · tcp',
+    };
+    vpnEmit({ profiles: [...vpnState.profiles, profile] });
+    if (!vpnState.settings.activeProfileId) vpnSettings({ activeProfileId: id });
+    return vpnOk();
+  },
+  importProfileFile: async () => (calls.push('vpn:importProfileFile'), { ok: false, message: '' }),
+  removeProfile: async (id) => {
+    calls.push('vpn:removeProfile');
+    vpnEmit({ profiles: vpnState.profiles.filter((profile) => profile.id !== id) });
+    vpnSettings({ activeProfileId: vpnState.profiles[0]?.id ?? null });
+    return vpnOk();
+  },
+  selectProfile: async (id) => (calls.push('vpn:selectProfile'), vpnSettings({ activeProfileId: id }), vpnOk()),
+  addApp: async (list) => {
+    calls.push(`vpn:addApp:${list}`);
+    const path = vpnApps.shift();
+    if (!path) return { ok: false, message: '' };
+    const key = list === 'bypass' ? 'bypassApps' : 'blockedApps';
+    vpnSettings({ [key]: [...vpnState.settings[key], path] });
+    return vpnOk();
+  },
+  removeApp: async (list, path) => {
+    calls.push(`vpn:removeApp:${list}`);
+    const key = list === 'bypass' ? 'bypassApps' : 'blockedApps';
+    vpnSettings({ [key]: vpnState.settings[key].filter((item) => item !== path) });
+    return vpnOk();
+  },
+  setBlockWithFirewall: async (enabled) => (
+    calls.push('vpn:setBlockWithFirewall'),
+    vpnSettings({ blockWithFirewall: enabled }),
+    vpnOk()
+  ),
+  connect: async () => {
+    calls.push('vpn:connect');
+    vpnEmit({ phase: 'starting', detail: 'Подключаем…' });
+    await sleep(200);
+    vpnEmit({ phase: 'on', detail: 'Подключено.', log: ['INFO sing-box started (0.1s)'] });
+    return vpnOk();
+  },
+  disconnect: async () => {
+    calls.push('vpn:disconnect');
+    vpnEmit({ phase: 'off', detail: '' });
+    return vpnOk();
+  },
+  onState: (listener) => {
+    vpnListeners.add(listener);
+    return () => vpnListeners.delete(listener);
+  },
+};
+
 contextBridge.exposeInMainWorld('zapret', {
+  vpn,
   inspect: async () => ({}),
   getState: async () => state,
   setEnabled: async (enabled) => {

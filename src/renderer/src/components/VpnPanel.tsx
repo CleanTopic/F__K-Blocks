@@ -1,0 +1,316 @@
+import { Plus } from 'lucide-react';
+import { useState } from 'react';
+import type { CSSProperties } from 'react';
+import type { VpnAppList, VpnProfileInfo, VpnState } from '../../../shared/contracts';
+import { appFileName } from '../../../shared/vpn';
+import { useVpn } from '../hooks/useVpn';
+import type { VpnHandle } from '../hooks/useVpn';
+import { strings } from '../strings';
+import { Switch } from './Switch';
+
+const t = strings.vpn;
+
+/** Screen "VPN": experimental switch, connection, profiles and the per-program lists. */
+export function VpnPanel() {
+  const { state, loading, error, reload, run } = useVpn();
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  if (loading)
+    return (
+      <p className="loading-note" role="status">
+        {t.loading}
+      </p>
+    );
+  if (!state) {
+    return (
+      <div className="notice notice-error" role="alert">
+        <p>{error}</p>
+        <button type="button" className="btn" onClick={reload}>
+          {t.retry}
+        </button>
+      </div>
+    );
+  }
+
+  /** Runs a command and shows its error above the sections. Empty messages (cancelled dialogs) are not errors. */
+  const exec = async (command: Parameters<VpnHandle['run']>[0]): Promise<boolean> => {
+    setMessage(null);
+    setBusy(true);
+    const failure = await run(command);
+    setBusy(false);
+    if (failure) setMessage(failure);
+    return failure === null;
+  };
+
+  const active = state.profiles.find((profile) => profile.id === state.settings.activeProfileId) ?? null;
+  const switching = state.phase === 'starting' || state.phase === 'stopping';
+  const connected = state.phase === 'on' || state.phase === 'starting';
+  const blockReason = !state.supported
+    ? t.unsupported
+    : !state.settings.experimental
+      ? t.needsExperimental
+      : !state.engineInstalled
+        ? t.engineMissing
+        : !active
+          ? t.needsProfile
+          : null;
+  const rulesIgnored = active?.kind === 'awg';
+
+  return (
+    <div className="services-screen vpn-screen">
+      <section className="block" aria-labelledby="vpn-title">
+        <div className="section-head">
+          <h2 id="vpn-title" tabIndex={-1}>
+            {t.title} <span className="svc-meta">{t.badge}</span>
+          </h2>
+        </div>
+        <p className="section-hint">{t.hint}</p>
+        {message && (
+          <div className="form-errors" role="alert">
+            <p>{message}</p>
+          </div>
+        )}
+        <div className="vpn-controls">
+          <Switch
+            checked={state.settings.experimental}
+            onChange={(checked) => void exec((api) => api.setExperimental(checked))}
+            label={t.experimentalLabel}
+            ariaLabel={t.experimentalAria}
+          />
+        </div>
+        {!state.supported && (
+          <div className="notice notice-warning" role="status">
+            <p>{t.unsupported}</p>
+          </div>
+        )}
+        {state.supported && !state.engineInstalled && (
+          <div className="notice notice-warning" role="status">
+            <p>{t.engineMissing}</p>
+          </div>
+        )}
+      </section>
+
+      <section className={`block vpn-status ${state.phase}`} aria-labelledby="vpn-status-title">
+        <div className="section-head">
+          <h2 id="vpn-status-title">{t.phase[state.phase]}</h2>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy || switching || (!connected && blockReason !== null)}
+            onClick={() => void exec((api) => (connected ? api.disconnect() : api.connect()))}
+          >
+            {state.phase === 'starting'
+              ? t.connecting
+              : state.phase === 'stopping'
+                ? t.disconnecting
+                : connected
+                  ? t.disconnect
+                  : t.connect}
+          </button>
+        </div>
+        <p className="section-hint" role="status">
+          {state.detail || (!connected ? blockReason : null)}
+        </p>
+        <details className="vpn-log">
+          <summary>{t.logSummary}</summary>
+          {state.log.length ? <pre>{state.log.join('\n')}</pre> : <p className="empty-note">{t.logEmpty}</p>}
+        </details>
+      </section>
+
+      <ProfilesSection state={state} busy={busy} exec={exec} />
+
+      {rulesIgnored && (
+        <div className="notice notice-warning" role="status">
+          <p>{t.awgNoRules}</p>
+        </div>
+      )}
+      <AppsSection
+        list="bypass"
+        title={t.bypassTitle}
+        hint={t.bypassHint}
+        apps={state.settings.bypassApps}
+        busy={busy}
+        exec={exec}
+      />
+      <AppsSection
+        list="blocked"
+        title={t.blockedTitle}
+        hint={t.blockedHint}
+        apps={state.settings.blockedApps}
+        busy={busy}
+        exec={exec}
+        extra={
+          <div className="vpn-controls">
+            <Switch
+              checked={state.settings.blockWithFirewall}
+              onChange={(checked) => void exec((api) => api.setBlockWithFirewall(checked))}
+              label={t.firewallLabel}
+              ariaLabel={t.firewallAria}
+            />
+          </div>
+        }
+      />
+    </div>
+  );
+}
+
+interface SectionProps {
+  busy: boolean;
+  exec: (command: Parameters<VpnHandle['run']>[0]) => Promise<boolean>;
+}
+
+function ProfilesSection({ state, busy, exec }: SectionProps & { state: VpnState }) {
+  const [text, setText] = useState('');
+  const [importing, setImporting] = useState(false);
+
+  const importText = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (importing || !text.trim()) return;
+    setImporting(true);
+    const ok = await exec((api) => api.importProfile(text));
+    setImporting(false);
+    // The pasted text holds secrets: it is cleared as soon as it was accepted.
+    if (ok) setText('');
+  };
+
+  const rows = state.profiles.map((profile: VpnProfileInfo, index) => {
+    const selected = profile.id === state.settings.activeProfileId;
+    return (
+      <li key={profile.id} className="svc-row" style={{ '--i': index } as CSSProperties}>
+        <div className="svc-main">
+          <div className="svc-title">
+            <strong>{profile.name}</strong>
+            <span className="svc-meta">{t.kind[profile.kind]}</span>
+          </div>
+          <p className="svc-url">
+            <span>{profile.endpoint}</span> · {profile.summary}
+          </p>
+        </div>
+        <div className="svc-actions">
+          <button
+            type="button"
+            className="btn btn-small"
+            aria-pressed={selected}
+            aria-label={t.selectAria(profile.name)}
+            disabled={busy || selected || state.phase !== 'off'}
+            onClick={() => void exec((api) => api.selectProfile(profile.id))}
+          >
+            {selected ? t.selected : t.select}
+          </button>
+          <button
+            type="button"
+            className="btn btn-small btn-danger"
+            aria-label={t.removeAria(profile.name)}
+            disabled={busy || (selected && state.phase !== 'off')}
+            onClick={() => void exec((api) => api.removeProfile(profile.id))}
+          >
+            {t.remove}
+          </button>
+        </div>
+      </li>
+    );
+  });
+
+  return (
+    <section className="block" aria-labelledby="vpn-profiles-title">
+      <div className="section-head">
+        <h2 id="vpn-profiles-title">{t.profilesTitle}</h2>
+      </div>
+      <p className="section-hint">{t.profilesHint}</p>
+      {rows.length ? (
+        <ul className="svc-list" aria-label={t.profilesLabel}>
+          {rows}
+        </ul>
+      ) : (
+        <p className="empty-note">{t.emptyProfiles}</p>
+      )}
+      <form className="vpn-import" noValidate onSubmit={(event) => void importText(event)}>
+        <div className="field">
+          <label htmlFor="vpn-import-text">{t.importLabel}</label>
+          <textarea
+            id="vpn-import-text"
+            rows={4}
+            autoComplete="off"
+            spellCheck={false}
+            value={text}
+            placeholder={t.importPlaceholder}
+            onChange={(event) => setText(event.target.value)}
+          />
+        </div>
+        <div className="vpn-controls">
+          <button type="submit" className="btn btn-primary" aria-disabled={importing || busy}>
+            {importing ? t.importing : t.importAdd}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy || importing}
+            onClick={() => void exec((api) => api.importProfileFile())}
+          >
+            {t.importFile}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function AppsSection({
+  list,
+  title,
+  hint,
+  apps,
+  busy,
+  exec,
+  extra,
+}: SectionProps & {
+  list: VpnAppList;
+  title: string;
+  hint: string;
+  apps: readonly string[];
+  extra?: React.ReactNode;
+}) {
+  const headingId = `vpn-${list}-title`;
+  return (
+    <section className="block" aria-labelledby={headingId}>
+      <div className="section-head">
+        <h2 id={headingId}>{title}</h2>
+        <button type="button" className="btn" disabled={busy} onClick={() => void exec((api) => api.addApp(list))}>
+          <Plus size={16} aria-hidden="true" /> {t.addApp}
+        </button>
+      </div>
+      <p className="section-hint">{hint}</p>
+      {apps.length ? (
+        <ul className="svc-list" aria-label={t.appsLabel(title)}>
+          {apps.map((path, index) => (
+            <li key={path} className="svc-row" style={{ '--i': index } as CSSProperties}>
+              <div className="svc-main">
+                <div className="svc-title">
+                  <strong>{appFileName(path)}</strong>
+                </div>
+                <p className="svc-url">
+                  <span>{path}</span>
+                </p>
+              </div>
+              <div className="svc-actions">
+                <button
+                  type="button"
+                  className="btn btn-small btn-danger"
+                  aria-label={t.removeAppAria(appFileName(path))}
+                  disabled={busy}
+                  onClick={() => void exec((api) => api.removeApp(list, path))}
+                >
+                  {t.removeApp}
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="empty-note">{t.appsEmpty}</p>
+      )}
+      {extra}
+    </section>
+  );
+}
