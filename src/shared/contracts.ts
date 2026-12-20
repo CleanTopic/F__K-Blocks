@@ -266,6 +266,7 @@ export interface ZapretApi {
   /** The main process validates and normalises `settings`; invalid input is reported, never stored. */
   updateSettings(settings: UserSettings): Promise<SettingsUpdateResult>;
   onState(listener: (state: ZapretState) => void): () => void;
+  waitForStartup?(): Promise<void>;
   getUpdateState(): Promise<UpdateState>;
   /** Manual check: ignores the 24 h throttle and the "enabled" switch, never installs anything. */
   checkForUpdates(): Promise<UpdateState>;

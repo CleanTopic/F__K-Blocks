@@ -64,7 +64,7 @@ describe('UpdateChecker: request', () => {
 describe('UpdateChecker: results', () => {
   it('announces a newer release and remembers it', async () => {
     const t = setup({});
-    const state = await t.checker.checkOnStartup();
+    const state = await t.checker.checkIfDue();
     expect(state).toEqual({ status: 'available', version: '1.1.0', url: releaseUrl('1.1.0'), notes: 'Notes' });
     expect(t.states).toEqual([state]);
     expect(t.stored().lastCheckedAt).toBe(NOW);
@@ -73,7 +73,7 @@ describe('UpdateChecker: results', () => {
 
   it('says nothing when the release is not newer', async () => {
     const t = setup({ current: '1.1.0' });
-    expect(await t.checker.checkOnStartup()).toEqual({ status: 'none' });
+    expect(await t.checker.checkIfDue()).toEqual({ status: 'none' });
     expect(t.states).toEqual([]);
     expect(t.stored().lastCheckedAt).toBe(NOW);
   });
@@ -95,29 +95,73 @@ describe('UpdateChecker: results', () => {
 
   it('does not cache a private repository 404 as a successful check', async () => {
     const t = setup({ fetch: async () => reply(404, { message: 'Not Found' }) });
-    expect(await t.checker.checkOnStartup()).toEqual({ status: 'none' });
+    expect(await t.checker.checkIfDue()).toEqual({ status: 'none' });
     expect(t.stored().lastCheckedAt).toBeNull();
     expect(await t.checker.checkNow()).toMatchObject({ status: 'error', message: expect.stringContaining('GitHub') });
     expect(t.states).toEqual([]);
   });
 });
 
+describe('UpdateChecker: launch screen', () => {
+  it('checks immediately even after a recent check, waits five seconds and respects dismissal', async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup({ updates: { lastCheckedAt: NOW, dismissedVersion: '1.1.0' } });
+      const done = vi.fn();
+      const launch = t.checker.checkBeforeLaunch().then(done);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.fetch).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(done).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await launch;
+      expect(t.checker.getState().status).toBe('none');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('skips the network and delay when automatic checks are disabled', async () => {
+    const t = setup({ checkUpdates: false });
+    await t.checker.checkBeforeLaunch();
+    expect(t.fetch).not.toHaveBeenCalled();
+  });
+
+  it('releases startup if the network never settles', async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup({ fetch: () => new Promise(() => {}) });
+      const done = vi.fn();
+      const launch = t.checker.checkBeforeLaunch().then(done);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(done).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(4000);
+      await launch;
+      expect(done).toHaveBeenCalledOnce();
+      expect(t.stored().lastCheckedAt).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('UpdateChecker: throttle and switch', () => {
   it('does not ask GitHub again within 24 hours', async () => {
     const t = setup({ updates: { lastCheckedAt: NOW - UPDATE_CHECK_INTERVAL_MS + 60_000 } });
-    await t.checker.checkOnStartup();
+    await t.checker.checkIfDue();
     expect(t.fetch).not.toHaveBeenCalled();
   });
 
   it('asks again after 24 hours', async () => {
     const t = setup({ updates: { lastCheckedAt: NOW - UPDATE_CHECK_INTERVAL_MS } });
-    await t.checker.checkOnStartup();
+    await t.checker.checkIfDue();
     expect(t.fetch).toHaveBeenCalledTimes(1);
   });
 
   it('treats a last check in the future (clock moved back) as expired', async () => {
     const t = setup({ updates: { lastCheckedAt: NOW + 3_600_000 } });
-    await t.checker.checkOnStartup();
+    await t.checker.checkIfDue();
     expect(t.fetch).toHaveBeenCalledTimes(1);
   });
 
@@ -126,7 +170,7 @@ describe('UpdateChecker: throttle and switch', () => {
       checkUpdates: false,
       updates: { latest: { version: '1.1.0', url: releaseUrl('1.1.0') } },
     });
-    expect(await t.checker.checkOnStartup()).toEqual({ status: 'none' });
+    expect(await t.checker.checkIfDue()).toEqual({ status: 'none' });
     expect(t.fetch).not.toHaveBeenCalled();
   });
 
@@ -134,7 +178,7 @@ describe('UpdateChecker: throttle and switch', () => {
     const t = setup({
       updates: { lastCheckedAt: NOW - 1000, latest: { version: '1.1.0', url: releaseUrl('1.1.0') } },
     });
-    expect(await t.checker.checkOnStartup()).toMatchObject({ status: 'available', version: '1.1.0' });
+    expect(await t.checker.checkIfDue()).toMatchObject({ status: 'available', version: '1.1.0' });
     expect(t.fetch).not.toHaveBeenCalled();
   });
 
@@ -143,7 +187,7 @@ describe('UpdateChecker: throttle and switch', () => {
       current: '1.1.0',
       updates: { lastCheckedAt: NOW - 1000, latest: { version: '1.1.0', url: releaseUrl('1.1.0') } },
     });
-    expect(await t.checker.checkOnStartup()).toEqual({ status: 'none' });
+    expect(await t.checker.checkIfDue()).toEqual({ status: 'none' });
   });
 
   it('refresh() follows the switch', async () => {
@@ -164,19 +208,19 @@ describe('UpdateChecker: throttle and switch', () => {
 describe('UpdateChecker: hiding a version', () => {
   it('skips a dismissed version but announces a newer one', async () => {
     const t = setup({});
-    await t.checker.checkOnStartup();
+    await t.checker.checkIfDue();
     expect(await t.checker.dismiss()).toEqual({ status: 'none' });
     expect(t.stored().dismissedVersion).toBe('1.1.0');
 
     // Next day, the same release is still the latest: stays hidden.
     t.clock.now += UPDATE_CHECK_INTERVAL_MS;
-    expect(await t.checker.checkOnStartup()).toEqual({ status: 'none' });
+    expect(await t.checker.checkIfDue()).toEqual({ status: 'none' });
     expect(t.fetch).toHaveBeenCalledTimes(2);
 
     // A newer release appears: announced again.
     t.fetch.mockImplementation(async () => reply(200, release('1.2.0')));
     t.clock.now += UPDATE_CHECK_INTERVAL_MS;
-    expect(await t.checker.checkOnStartup()).toMatchObject({ status: 'available', version: '1.2.0' });
+    expect(await t.checker.checkIfDue()).toMatchObject({ status: 'available', version: '1.2.0' });
   });
 
   it('keeps the hidden version hidden after a restart within the throttle period', async () => {
@@ -187,7 +231,7 @@ describe('UpdateChecker: hiding a version', () => {
         latest: { version: '1.1.0', url: releaseUrl('1.1.0') },
       },
     });
-    expect(await t.checker.checkOnStartup()).toEqual({ status: 'none' });
+    expect(await t.checker.checkIfDue()).toEqual({ status: 'none' });
   });
 
   it('shows a hidden version again when the user checks manually', async () => {
@@ -216,7 +260,7 @@ describe('UpdateChecker: errors', () => {
 
   it.each(failures)('an automatic check fails silently on %s', async (_label, fetch) => {
     const t = setup({ fetch });
-    expect(await t.checker.checkOnStartup()).toEqual({ status: 'none' });
+    expect(await t.checker.checkIfDue()).toEqual({ status: 'none' });
     expect(t.states).toEqual([]);
     expect(t.log).toHaveBeenCalledTimes(1);
     // A failed check is not recorded, so the next start tries again.
@@ -238,7 +282,7 @@ describe('UpdateChecker: errors', () => {
       },
       fetch: async () => reply(403, {}),
     });
-    expect(await t.checker.checkOnStartup()).toMatchObject({ status: 'available', version: '1.1.0' });
+    expect(await t.checker.checkIfDue()).toMatchObject({ status: 'available', version: '1.1.0' });
   });
 
   it('shares one request between concurrent checks', async () => {
@@ -284,7 +328,7 @@ describe('UpdateChecker: concurrency', () => {
         throw new Error('offline');
       },
     });
-    const automatic = t.checker.checkOnStartup();
+    const automatic = t.checker.checkIfDue();
     await new Promise((resolve) => setTimeout(resolve, 1));
     const manual = t.checker.checkNow();
     expect((await automatic).status).toBe('none');
@@ -304,7 +348,7 @@ describe('UpdateChecker: concurrency', () => {
     });
     await t.checker.refresh();
     expect(t.checker.getState().status).toBe('available');
-    const check = t.checker.checkOnStartup();
+    const check = t.checker.checkIfDue();
     const dismissed = t.checker.dismiss();
     release_();
     await Promise.all([check, dismissed]);

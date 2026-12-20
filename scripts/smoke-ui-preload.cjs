@@ -350,13 +350,18 @@ contextBridge.exposeInMainWorld('zapret', {
     listeners.add(listener);
     return () => listeners.delete(listener);
   },
+  waitForStartup: () => sleep(demo ? 0 : 650),
   getUpdateState: async () => (calls.push('getUpdateState'), update),
   checkForUpdates: async () => {
     calls.push('checkForUpdates');
     await sleep(100);
     return update;
   },
-  installUpdate: async () => (calls.push('installUpdate'), false),
+  installUpdate: async () => {
+    calls.push('installUpdate');
+    await sleep(350);
+    return false;
+  },
   openReleasePage: async () => (calls.push('openReleasePage'), update.status === 'available'),
   openDonate: async () => (calls.push('openDonate'), false),
   dismissUpdate: async () => {

@@ -8,9 +8,9 @@ export const RELEASES_API_URL = 'https://api.github.com/repos/CleanTopic/F__K-Bl
 /** Only pages below this prefix may be opened from the update banner. */
 export const RELEASE_URL_PREFIX = 'https://github.com/CleanTopic/F__K-Blocks/releases/';
 
-/** Delay after start before the automatic check, so it never competes with the strategy selection. */
-export const UPDATE_CHECK_DELAY_MS = 8000;
-/** Automatic checks run at most once per this period. */
+/** Minimum time the launch screen is visible while checking for updates. */
+export const UPDATE_SPLASH_MS = 5000;
+/** Background checks during a running session use this interval. */
 export const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const UPDATE_REQUEST_TIMEOUT_MS = 10_000;
 /** Responses larger than this are not parsed (a release body is at most ~125k characters). */

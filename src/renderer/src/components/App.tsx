@@ -21,6 +21,7 @@ import { Sidebar } from './Sidebar';
 import type { View } from './Sidebar';
 import { TitleBar } from './TitleBar';
 import { UpdateBanner } from './UpdateBanner';
+import { UpdateSplash } from './UpdateSplash';
 import { UpdatesSection } from './UpdatesSection';
 import { VpnPanel } from './VpnPanel';
 
@@ -32,6 +33,14 @@ export function App() {
   const settingsHandle = useSettings();
   const { settings, save } = settingsHandle;
   const updates = useUpdates();
+  const [starting, setStarting] = useState(() => typeof window.zapret?.waitForStartup === 'function');
+  const [installing, setInstalling] = useState(false);
+  useEffect(() => {
+    void window.zapret
+      ?.waitForStartup?.()
+      .catch(() => undefined)
+      .finally(() => setStarting(false));
+  }, []);
   const [view, setView] = useState<View>('status');
   const [settingsChanged, setSettingsChanged] = useState(false);
   const [restartBusy, setRestartBusy] = useState(false);
@@ -171,7 +180,8 @@ export function App() {
         onToggleMaximize={() => void windowCommand(async () => setMaximized(await window.zapret.toggleMaximize()))}
         onClose={() => void windowCommand(() => window.zapret.close())}
       />
-      <div className="workspace">
+      {(starting || installing) && <UpdateSplash installing={installing} />}
+      <div className="workspace" hidden={starting || installing}>
         <Sidebar view={view} onNavigate={navigate} />
         <main className="main" ref={main} tabIndex={-1}>
           <div className="content">
@@ -188,6 +198,7 @@ export function App() {
               <UpdateBanner
                 key={updates.update.version}
                 release={updates.update}
+                onInstalling={setInstalling}
                 onOpen={() => void updates.openRelease()}
                 onHide={() => void hideUpdate()}
               />

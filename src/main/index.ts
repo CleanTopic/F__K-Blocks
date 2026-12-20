@@ -34,7 +34,7 @@ import type {
 import { buildServicePlan, type ServicePlan } from '../shared/service-plan';
 import { serviceVerdict } from '../shared/availability';
 import { validateSettings } from '../shared/settings';
-import { isReleaseUrl, UPDATE_CHECK_DELAY_MS } from '../shared/updates';
+import { isReleaseUrl } from '../shared/updates';
 import { inspectMac, macStrategies } from '../engine/macos';
 import { probeMac } from './mac-session';
 import { BrowserProxy } from './browser-proxy';
@@ -72,6 +72,7 @@ const Channel = {
   getSettings: 'zapret:get-settings',
   updateSettings: 'zapret:update-settings',
   state: 'zapret:state',
+  waitForStartup: 'zapret:wait-for-startup',
   getUpdateState: 'zapret:get-update-state',
   installUpdate: 'zapret:install-update',
   checkForUpdates: 'zapret:check-for-updates',
@@ -160,6 +161,7 @@ async function updateSettings(input: unknown): Promise<SettingsUpdateResult> {
 }
 
 let updates: UpdateChecker | null = null;
+let startup: Promise<void>;
 let updateTimer: NodeJS.Timeout | null = null;
 
 /** Sends to the renderer only while the window and its web contents still exist (they can be gone during quit). */
@@ -535,6 +537,7 @@ function registerIpc(): void {
   handle(Channel.getSettings, async (): Promise<UserSettings> => (await store!.read()).settings);
   handle(Channel.updateSettings, (_event, settings) => updateSettings(settings));
   handle(Channel.installUpdate, installUpdate);
+  handle(Channel.waitForStartup, () => startup);
   handle(Channel.getUpdateState, () => updates!.getState());
   handle(Channel.checkForUpdates, () => updates!.checkNow());
   handle(Channel.openReleasePage, () => updates!.openReleasePage());
@@ -708,14 +711,14 @@ if (!app.requestSingleInstanceLock()) {
     updates = createUpdateChecker();
     registerIpc();
     mainWindow = createWindow();
+    const win = mainWindow;
+    startup = new Promise<void>((resolve) => win.once('ready-to-show', () => resolve()))
+      .then(() => updates!.checkBeforeLaunch())
+      .catch(() => undefined);
+    await startup;
+    if (shutdown || win.isDestroyed()) return;
     void orchestrator.initialize().catch(() => undefined);
-    // A few seconds after start, so the check never competes with the strategy selection.
-    const checkUpdates = () => void updates?.checkOnStartup().catch(() => undefined);
-    updateTimer = setTimeout(() => {
-      checkUpdates();
-      updateTimer = setInterval(checkUpdates, 60 * 60 * 1000);
-      updateTimer.unref();
-    }, UPDATE_CHECK_DELAY_MS);
+    updateTimer = setInterval(() => void updates?.checkIfDue().catch(() => undefined), 60 * 60 * 1000);
     updateTimer.unref();
   });
 }

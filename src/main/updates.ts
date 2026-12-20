@@ -5,6 +5,7 @@ import {
   UPDATE_CHECK_INTERVAL_MS,
   UPDATE_MAX_RESPONSE_CHARS,
   UPDATE_REQUEST_TIMEOUT_MS,
+  UPDATE_SPLASH_MS,
   isNewerVersion,
   isReleaseUrl,
   parseLatestRelease,
@@ -40,9 +41,9 @@ type FetchOutcome =
 /**
  * Checks GitHub for a newer release and keeps the resulting state.
  *
- * Automatic checks (`checkOnStartup`) are silent: errors are only logged, the UI state stays as it was.
+ * Automatic checks (`checkIfDue`) are silent: errors are only logged, the UI state stays as it was.
  * A manual check (`checkNow`) ignores the throttle and the switch and reports errors.
- * Nothing is downloaded or installed; only a link to the release page is ever offered.
+ * Downloading and installing a release requires a separate user action.
  */
 export class UpdateChecker {
   private state: UpdateState = NONE;
@@ -62,8 +63,25 @@ export class UpdateChecker {
     return this.setState(checkUpdates ? this.visibleRelease(updates) : NONE);
   }
 
-  /** Automatic check after start: only when enabled and the last answer is older than 24 h. */
-  async checkOnStartup(): Promise<UpdateState> {
+  /** A real check on every launch. The display time overlaps the request, even when GitHub is offline. */
+  async checkBeforeLaunch(): Promise<void> {
+    const { checkUpdates, updates } = await this.deps.read();
+    if (!checkUpdates) return;
+    this.setState(this.visibleRelease(updates));
+    const minimum = new Promise<void>((resolve) => setTimeout(resolve, UPDATE_SPLASH_MS));
+    let timer: ReturnType<typeof setTimeout>;
+    const deadline = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, UPDATE_REQUEST_TIMEOUT_MS);
+    });
+    try {
+      await Promise.all([minimum, Promise.race([this.run(false).catch(() => undefined), deadline])]);
+    } finally {
+      clearTimeout(timer!);
+    }
+  }
+
+  /** Periodic check while running, only when the last answer is older than 24 h. */
+  async checkIfDue(): Promise<UpdateState> {
     const { checkUpdates, updates } = await this.deps.read();
     this.setState(checkUpdates ? this.visibleRelease(updates) : NONE);
     if (!checkUpdates) return this.state;

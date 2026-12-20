@@ -214,6 +214,9 @@ h2[tabindex='-1']:focus:not(:focus-visible),
 }
 
 /* === Layout: sidebar + workspace === */
+.workspace[hidden] {
+  display: none;
+}
 .workspace {
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);

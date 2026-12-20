@@ -38,6 +38,8 @@ const flow = `(async () => {
   const input = (label) => document.getElementById(field(label)?.htmlFor);
   const sw = (name) => document.querySelector('[role=switch][aria-label="Проверять при подборе: ' + name + '"]');
   const out = {};
+  out.startupSplash = await waitFor(() => text().includes('Проверяем обновления') && document.querySelector('.workspace')?.hidden && !!document.querySelector('.window-controls'));
+  out.startupFinished = await waitFor(() => !document.querySelector('.update-splash') && !document.querySelector('.workspace')?.hidden);
 
   // --- Update banner: a newer release is announced ---
   out.updateBanner = await waitFor(() => updateBanner()?.getAttribute('role') === 'status' && updateBanner().innerText.includes('Доступна версия 9.9.9'));
@@ -151,6 +153,7 @@ const flow = `(async () => {
   button('Проверить сейчас').click();
   out.checkFound = await waitFor(() => text().includes('Найдена версия 9.9.9'));
   button('Обновить и перезапустить').click();
+  out.installSplash = await waitFor(() => text().includes('Устанавливаем обновление') && document.querySelector('.workspace')?.hidden);
   out.installFallback = await waitFor(() => text().includes('Не удалось установить обновление') && !!button('Открыть страницу релиза версии 9.9.9'));
   button('Скрыть версию 9.9.9').click();
   out.updateHidden = await waitFor(() => !updateBanner());

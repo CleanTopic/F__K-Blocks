@@ -12,6 +12,7 @@ const Channel = {
   getSettings: 'zapret:get-settings',
   updateSettings: 'zapret:update-settings',
   state: 'zapret:state',
+  waitForStartup: 'zapret:wait-for-startup',
   getUpdateState: 'zapret:get-update-state',
   installUpdate: 'zapret:install-update',
   checkForUpdates: 'zapret:check-for-updates',
@@ -95,6 +96,7 @@ const api: ZapretApi = {
       ipcRenderer.removeListener(Channel.state, wrapped);
     };
   },
+  waitForStartup: () => ipcRenderer.invoke(Channel.waitForStartup),
   getUpdateState: () => ipcRenderer.invoke(Channel.getUpdateState),
   ...(process.platform === 'win32' ? { installUpdate: () => ipcRenderer.invoke(Channel.installUpdate) } : {}),
   checkForUpdates: () => ipcRenderer.invoke(Channel.checkForUpdates),

@@ -6,23 +6,23 @@ interface UpdateBannerProps {
   release: ReleaseInfo;
   onOpen: () => void;
   onHide: () => void;
+  onInstalling: (active: boolean) => void;
 }
 
-export function UpdateBanner({ release, onOpen, onHide }: UpdateBannerProps) {
+export function UpdateBanner({ release, onOpen, onHide, onInstalling }: UpdateBannerProps) {
   const t = strings.update;
-  const [installing, setInstalling] = useState(false);
   const [failed, setFailed] = useState(false);
   const install = window.zapret?.installUpdate;
   const start = async () => {
-    if (!install || installing) return;
-    setInstalling(true);
+    if (!install) return;
+    onInstalling(true);
     setFailed(false);
     try {
       if (await install()) return;
     } catch {
       // The release link stays available if IPC fails.
     }
-    setInstalling(false);
+    onInstalling(false);
     setFailed(true);
   };
   return (
@@ -44,20 +44,14 @@ export function UpdateBanner({ release, onOpen, onHide }: UpdateBannerProps) {
       </div>
       <div className="notice-actions">
         {install && (
-          <button type="button" className="btn btn-primary" disabled={installing} onClick={() => void start()}>
-            {installing ? t.installing : t.install}
+          <button type="button" className="btn btn-primary" onClick={() => void start()}>
+            {t.install}
           </button>
         )}
         <button type="button" className="btn" aria-label={t.openAria(release.version)} onClick={onOpen}>
           {t.open}
         </button>
-        <button
-          type="button"
-          className="btn btn-small"
-          disabled={installing}
-          aria-label={t.hideAria(release.version)}
-          onClick={onHide}
-        >
+        <button type="button" className="btn btn-small" aria-label={t.hideAria(release.version)} onClick={onHide}>
           {t.hide}
         </button>
       </div>

@@ -1,0 +1,35 @@
+.update-splash {
+  min-height: calc(100vh - var(--titlebar-h));
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--s-3);
+  padding: var(--s-6);
+  text-align: center;
+}
+.update-orbit {
+  width: clamp(120px, 24vh, 176px);
+  color: var(--accent);
+  margin-bottom: var(--s-4);
+}
+.update-splash h1 {
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-tight);
+}
+.update-splash p {
+  color: var(--ink-2);
+  font-size: var(--fs-md);
+  min-height: 3em;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .update-arc {
+    transform-origin: center;
+    animation: update-orbit 1.55s linear infinite;
+  }
+}
+@keyframes update-orbit {
+  to {
+    transform: rotate(1turn);
+  }
+}
