@@ -4,7 +4,7 @@
  * Ported from blockcheck2 of zapret2 (https://github.com/bol-van/zapret2, MIT License,
  * Copyright (c) 2016-2026 bol-van), files blockcheck2.d/standard/def.inc and 15-misc.sh ... 60-fake-hostfake.sh
  * at the commit that matches resources/zapret2/provenance.json. blockcheck2 itself is a shell script that needs
- * bash and curl; only its search order and its parameter values are reused here. See docs/auto-strategy.md.
+ * bash and curl; only its search order and its parameter values are reused here.
  *
  * The unprefixed lists below are subsets of the blockcheck2 lists, in the same relative order: the "core" of the
  * search (about a hundred and sixty TLS candidates), whose ids are stored in preferences. The `FAST_*` subsets are the
@@ -40,7 +40,7 @@ export const SEQOVL_DISORDER_PAIRS = [
 export const FIXED_TTLS = [3, 4, 6, 8] as const;
 /** def.inc FOOLINGS46_TCP (the part shared by IPv4 and IPv6), subset and in the same order. */
 export const TCP_FOOLINGS = ['tcp_md5', 'badsum', 'tcp_seq=-3000', 'tcp_ack=-66000:tcp_ts_up', 'tcp_ts=-1000'] as const;
-/** Quick mode: the fixed TTLs, foolings and automatic TTL deltas tried first (a heuristic, see docs/auto-strategy.md). */
+/** Quick mode: the fixed TTLs, foolings and automatic TTL deltas tried first (a heuristic). */
 export const FAST_TTLS = [4, 8] as const;
 export const FAST_FOOLINGS = ['tcp_md5', 'badsum'] as const;
 export const FAST_AUTOTTL_DELTAS = [2, 3] as const;

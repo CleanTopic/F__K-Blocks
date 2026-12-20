@@ -7,7 +7,7 @@
  * Every candidate is the list of `--lua-desync=...` arguments that replaces the desync chain of one profile
  * of the built-in engine configuration (the part after `--payload=tls_client_hello`, `--payload=http_req` or
  * `--payload=quic_initial`). Inside a family the order and the values follow blockcheck2.d/standard; the order
- * of the families is a priority (the families that work most often go first), see docs/auto-strategy.md.
+ * of the families is a priority (the families that work most often go first).
  * The first working candidate ends the search, so blockcheck2's "skip when a simpler method works" logic
  * (need_* flags) is implicit in that order.
  *

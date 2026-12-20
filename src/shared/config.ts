@@ -9,7 +9,7 @@ export const SELECTION_TIMEOUT_MS = 180_000;
 export const ZAPRET2_VERSION = 'v1.0.4';
 
 /**
- * Automatic strategy search (a port of the blockcheck2 algorithm, see docs/auto-strategy.md).
+ * Automatic strategy search (a port of the blockcheck2 algorithm).
  * It starts only after every ready-made strategy failed and has its own budget, on top of SELECTION_TIMEOUT_MS.
  * Two modes: `fast` tries about forty TLS candidates, `full` every candidate blockcheck2 has that can work with a
  * hostlist (about five thousand for TLS): the fast ones first, then the rest of the core (160), then the extended ones.

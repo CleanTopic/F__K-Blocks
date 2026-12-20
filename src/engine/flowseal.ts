@@ -6,7 +6,7 @@
  * Flowseal 2.x runs the same engine as this app (winws2 with Lua desync), so the techniques carry over directly.
  * Selected Flowseal payloads are pinned in provenance.json.
  * The ALT variants are ported at the level of technique (the same fooling parameters, split positions and
- * overlaps), not byte for byte, and have not been run on Windows. The mapping is in docs/auto-strategy.md.
+ * overlaps), not byte for byte, and have not been run on Windows.
  */
 
 import { BLOB_GOOGLE_TLS } from './blob-names';

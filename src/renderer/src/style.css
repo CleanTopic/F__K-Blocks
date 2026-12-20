@@ -7,7 +7,7 @@
   font-display: swap;
 }
 
-/* === Design tokens (see docs/DESIGN.md) ===
+/* === Design tokens ===
    Every size, space, radius, colour and timing below comes from these variables; components do not
    use raw values. Neutrals share one hue (green graphite) and change only in lightness. */
 :root {

@@ -14,7 +14,7 @@ next to the binaries (`resources/zapret2/`, `resources/macos/`, `resources/vpn/*
   `resources/zapret2/fake/tls_clienthello_www_google_com.bin`, `quic_initial_www_google_com.bin`, `stun.bin`.
 - The automatic strategy search (`src/engine/blockcheck/`) is an independent TypeScript implementation of the
   test order and parameter values of `blockcheck2` from zapret2 (MIT). The MIT notice above applies to that
-  derived knowledge; see `docs/auto-strategy.md`.
+  derived knowledge.
 
 ## zapret / tpws (bol-van) — MIT (macOS, experimental)
 
