@@ -21,12 +21,15 @@ describe('installed programs in sandbox', () => {
     expect(matches(' чАТ ')).toEqual(['Чат']);
     expect(matches('TOOLS')).toEqual(['Editor']);
     expect(matches('portable')).toEqual(['Player.exe']);
+    expect(matches('чат apps')).toEqual(['Чат']);
+    expect(matches('"D:/Tools/Edit.exe"')).toEqual(['Editor']);
     expect(matches('nothing')).toEqual([]);
   });
 
   it('offers the manual picker and shows existing selections before discovery completes', () => {
     const html = renderToStaticMarkup(<InstalledTiles apps={[manual]} busy={false} exec={vi.fn()} />);
     expect(html).toContain('Добавить программу');
+    expect(html).toContain('Развернуть список');
     expect(html).toContain('aria-pressed="true"');
     expect(html).toContain('Player.exe');
     expect(html).toContain('type="search"');

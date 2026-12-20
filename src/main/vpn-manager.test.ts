@@ -89,6 +89,7 @@ function harness(
     picks?: Array<string | null>;
     /** Kill-switch rules left behind by an earlier run of the app. */
     killSwitchActive?: boolean;
+    cisco?: boolean;
   } = {},
 ) {
   let settings: VpnSettings = {
@@ -120,9 +121,16 @@ function harness(
       text.startsWith('vless://')
         ? { ok: true as const, info: info('vpn-vless000001', 'vless') }
         : { ok: false as const, message: 'bad' },
+    refreshSubscription: vi.fn(async (id: string) =>
+      id === 'old'
+        ? { ok: true as const, info: info('vpn-vless000001', 'vless'), added: 2, skipped: 1 }
+        : { ok: false as const, message: 'missing' },
+    ),
     remove: async (id: string) => id in stored,
   };
+  const cisco = { installed: async () => !!overrides.cisco, open: vi.fn(async () => !!overrides.cisco) };
   const manager = new VpnManager({
+    cisco,
     supported: overrides.supported ?? true,
     readSettings: async () => structuredClone(settings),
     writeSettings: async (next) => {
@@ -137,7 +145,18 @@ function harness(
     pickConfigFile: async () => null,
     onState: (state) => states.push(state),
   });
-  return { manager, vless, awg, firewall, killSwitch, rulesInstalled, states, settings: () => settings };
+  return {
+    manager,
+    cisco,
+    profiles,
+    vless,
+    awg,
+    firewall,
+    killSwitch,
+    rulesInstalled,
+    states,
+    settings: () => settings,
+  };
 }
 
 describe('VpnManager', () => {
@@ -238,6 +257,38 @@ describe('VpnManager', () => {
     await h.manager.close();
     expect(h.vless.stopped).toBeGreaterThan(0);
     expect(h.firewall.clear).toHaveBeenCalled();
+  });
+
+  it('opens the installed Cisco UI without claiming an active tunnel or changing sandbox rules', async () => {
+    const h = harness({ cisco: true });
+    const result = await h.manager.openCisco();
+    expect(result).toMatchObject({ ok: true, state: { ciscoInstalled: true, phase: 'off' } });
+    expect(h.killSwitch.clear).not.toHaveBeenCalled();
+    expect((await harness().manager.openCisco()).ok).toBe(false);
+    const blocked = harness({ cisco: true, killSwitchActive: true });
+    await blocked.manager.initialize();
+    expect((await blocked.manager.openCisco()).ok).toBe(false);
+    expect(blocked.cisco.open).not.toHaveBeenCalled();
+    await h.manager.connect();
+    expect((await h.manager.openCisco()).ok).toBe(false);
+    expect(h.cisco.open).toHaveBeenCalledTimes(1);
+    await h.manager.disconnect();
+  });
+  it('keeps an existing selection and replaces a removed server on subscription refresh', async () => {
+    const other = harness({ settings: { activeProfileId: 'vpn-awg00000001' } });
+    expect(await other.manager.refreshSubscription('old')).toMatchObject({ ok: true, added: 2, skipped: 1 });
+    expect(other.settings().activeProfileId).toBe('vpn-awg00000001');
+    const h = harness({ settings: { activeProfileId: 'old' } });
+    await h.manager.refreshSubscription('old');
+    expect(h.settings().activeProfileId).toBe('vpn-vless000001');
+    await h.manager.connect();
+    expect((await h.manager.refreshSubscription('old')).ok).toBe(false);
+    expect(h.profiles.refreshSubscription).toHaveBeenCalledTimes(1);
+    expect((await h.manager.importProfile('vless://x')).ok).toBe(false);
+    await h.manager.disconnect();
+  });
+  it('limits pasted data by UTF-8 bytes', async () => {
+    expect((await harness().manager.importProfile('vless://' + 'я'.repeat(524288))).ok).toBe(false);
   });
 
   it('sets the first imported profile as active', async () => {

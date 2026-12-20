@@ -172,6 +172,7 @@ let vpnState = {
   detail: '',
   supported: true,
   engineInstalled: true,
+  ciscoInstalled: true,
   killSwitchActive: false,
   settings: {
     experimental: false,
@@ -194,14 +195,31 @@ const vpnListKey = { bypass: 'bypassApps', blocked: 'blockedApps', selected: 'se
 const vpnOk = () => ({ ok: true, state: clone(vpnState) });
 const vpnSettings = (patch) => vpnEmit({ settings: { ...vpnState.settings, ...patch } });
 const vpn = {
+  listInstalledApps: async () =>
+    Array.from({ length: 80 }, (_, i) => ({ name: 'Demo ' + i, path: 'C:/Apps/Test' + i + '.exe', icon: null })),
+  installedAppIcon: async () =>
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
   getState: async () => (calls.push('vpn:getState'), clone(vpnState)),
   setExperimental: async (enabled) => {
     calls.push(`vpn:setExperimental:${enabled}`);
     vpnSettings({ experimental: enabled });
     return vpnOk();
   },
+  openCisco: async () => (calls.push('vpn:openCisco'), vpnOk()),
+  refreshSubscription: async (id) => (calls.push('vpn:refreshSubscription:' + id), vpnOk()),
   importProfile: async (text) => {
     calls.push('vpn:importProfile');
+    if (text === 'https://example.org/sub/mock') {
+      const base = { kind: 'vless', summary: 'TLS', subscriptionId: 'mock', subscription: 'Europe' };
+      vpnEmit({
+        profiles: [
+          ...vpnState.profiles,
+          { ...base, id: 'nl', name: 'NL Amsterdam', endpoint: 'nl.example.org:443' },
+          { ...base, id: 'de', name: '🇩🇪 Berlin', endpoint: 'de.example.org:443' },
+        ],
+      });
+      return { ...vpnOk(), added: 2, skipped: 1 };
+    }
     if (!String(text).startsWith('vless://')) {
       return { ok: false, message: 'Не похоже ни на ссылку vless://, ни на конфигурацию AmneziaWG.' };
     }

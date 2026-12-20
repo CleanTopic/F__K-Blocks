@@ -1273,6 +1273,43 @@ h2[tabindex='-1']:focus:not(:focus-visible),
 }
 
 /* === VPN screen === */
+.vpn-profile-list {
+  max-height: 340px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  margin-top: var(--s-3);
+}
+.vpn-profile-list .svc-title {
+  flex-wrap: wrap;
+}
+.vpn-profile-list .svc-row {
+  animation: none;
+  padding: var(--s-3) var(--s-2);
+}
+.vpn-profile-list .is-active {
+  background: var(--bg);
+  border-radius: var(--r-sm);
+}
+.vpn-profile-list .is-active strong {
+  color: var(--accent);
+}
+.vpn-group {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+  padding: var(--s-2) 0;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+}
+.vpn-active {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.vpn-profile-search {
+  margin-bottom: var(--s-3);
+}
 .vpn-controls {
   display: flex;
   flex-wrap: wrap;

@@ -5,7 +5,8 @@
 import type { VpnRoutingMode, VpnSettings } from './contracts';
 
 export const MAX_VPN_APPS = 100;
-export const MAX_VPN_PROFILES = 20;
+export const MAX_VPN_PROFILES = 256;
+export const MAX_VPN_IMPORT_BYTES = 1024 * 1024;
 const MAX_APP_PATH_LENGTH = 260;
 
 export const defaultVpnSettings = (): VpnSettings => ({

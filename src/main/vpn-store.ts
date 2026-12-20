@@ -3,6 +3,7 @@ import path from 'node:path';
 import { MAX_VPN_PROFILES } from '../shared/vpn';
 import type { VpnProfileInfo, VpnProfileKind } from '../shared/contracts';
 import { parseAwgConfig, serializeAwgConfig, describeAwg, type AwgProfile } from '../vpn/awg';
+import { downloadSubscription, parseSubscription, subscriptionTitle } from './vpn-subscription';
 import { formatEndpoint } from '../vpn/common';
 import { describeVless, parseVlessLink, type VlessProfile } from '../vpn/vless';
 
@@ -24,7 +25,15 @@ interface Entry {
   data: string;
 }
 
-export type ImportResult = { ok: true; info: VpnProfileInfo } | { ok: false; message: string };
+interface Subscription {
+  id: string;
+  url: string;
+  title: string;
+}
+type Decoded = StoredProfile & { subscription?: Subscription };
+const identity = (profile: VlessProfile) => JSON.stringify({ ...profile, name: undefined });
+export type ImportResult =
+  { ok: true; info: VpnProfileInfo; added?: number; skipped?: number } | { ok: false; message: string };
 
 const ID_PATTERN = /^vpn-[a-z0-9]{6,32}$/;
 const randomId = (): string => `vpn-${globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
@@ -42,6 +51,7 @@ export class VpnProfileStore {
     private readonly file: string,
     private readonly cipher: SecretCipher,
     private readonly idFactory: () => string = randomId,
+    private readonly download = downloadSubscription,
   ) {}
 
   async list(): Promise<VpnProfileInfo[]> {
@@ -50,41 +60,110 @@ export class VpnProfileStore {
   }
 
   async get(id: string): Promise<StoredProfile | null> {
-    return (await this.profiles()).find((profile) => profile.info.id === id) ?? null;
+    const profile = (await this.profiles()).find((profile) => profile.info.id === id);
+    if (!profile) return null;
+    // The engine needs only the validated node, never the subscription URL.
+    delete profile.subscription;
+    return profile;
   }
 
-  /** Parses `text` (a vless:// link or an AmneziaWG config), then stores it encrypted. */
+  /** Validates each node and commits a whole import or refresh in one encrypted write. */
   async import(text: string, nameHint?: string): Promise<ImportResult> {
     if (!this.cipher.isAvailable()) {
       return { ok: false, message: 'Безопасное хранилище системы недоступно: профиль нельзя сохранить.' };
     }
     const trimmed = typeof text === 'string' ? text.trim() : '';
-    let kind: VpnProfileKind;
-    let source: string;
-    if (/^vless:\/\//i.test(trimmed)) {
-      const parsed = parseVlessLink(trimmed);
-      if (!parsed.ok) return { ok: false, message: parsed.message };
-      kind = 'vless';
-      source = trimmed;
-    } else if (/\[Interface\]/i.test(trimmed)) {
-      const parsed = parseAwgConfig(trimmed, nameHint);
-      if (!parsed.ok) return { ok: false, message: parsed.message };
-      kind = 'awg';
-      // Store the regenerated text with the name kept as a comment, never the raw input.
-      source = `# Name = ${parsed.value.name}\r\n${serializeAwgConfig(parsed.value)}`;
-    } else {
-      return { ok: false, message: 'Не похоже ни на ссылку vless://, ни на конфигурацию AmneziaWG.' };
-    }
+    if (/^https:\/\//i.test(trimmed)) return this.importSubscription(trimmed);
+    if (!/\[Interface\]/i.test(trimmed) || /^vless:\/\//i.test(trimmed)) return this.importLinks(trimmed);
+    const parsed = parseAwgConfig(trimmed, nameHint);
+    if (!parsed.ok) return parsed;
+    const source = `# Name = ${parsed.value.name}\r\n${serializeAwgConfig(parsed.value)}`;
+    return this.append([{ source, kind: 'awg' }]);
+  }
+
+  async refreshSubscription(profileId: string): Promise<ImportResult> {
+    const profile = (await this.profiles()).find((p) => p.info.id === profileId);
+    if (!profile?.subscription) return { ok: false, message: 'Подписка не найдена.' };
+    return this.importSubscription(profile.subscription.url);
+  }
+
+  private async importSubscription(url: string): Promise<ImportResult> {
+    const result = await this.download(url);
+    if (!result.ok) return result;
+    return this.importLinks(result.value.text, { url, title: result.value.title });
+  }
+
+  private async importLinks(text: string, remote?: Pick<Subscription, 'url' | 'title'>): Promise<ImportResult> {
+    const parsed = parseSubscription(text);
+    if (!parsed.ok) return parsed;
+    return this.append(
+      parsed.value.links.map((link) => ({ ...link, kind: 'vless' })),
+      remote,
+      parsed.value.skipped,
+    );
+  }
+
+  private async append(
+    items: ({ source: string; kind: 'awg' } | { source: string; kind: 'vless'; profile: VlessProfile })[],
+    remote?: Pick<Subscription, 'url' | 'title'>,
+    skipped = 0,
+  ): Promise<ImportResult> {
     return this.mutate(async (entries) => {
-      if (entries.length >= MAX_VPN_PROFILES)
-        return { ok: false as const, message: `Можно сохранить не больше ${MAX_VPN_PROFILES} профилей.` };
-      let id = this.idFactory();
-      while (entries.some((entry) => entry.id === id)) id = this.idFactory();
-      entries.push({ id, kind, data: this.cipher.encrypt(source).toString('base64') });
-      const stored = this.decode({ id, kind, data: entries[entries.length - 1].data });
-      return stored
-        ? { ok: true as const, info: stored.info }
-        : { ok: false as const, message: 'Профиль не сохранён.' };
+      const existing = (await this.profiles()).filter((p) => p.subscription?.url === remote?.url);
+      const subscription = remote
+        ? { ...remote, id: existing[0]?.subscription?.id ?? globalThis.crypto.randomUUID() }
+        : undefined;
+      const previous = new Map(
+        existing.flatMap((p) => (p.kind === 'vless' ? [[identity(p.vless), p.info] as const] : [])),
+      );
+      const seen = new Set<string>();
+      const added: Entry[] = [];
+      let first: VpnProfileInfo | undefined;
+      let duplicate: VpnProfileInfo | undefined;
+      const replacing = new Set(remote ? existing.map((p) => p.info.id) : []);
+      for (const item of items) {
+        let id: string | undefined;
+        if (item.kind === 'vless') {
+          const key = identity(item.profile);
+          const old = previous.get(key);
+          if (seen.has(key) || (!remote && old)) {
+            duplicate ??= old;
+            skipped++;
+            continue;
+          }
+          seen.add(key);
+          if (remote) {
+            id =
+              old?.id ??
+              existing.find(
+                (p) =>
+                  p.kind === 'vless' &&
+                  p.info.name === item.profile.name &&
+                  p.vless.host === item.profile.host &&
+                  p.vless.port === item.profile.port &&
+                  !added.some((e) => e.id === p.info.id),
+              )?.info.id;
+          }
+        }
+        if (entries.length - replacing.size + added.length >= MAX_VPN_PROFILES)
+          return { ok: false as const, message: `Можно сохранить не больше ${MAX_VPN_PROFILES} профилей.` };
+        if (!id || added.some((e) => e.id === id)) {
+          do {
+            id = this.idFactory();
+          } while (entries.some((e) => e.id === id) || added.some((e) => e.id === id));
+        }
+        const plain = subscription ? JSON.stringify({ source: item.source, subscription }) : item.source;
+        const entry = { id, kind: item.kind, data: this.cipher.encrypt(plain).toString('base64') };
+        const stored = this.decode(entry);
+        if (!stored) return { ok: false as const, message: 'Профиль не сохранён.' };
+        first ??= stored.info;
+        added.push(entry);
+      }
+      const info = first ?? duplicate;
+      if (!info) return { ok: false as const, message: 'Не найдено подходящих профилей.' };
+      for (let i = entries.length - 1; i >= 0; i--) if (replacing.has(entries[i].id)) entries.splice(i, 1);
+      entries.push(...added);
+      return { ok: true as const, info, added: added.length, skipped };
     });
   }
 
@@ -97,26 +176,44 @@ export class VpnProfileStore {
     });
   }
 
-  private async profiles(): Promise<StoredProfile[]> {
+  private async profiles(): Promise<Decoded[]> {
     const entries = await this.load();
-    return entries.map((entry) => this.decode(entry)).filter((profile): profile is StoredProfile => profile !== null);
+    return entries.map((entry) => this.decode(entry)).filter((profile): profile is Decoded => profile !== null);
   }
 
-  private decode(entry: Entry): StoredProfile | null {
+  private decode(entry: Entry): Decoded | null {
     try {
-      const source = this.cipher.decrypt(Buffer.from(entry.data, 'base64'));
+      let source = this.cipher.decrypt(Buffer.from(entry.data, 'base64'));
       if (entry.kind === 'vless') {
+        let subscription: Subscription | undefined;
+        if (source.startsWith('{')) {
+          const payload = JSON.parse(source);
+          const meta = payload.subscription;
+          if (
+            typeof meta?.url !== 'string' ||
+            !/^https:\/\//i.test(meta.url) ||
+            typeof meta.title !== 'string' ||
+            typeof meta.id !== 'string' ||
+            !/^[a-f0-9-]{36}$/.test(meta.id)
+          )
+            return null;
+          subscription = { url: meta.url, id: meta.id, title: subscriptionTitle(meta.url, meta.title) };
+          source = payload.source;
+        }
         const parsed = parseVlessLink(source);
         if (!parsed.ok) return null;
         const v = parsed.value;
+        const endpoint = formatEndpoint(v.host, v.port);
+        if (subscription) v.name = subscriptionTitle(subscription.url, v.name, endpoint);
         const info: VpnProfileInfo = {
           id: entry.id,
           name: v.name,
           kind: 'vless',
-          endpoint: formatEndpoint(v.host, v.port),
+          endpoint,
           summary: describeVless(v),
+          ...(subscription ? { subscription: subscription.title, subscriptionId: subscription.id } : {}),
         };
-        return { kind: 'vless', info, vless: v, source };
+        return { kind: 'vless', info, vless: v, source, subscription };
       }
       const parsed = parseAwgConfig(source);
       if (!parsed.ok) return null;

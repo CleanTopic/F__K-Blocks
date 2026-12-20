@@ -158,6 +158,8 @@ export interface VpnProfileInfo {
   id: string;
   name: string;
   kind: VpnProfileKind;
+  subscription?: string;
+  subscriptionId?: string;
   /** "host:port" of the server. */
   endpoint: string;
   /** Short human description without secrets, e.g. "Reality · xtls-rprx-vision". */
@@ -196,6 +198,7 @@ export type VpnPhase = 'off' | 'starting' | 'on' | 'stopping' | 'error' | 'recon
 export type VpnAppList = 'bypass' | 'blocked' | 'selected';
 
 export interface VpnState {
+  ciscoInstalled?: boolean;
   phase: VpnPhase;
   detail: string;
   /** False outside Windows: the prototype only runs there. */
@@ -210,7 +213,8 @@ export interface VpnState {
   log: string[];
 }
 
-export type VpnResult = { ok: true; state: VpnState } | { ok: false; message: string };
+export type VpnResult =
+  { ok: true; state: VpnState; added?: number; skipped?: number } | { ok: false; message: string };
 
 export interface InstalledApp {
   name: string;
@@ -220,11 +224,14 @@ export interface InstalledApp {
 }
 
 export interface VpnApi {
+  openCisco(): Promise<VpnResult>;
+  refreshSubscription(profileId: string): Promise<VpnResult>;
   listInstalledApps(): Promise<InstalledApp[]>;
+  installedAppIcon(path: string): Promise<string | null>;
   selectInstalledApp(path: string): Promise<VpnResult>;
   getState(): Promise<VpnState>;
   setExperimental(enabled: boolean): Promise<VpnResult>;
-  /** Parses a vless:// link or an AmneziaWG .conf text in the main process and stores it. */
+  /** Imports VLESS links, an HTTPS subscription or AmneziaWG text in the main process and stores it. */
   importProfile(text: string): Promise<VpnResult>;
   /** Opens a file dialog for a .conf file; `ok: false` with an empty message means the user cancelled. */
   importProfileFile(): Promise<VpnResult>;

@@ -68,3 +68,14 @@
 .installed-note {
   margin-top: var(--s-3);
 }
+.installed-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: var(--s-2) 0;
+}
+.installed-grid.expanded {
+  max-height: none;
+  overflow: visible;
+}

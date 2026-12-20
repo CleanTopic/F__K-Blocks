@@ -1,5 +1,5 @@
 import { AppWindow, Check, Plus, RefreshCw } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { InstalledApp } from '../../../shared/contracts';
 import { appFileName, appKey } from '../../../shared/vpn';
 import type { VpnHandle } from '../hooks/useVpn';
@@ -20,17 +20,22 @@ export function programTiles(apps: readonly string[], installed: readonly Instal
     available.delete(key);
     return { name: item?.name ?? appFileName(path), path, icon: item?.icon ?? null, selected: true };
   });
-  const term = query.trim().toLowerCase();
+  const terms = query.toLowerCase().replace(/"/g, '').replace(/\//g, '\\').trim().split(/\s+/);
   return [...selected, ...Array.from(available.values(), (item) => ({ ...item, selected: false }))].filter(
-    ({ name, path }) => name.toLowerCase().includes(term) || appKey(path).includes(term),
+    ({ name, path }) => {
+      const text = name.toLowerCase() + ' ' + appKey(path);
+      return terms.every((term) => text.includes(term));
+    },
   );
 }
 
 export function InstalledTiles({ apps, busy, exec }: InstalledTilesProps) {
+  const grid = useRef<HTMLDivElement>(null);
   const [installed, setInstalled] = useState<InstalledApp[]>([]);
   const [query, setQuery] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     let current = true;
     const load = async () => {
@@ -48,6 +53,34 @@ export function InstalledTiles({ apps, busy, exec }: InstalledTilesProps) {
       current = false;
     };
   }, [refresh]);
+
+  // Ask Windows only for icons near the viewport. A slow file never delays the list.
+  useEffect(() => {
+    if (!grid.current || !window.zapret?.vpn.installedAppIcon) return;
+    let current = true;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          observer.unobserve(entry.target);
+          const file = (entry.target as HTMLElement).title;
+          void window.zapret.vpn
+            .installedAppIcon(file)
+            .then((icon) => {
+              if (current && icon)
+                setInstalled((rows) => rows.map((row) => (row.path === file ? { ...row, icon } : row)));
+            })
+            .catch(() => undefined);
+        }
+      },
+      { rootMargin: '150px' },
+    );
+    grid.current.querySelectorAll('button[data-icon-missing]').forEach((tile) => observer.observe(tile));
+    return () => {
+      current = false;
+      observer.disconnect();
+    };
+  }, [loading, query, apps, expanded]);
 
   const tiles = programTiles(apps, installed, query);
   return (
@@ -89,19 +122,34 @@ export function InstalledTiles({ apps, busy, exec }: InstalledTilesProps) {
           <RefreshCw size={16} aria-hidden="true" /> Обновить
         </button>
       </div>
-      <p role="status" className="installed-count">
-        Выбрано {apps.length}.{' '}
-        {loading
-          ? 'Ищем программы…'
-          : !installed.length
-            ? 'Список недоступен. Добавьте .exe вручную.'
-            : !tiles.length
-              ? 'Совпадений нет.'
-              : 'Показано ' + tiles.length + '.'}
-      </p>
+      <div className="installed-summary">
+        <p role="status" className="installed-count">
+          Выбрано {apps.length}.{' '}
+          {loading
+            ? 'Ищем программы…'
+            : !installed.length
+              ? 'Список недоступен. Добавьте .exe вручную.'
+              : !tiles.length
+                ? 'Совпадений нет.'
+                : 'Найдено ' + tiles.length + '.'}
+        </p>
+        {tiles.length > 0 && (
+          <button
+            type="button"
+            className="btn"
+            aria-expanded={expanded}
+            aria-controls="installed-grid"
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? 'Свернуть список' : 'Развернуть список'}
+          </button>
+        )}
+      </div>
       {tiles.length > 0 && (
         <div
-          className="installed-grid"
+          ref={grid}
+          id="installed-grid"
+          className={expanded ? 'installed-grid expanded' : 'installed-grid'}
           role="group"
           aria-labelledby="vpn-selected-title"
           aria-describedby="program-protection"
@@ -113,12 +161,17 @@ export function InstalledTiles({ apps, busy, exec }: InstalledTilesProps) {
               className="installed-tile"
               aria-pressed={selected}
               disabled={busy || (loading && !selected)}
+              data-icon-missing={!icon || undefined}
               title={path}
               onClick={() =>
                 void exec((api) => (selected ? api.removeApp('selected', path) : api.selectInstalledApp(path)))
               }
             >
-              {icon ? <img src={icon} width={20} height={20} alt="" /> : <AppWindow size={20} aria-hidden="true" />}
+              {icon ? (
+                <img src={icon} loading="lazy" width={20} height={20} alt="" />
+              ) : (
+                <AppWindow size={20} aria-hidden="true" />
+              )}
               <span className="installed-name">{name}</span>
               {selected ? <Check size={18} aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}
               <span className="installed-path">{path}</span>

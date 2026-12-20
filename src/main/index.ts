@@ -1,3 +1,5 @@
+import { findCiscoClient } from './cisco';
+import { MAX_VPN_IMPORT_BYTES } from '../shared/vpn';
 import { DomainMemory } from './domain-memory';
 import { DomainSearch } from './domain-search';
 import { openDonate } from './donate';
@@ -84,6 +86,8 @@ const Channel = {
 } as const;
 
 const VpnChannel = {
+  openCisco: 'vpn:open-cisco',
+  refreshSubscription: 'vpn:refresh-subscription',
   getState: 'vpn:get-state',
   setExperimental: 'vpn:set-experimental',
   importProfile: 'vpn:import-profile',
@@ -91,6 +95,7 @@ const VpnChannel = {
   removeProfile: 'vpn:remove-profile',
   selectProfile: 'vpn:select-profile',
   listInstalledApps: 'vpn:list-installed-apps',
+  installedAppIcon: 'vpn:installed-app-icon',
   selectInstalledApp: 'vpn:select-installed-app',
   addApp: 'vpn:add-app',
   removeApp: 'vpn:remove-app',
@@ -122,7 +127,7 @@ let vpn: VpnManager | null = null;
 const vpnDirectory = (): string => path.join(app.getPath('userData'), 'vpn');
 /** Engines of the experimental VPN (resources/vpn/<engine>), fetched by scripts/fetch-engines, never committed. */
 const vpnEngineRoot = (name: string): string => path.join(resourcesDirectory(), 'vpn', name);
-const MAX_CONFIG_FILE_BYTES = 64 * 1024;
+
 /** Hostlists of the current run; written by loadPlan() right before the engine is started. */
 let activeHostlists: HostlistFiles | null = null;
 const currentHostlists = (): HostlistFiles => {
@@ -365,6 +370,25 @@ function createVpnManager(): VpnManager {
   );
   return new VpnManager({
     supported: windows,
+    cisco: windows
+      ? {
+          installed: async () => !!(await findCiscoClient()),
+          open: async () => {
+            const file = await findCiscoClient();
+            if (!file) return false;
+            const signature = await runCommand(
+              powershell,
+              powerShellArgs(
+                `$sig = Get-AuthenticodeSignature -LiteralPath $env:FKB_CISCO
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -notin @('Cisco Systems, Inc.', 'Cisco Systems, Inc')) { exit 1 }`,
+              ),
+              15000,
+              { FKB_CISCO: file },
+            );
+            return signature.code === 0 && (await shell.openPath(file)) === '';
+          },
+        }
+      : undefined,
     killSwitch,
     readSettings: async () => (await store!.read()).vpn,
     writeSettings: async (settings) => {
@@ -401,13 +425,13 @@ function createVpnManager(): VpnManager {
     pickConfigFile: async () => {
       if (!mainWindow) return null;
       const result = await dialog.showOpenDialog(mainWindow, {
-        title: 'Выберите конфигурацию AmneziaWG',
+        title: 'Выберите конфигурацию AmneziaWG или список VLESS',
         properties: ['openFile'],
         filters: [{ name: 'Конфигурация', extensions: ['conf', 'txt'] }],
       });
       const file = result.canceled ? undefined : result.filePaths[0];
       if (!file) return null;
-      if ((await stat(file)).size > MAX_CONFIG_FILE_BYTES) throw new Error('Файл слишком большой для конфигурации.');
+      if ((await stat(file)).size > MAX_VPN_IMPORT_BYTES) throw new Error('Файл слишком большой для конфигурации.');
       return { text: await readFile(file, 'utf8'), name: path.basename(file, path.extname(file)) };
     },
     onState: (state: VpnState) => mainWindow?.webContents.send(VpnChannel.state, state),
@@ -432,15 +456,21 @@ function registerVpnIpc(): void {
       return { ok: false, message: error instanceof Error ? error.message : 'Не удалось выполнить действие.' };
     }
   };
+  handle(VpnChannel.openCisco, () => guard(() => vpn!.openCisco()));
+  handle(VpnChannel.refreshSubscription, (_e, id) => guard(() => vpn!.refreshSubscription(text(id))));
   handle(VpnChannel.getState, () => vpn!.getState());
   handle(VpnChannel.setExperimental, (_e, enabled) => guard(() => vpn!.setExperimental(enabled === true)));
   handle(VpnChannel.importProfile, (_e, value) => guard(() => vpn!.importProfile(text(value))));
   handle(VpnChannel.importProfileFile, () => guard(() => vpn!.importProfileFile()));
   handle(VpnChannel.removeProfile, (_e, id) => guard(() => vpn!.removeProfile(text(id))));
   handle(VpnChannel.selectProfile, (_e, id) => guard(() => vpn!.selectProfile(text(id))));
-  const catalog = installedAppCatalog(() =>
-    scanInstalledApps(async (file) => (await app.getFileIcon(file, { size: 'small' })).toDataURL()),
-  );
+  const catalog = installedAppCatalog(scanInstalledApps);
+  handle(VpnChannel.installedAppIcon, async (_e, file) => {
+    if (!catalog.accepts(file)) return null;
+    const icon = await app.getFileIcon(file, { size: 'small' }).catch(() => null);
+    const data = icon?.toDataURL();
+    return data && data.length <= 16384 && data.startsWith('data:image/png;base64,') ? data : null;
+  });
   handle(VpnChannel.listInstalledApps, () => catalog.list());
   handle(VpnChannel.selectInstalledApp, (_e, file) =>
     guard(async () => {

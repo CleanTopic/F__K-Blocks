@@ -4,10 +4,10 @@ import { promisify } from 'node:util';
 import type { InstalledApp } from '../shared/contracts';
 import { appKey, normalizeAppPath } from '../shared/vpn';
 
-const MAX_APPS = 300;
+const MAX_APPS = 2000;
 const execute = promisify(execFile);
 
-// Fixed script, no paths from the renderer. Do not follow junctions out of either Start Menu.
+// Fixed script. Only local drives, bounded walks, no junctions or renderer-supplied paths.
 const discover = String.raw`
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $ErrorActionPreference = 'SilentlyContinue'
@@ -15,31 +15,65 @@ $apps = @{}
 $fixed = [IO.DriveInfo]::GetDrives() | Where-Object DriveType -eq Fixed | ForEach-Object Name
 function Add-Program($name, [string]$file) {
   $file = $file.Trim().Trim('"')
-  if ($file -notmatch '^[a-z]:\\.+\.exe$' -or $file.Substring(0,3) -notin $fixed) { return }
+  if (!$name -or $file -notmatch '^[a-z]:\\.+\.exe$' -or $file.Substring(0,3) -notin $fixed) { return }
   if ($apps.ContainsKey($file) -or $apps.Count -ge ${MAX_APPS}) { return }
-  if ([IO.File]::Exists($file)) { $apps[$file] = @{ name=$name; path=$file } }
-}
-$ws = New-Object -ComObject WScript.Shell
-$script:remaining = 2500
-function Read-Menu([string]$dir, $depth) {
-  if ($depth -gt 6 -or $dir -notmatch '^[a-z]:\\' -or $dir.Substring(0,3) -notin $fixed) { return }
-  if ([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint) { return }
-  foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($dir)) {
-    if (--$script:remaining -lt 0 -or $apps.Count -ge ${MAX_APPS}) { return }
-    $attr = [IO.File]::GetAttributes($entry)
-    if ($attr -band [IO.FileAttributes]::ReparsePoint) { continue }
-    if ($attr -band [IO.FileAttributes]::Directory) { Read-Menu $entry ($depth+1) }
-    elseif ($entry -like '*.lnk') {
-      $target = $ws.CreateShortcut($entry).TargetPath
-      Add-Program ([IO.Path]::GetFileNameWithoutExtension($entry)) $target
-    }
+  if ([IO.File]::Exists($file) -and !([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint)) {
+    $apps[$file] = @{ name=$name; path=$file }
   }
 }
-Read-Menu ([Environment]::GetFolderPath('Programs')) 0
-Read-Menu ([Environment]::GetFolderPath('CommonPrograms')) 0
+$ws = New-Object -ComObject WScript.Shell
+function Read-Programs([string]$dir, $depth, $links) {
+  if ($dir -notmatch '^[a-z]:\\' -or $dir.Substring(0,3) -notin $fixed) { return }
+  if (![IO.Directory]::Exists($dir) -or ([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint)) { return }
+  if (--$script:remaining -lt 0 -or $apps.Count -ge ${MAX_APPS}) { return }
+  try {
+    if ($links) {
+      foreach ($entry in [IO.Directory]::EnumerateFiles($dir,'*.lnk')) {
+        if ([IO.File]::GetAttributes($entry) -band [IO.FileAttributes]::ReparsePoint) { continue }
+        Add-Program ([IO.Path]::GetFileNameWithoutExtension($entry)) ($ws.CreateShortcut($entry).TargetPath)
+      }
+    }
+    foreach ($entry in [IO.Directory]::EnumerateFiles($dir,'*.exe')) {
+      $name = [IO.Path]::GetFileNameWithoutExtension($entry)
+      if ($name -notmatch '^(unins\d*|uninstall.*|setup|updater?|crashpad_handler)$') { Add-Program $name $entry }
+    }
+    if ($depth -gt 0) {
+      foreach ($sub in [IO.Directory]::EnumerateDirectories($dir)) {
+        if ($script:remaining -le 0 -or $apps.Count -ge ${MAX_APPS}) { return }
+        Read-Programs $sub ($depth-1) $links
+      }
+    }
+  } catch { return }
+}
+foreach ($folder in 'Programs','CommonPrograms','DesktopDirectory','CommonDesktopDirectory') {
+  $script:remaining = 1000
+  $depth = if ($folder -like '*Desktop*') { 1 } else { 6 }
+  Read-Programs ([Environment]::GetFolderPath($folder)) $depth $true
+}
+$session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+Get-Process | Where-Object SessionId -eq $session | ForEach-Object {
+  if ($_.Path -and !$_.Path.StartsWith("$env:SystemRoot\",[StringComparison]::OrdinalIgnoreCase)) {
+    Add-Program $_.ProcessName $_.Path
+  }
+}
 foreach ($base in 'HKCU:\Software', 'HKLM:\Software', 'HKLM:\Software\WOW6432Node', 'HKCU:\Software\WOW6432Node') {
-  Get-ChildItem -LiteralPath "$base\Microsoft\Windows\CurrentVersion\App Paths" | Select-Object -First 500 | ForEach-Object {
+  Get-ChildItem -LiteralPath "$base\Microsoft\Windows\CurrentVersion\App Paths" | ForEach-Object {
     Add-Program ([IO.Path]::GetFileNameWithoutExtension($_.PSChildName)) $_.GetValue('')
+  }
+  Get-ChildItem -LiteralPath "$base\Microsoft\Windows\CurrentVersion\Uninstall" | ForEach-Object {
+    $icon = [Environment]::ExpandEnvironmentVariables([string]$_.GetValue('DisplayIcon')) -replace ',\s*-?\d+$',''
+    if ($icon -match '\.exe"?$') { Add-Program $_.GetValue('DisplayName') $icon }
+  }
+}
+foreach ($dir in "$env:LOCALAPPDATA\Programs",$env:ProgramFiles,[Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) {
+  $script:remaining = 1500
+  Read-Programs $dir 2 $false
+}
+# Game executables often live in <title>\Binaries\Win64, away from the launcher.
+foreach ($drive in $fixed) {
+  $script:remaining = 2200
+  foreach ($folder in 'SteamLibrary\steamapps\common','Program Files (x86)\Steam\steamapps\common','Program Files\Epic Games','XboxGames','Games','Riot Games') {
+    Read-Programs ($drive + $folder) 4 $false
   }
 }
 ConvertTo-Json -InputObject @($apps.Values) -Compress
@@ -61,38 +95,16 @@ export function parseInstalledApps(output: string): InstalledApp[] {
   return [...apps.values()].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
 }
 
-export async function scanInstalledApps(readIcon: (file: string) => Promise<string>): Promise<InstalledApp[]> {
+export async function scanInstalledApps(): Promise<InstalledApp[]> {
   if (process.platform !== 'win32' || !process.env.SystemRoot) return [];
   const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const { stdout } = await execute(powershell, ['-NoProfile', '-NonInteractive', '-Command', discover], {
     windowsHide: true,
-    timeout: 8000,
-    maxBuffer: 1024 * 1024,
+    timeout: 15000,
+    maxBuffer: 4 * 1024 * 1024,
     encoding: 'utf8',
   });
-  const apps = parseInstalledApps(stdout);
-  let next = 0;
-  let stopped = false;
-  const worker = async () => {
-    while (!stopped && next < apps.length) {
-      const item = apps[next++];
-      const icon = await readIcon(item.path).catch(() => null);
-      if (!stopped && icon && icon.length <= 16384 && icon.startsWith('data:image/png;base64,')) item.icon = icon;
-    }
-  };
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    await Promise.race([
-      Promise.all(Array.from({ length: 4 }, worker)),
-      new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, 3000);
-      }),
-    ]);
-  } finally {
-    stopped = true;
-    clearTimeout(timer);
-  }
-  return apps;
+  return parseInstalledApps(stdout);
 }
 
 /** Only an exact path from the latest results can be added without opening the native file chooser. */

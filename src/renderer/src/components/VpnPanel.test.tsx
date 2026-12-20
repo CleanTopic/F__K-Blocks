@@ -9,7 +9,7 @@ import { VpnPanel } from './VpnPanel';
 vi.mock('../hooks/useVpn', () => ({ useVpn: vi.fn() }));
 
 const t = strings.vpn;
-function render(sandbox: boolean, selected = false, active = false) {
+function render(sandbox: boolean, selected = false, active = false, patch: Partial<VpnState> = {}) {
   const state: VpnState = {
     phase: active ? 'on' : 'off',
     detail: '',
@@ -19,6 +19,7 @@ function render(sandbox: boolean, selected = false, active = false) {
     settings: { ...defaultVpnSettings(), routingMode: selected ? 'selected' : 'all' },
     profiles: [],
     log: [],
+    ...patch,
   };
   vi.mocked(useVpn).mockReturnValue({ state, loading: false, error: null, reload: vi.fn(), run: vi.fn() });
   return renderToStaticMarkup(<VpnPanel sandbox={sandbox} />);
@@ -30,6 +31,28 @@ describe('VpnPanel', () => {
     expect(html).toContain(t.importLabel);
     expect(html).toContain(strings.sidebar.navSandbox);
     expect(html).not.toContain(t.blockedTitle);
+  });
+
+  it('groups subscriptions by ID and translates location labels for country searches', () => {
+    const profile = { kind: 'vless' as const, endpoint: 'server.example:443', summary: 'TLS', subscription: 'Example' };
+    const html = render(false, false, false, {
+      profiles: [
+        { ...profile, id: 'a', subscriptionId: 'one', name: '🇩🇪 Berlin' },
+        { ...profile, id: 'b', subscriptionId: 'one', name: 'NL Amsterdam' },
+        { ...profile, id: 'c', subscriptionId: 'two', name: 'FI Helsinki' },
+      ],
+    });
+    expect(html).toContain(t.search);
+    expect(html).toContain('DE · Германия');
+    expect(html).toContain('Нидерланды');
+    expect(html).toContain('Финляндия');
+    expect(html.match(/aria-label="Обновить подписку Example"/g)).toHaveLength(2);
+  });
+
+  it('keeps Cisco separate from the built-in VPN and Sandbox', () => {
+    expect(render(false)).toContain(t.ciscoMissing);
+    expect(render(false, false, false, { ciscoInstalled: true })).not.toContain(t.ciscoMissing);
+    expect(render(true)).not.toContain(t.ciscoOpen);
   });
 
   it('shows the inactive kill switch and app controls before connecting', () => {

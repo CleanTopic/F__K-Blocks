@@ -220,6 +220,14 @@ export function VpnPanel({ sandbox = false }: { sandbox?: boolean }) {
           </div>
         </div>
         <p className="section-hint" role="status">
+          {active && (
+            <>
+              <strong className="vpn-active">
+                {active.name} · {active.endpoint}
+              </strong>
+              <br />
+            </>
+          )}
           {state.detail || (!connected && !blocked ? blockReason : null)}
         </p>
         {state.killSwitchActive && state.phase !== 'blocked' && <p className="section-hint">{t.killSwitchOn}</p>}
@@ -230,6 +238,29 @@ export function VpnPanel({ sandbox = false }: { sandbox?: boolean }) {
       </section>
 
       <ProfilesSection state={state} busy={busy} exec={exec} />
+      {state.supported && (
+        <section className="block" aria-labelledby="cisco-title">
+          <div className="section-head">
+            <h2 id="cisco-title">{t.ciscoTitle}</h2>
+            <button
+              type="button"
+              className="btn"
+              disabled={busy || !state.ciscoInstalled || switching || connected || blocked || state.killSwitchActive}
+              onClick={() => void exec((api) => api.openCisco())}
+            >
+              {t.ciscoOpen}
+            </button>
+          </div>
+          <p className="section-hint">{t.ciscoHint}</p>
+          {!state.ciscoInstalled ? (
+            <p className="section-hint">{t.ciscoMissing}</p>
+          ) : (
+            (switching || connected || blocked || state.killSwitchActive) && (
+              <p className="section-hint">{t.ciscoBusy}</p>
+            )
+          )}
+        </section>
+      )}
     </div>
   );
 }
@@ -239,28 +270,61 @@ interface SectionProps {
   exec: (command: Parameters<VpnHandle['run']>[0]) => Promise<boolean>;
 }
 
+// Windows often renders flag emoji as two letters. Show the region from the provider's label.
+const regions = new Intl.DisplayNames(['ru'], { type: 'region', fallback: 'none' });
+function region(name: string) {
+  const flag = name.match(/[🇦-🇿]{2}/u)?.[0];
+  const code = flag
+    ? Array.from(flag, (c) => String.fromCharCode(c.codePointAt(0)! - 0x1f1e6 + 65)).join('')
+    : name.match(/^([A-Z]{2})(?=[\s|_–-]|$)/)?.[1];
+  const label = code && regions.of(code);
+  return label ? code + ' · ' + label : undefined;
+}
+
 function ProfilesSection({ state, busy, exec }: SectionProps & { state: VpnState }) {
   const [text, setText] = useState('');
-  const [importing, setImporting] = useState(false);
-
-  const importText = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (importing || !text.trim()) return;
-    setImporting(true);
-    const ok = await exec((api) => api.importProfile(text));
-    setImporting(false);
-    // The pasted text holds secrets: it is cleared as soon as it was accepted.
-    if (ok) setText('');
+  const [query, setQuery] = useState('');
+  const [feedback, setFeedback] = useState('');
+  const [pending, setPending] = useState('');
+  const locked = !['off', 'blocked', 'error'].includes(state.phase);
+  const add = async (command: Parameters<VpnHandle['run']>[0], source: 'paste' | 'file' | 'refresh') => {
+    if (busy || locked) return;
+    setPending(source);
+    setFeedback('');
+    const ok = await exec(async (api) => {
+      const result = await command(api);
+      if (result.ok)
+        setFeedback(source === 'refresh' ? t.refreshed : t.imported(result.added ?? 1, result.skipped ?? 0));
+      return result;
+    });
+    setPending('');
+    if (ok) {
+      if (source === 'paste') setText('');
+      setQuery('');
+    }
   };
 
-  const rows = state.profiles.map((profile: VpnProfileInfo, index) => {
+  const groups = new Map<string, VpnProfileInfo[]>();
+  const filter = state.profiles.length > 1 ? query.trim().toLowerCase() : '';
+  for (const p of state.profiles) {
+    if (filter && ![p.subscription, p.name, p.endpoint, region(p.name)].some((v) => v?.toLowerCase().includes(filter)))
+      continue;
+    const id = p.subscriptionId ?? '';
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id)!.push(p);
+  }
+  const row = (profile: VpnProfileInfo) => {
+    const country = region(profile.name);
     const selected = profile.id === state.settings.activeProfileId;
     return (
-      <li key={profile.id} className="svc-row" style={{ '--i': index } as CSSProperties}>
+      <li key={profile.id} className={selected ? 'svc-row is-active' : 'svc-row'}>
         <div className="svc-main">
           <div className="svc-title">
             <strong>{profile.name}</strong>
-            <span className="svc-meta">{t.kind[profile.kind]}</span>
+            <span className="svc-meta">
+              {country && country + ' · '}
+              {t.kind[profile.kind]}
+            </span>
           </div>
           <p className="svc-url">
             <span>{profile.endpoint}</span> · {profile.summary}
@@ -272,7 +336,7 @@ function ProfilesSection({ state, busy, exec }: SectionProps & { state: VpnState
             className="btn btn-small"
             aria-pressed={selected}
             aria-label={t.selectAria(profile.name)}
-            disabled={busy || selected || !['off', 'blocked', 'error'].includes(state.phase)}
+            disabled={busy || selected || locked}
             onClick={() => void exec((api) => api.selectProfile(profile.id))}
           >
             {selected ? t.selected : t.select}
@@ -281,7 +345,7 @@ function ProfilesSection({ state, busy, exec }: SectionProps & { state: VpnState
             type="button"
             className="btn btn-small btn-danger"
             aria-label={t.removeAria(profile.name)}
-            disabled={busy || (selected && !['off', 'blocked', 'error'].includes(state.phase))}
+            disabled={busy || (selected && locked)}
             onClick={() => void exec((api) => api.removeProfile(profile.id))}
           >
             {t.remove}
@@ -289,45 +353,108 @@ function ProfilesSection({ state, busy, exec }: SectionProps & { state: VpnState
         </div>
       </li>
     );
-  });
-
+  };
   return (
     <section className="block" aria-labelledby="vpn-profiles-title">
       <div className="section-head">
-        <h2 id="vpn-profiles-title">{t.profilesTitle}</h2>
+        <h2 id="vpn-profiles-title">
+          {t.profilesTitle}
+          <span className="svc-meta">{state.profiles.length}</span>
+        </h2>
       </div>
-      <p className="section-hint">{t.profilesHint}</p>
-      {rows.length ? (
-        <ul className="svc-list" aria-label={t.profilesLabel}>
-          {rows}
-        </ul>
-      ) : (
-        <p className="empty-note">{t.emptyProfiles}</p>
+      {locked && <p className="section-hint">{t.disconnectFirst}</p>}
+      {state.profiles.length > 1 && (
+        <div className="field vpn-profile-search">
+          <input
+            id="vpn-profile-search"
+            type="search"
+            aria-label={t.search}
+            placeholder={t.search}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
       )}
-      <form className="vpn-import" noValidate onSubmit={(event) => void importText(event)}>
+      {groups.size ? (
+        <div className="vpn-profile-list">
+          {[...groups].map(([key, profiles]) => {
+            const first = profiles[0];
+            return (
+              <div key={key}>
+                {(key || groups.size > 1) && (
+                  <div className="vpn-group">
+                    <strong>
+                      {first.subscription || t.standalone} · {profiles.length}
+                    </strong>
+                    {key && (
+                      <button
+                        className="btn btn-small"
+                        type="button"
+                        disabled={busy || locked}
+                        aria-label={t.refresh + ' ' + first.subscription}
+                        onClick={() => void add((api) => api.refreshSubscription(first.id), 'refresh')}
+                      >
+                        {t.refresh}
+                      </button>
+                    )}
+                  </div>
+                )}
+                <ul className="svc-list" aria-label={first.subscription || t.profilesLabel}>
+                  {profiles.map(row)}
+                </ul>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="empty-note">{state.profiles.length ? t.noMatches : t.emptyProfiles}</p>
+      )}
+      {pending === 'refresh' && (
+        <p className="section-hint" role="status">
+          {t.importing}
+        </p>
+      )}
+      {feedback && (
+        <p className="section-hint" role="status">
+          {feedback}
+        </p>
+      )}
+      <p className="section-hint">{t.profilesHint}</p>
+      <form
+        className="vpn-import"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (text.trim()) void add((api) => api.importProfile(text), 'paste');
+        }}
+      >
         <div className="field">
           <label htmlFor="vpn-import-text">{t.importLabel}</label>
           <textarea
             id="vpn-import-text"
-            rows={4}
+            rows={3}
+            disabled={busy || locked}
             autoComplete="off"
             spellCheck={false}
             value={text}
             placeholder={t.importPlaceholder}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => {
+              setFeedback('');
+              setText(event.target.value);
+            }}
           />
         </div>
         <div className="vpn-controls">
-          <button type="submit" className="btn btn-primary" aria-disabled={importing || busy}>
-            {importing ? t.importing : t.importAdd}
+          <button type="submit" className="btn btn-primary" disabled={busy || locked || !text.trim()}>
+            {pending === 'paste' ? t.importing : t.importAdd}
           </button>
           <button
             type="button"
             className="btn"
-            disabled={busy || importing}
-            onClick={() => void exec((api) => api.importProfileFile())}
+            disabled={busy || locked}
+            onClick={() => void add((api) => api.importProfileFile(), 'file')}
           >
-            {t.importFile}
+            {pending === 'file' ? t.importing : t.importFile}
           </button>
         </div>
       </form>

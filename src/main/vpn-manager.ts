@@ -8,7 +8,7 @@ import type {
   VpnSettings,
   VpnState,
 } from '../shared/contracts';
-import { normalizeAppPath, appKey, isRoutingMode, withApp, withoutApp } from '../shared/vpn';
+import { MAX_VPN_IMPORT_BYTES, normalizeAppPath, appKey, isRoutingMode, withApp, withoutApp } from '../shared/vpn';
 import { TUN_ADDRESS } from '../vpn/singbox-config';
 import type { StoredProfile, ImportResult } from './vpn-store';
 
@@ -70,12 +70,14 @@ export interface VpnProfiles {
   list(): Promise<VpnProfileInfo[]>;
   get(id: string): Promise<StoredProfile | null>;
   import(text: string, nameHint?: string): Promise<ImportResult>;
+  refreshSubscription(id: string): Promise<ImportResult>;
   remove(id: string): Promise<boolean>;
 }
 
 export interface VpnManagerDeps {
   /** False outside Windows. */
   supported: boolean;
+  cisco?: { installed(): Promise<boolean>; open(): Promise<boolean> };
   readSettings(): Promise<VpnSettings>;
   writeSettings(settings: VpnSettings): Promise<void>;
   profiles: VpnProfiles;
@@ -168,6 +170,7 @@ export class VpnManager {
       phase: this.phase,
       detail: this.detail,
       supported: this.deps.supported,
+      ciscoInstalled: this.deps.supported && !!(await this.deps.cisco?.installed()),
       engineInstalled: this.deps.supported ? await (this.deps.backends[kind] ?? backend).isInstalled() : false,
       killSwitchActive: this.killSwitchHeld,
       settings: { ...settings, activeProfileId: active ? active.id : null },
@@ -211,27 +214,49 @@ export class VpnManager {
     });
   }
 
+  openCisco(): Promise<VpnResult> {
+    return this.serial(async () => {
+      if (this.killSwitchHeld || !['off', 'error'].includes(this.phase))
+        return fail('Сначала отключите встроенный VPN и снимите блокировку.');
+      if (!this.deps.supported || !(await this.deps.cisco?.open()))
+        return fail('Не удалось открыть Cisco Secure Client или AnyConnect. Проверьте установку клиента.');
+      return this.result();
+    });
+  }
+
+  private async imported(result: ImportResult): Promise<VpnResult> {
+    if (!result.ok) return fail(result.message);
+    const { activeProfileId } = await this.deps.readSettings();
+    if (!activeProfileId || !(await this.deps.profiles.get(activeProfileId)))
+      await this.update((s) => ({ ...s, activeProfileId: result.info.id }));
+    return { ok: true, state: await this.getState(), added: result.added, skipped: result.skipped };
+  }
+
+  private async importText(text: string, nameHint?: string): Promise<VpnResult> {
+    if (typeof text !== 'string') return fail('Некорректные данные профиля.');
+    if (Buffer.byteLength(text) > MAX_VPN_IMPORT_BYTES) return fail('Размер конфигурации не должен превышать 1 МиБ.');
+    return this.imported(await this.deps.profiles.import(text, nameHint));
+  }
+
   importProfile(text: string, nameHint?: string): Promise<VpnResult> {
     return this.serial(async () => {
-      if (typeof text !== 'string') return fail('Некорректные данные профиля.');
-      const imported = await this.deps.profiles.import(text, nameHint);
-      if (!imported.ok) return fail(imported.message);
-      const settings = await this.deps.readSettings();
-      // The first profile becomes the active one.
-      if (!settings.activeProfileId) await this.update((s) => ({ ...s, activeProfileId: imported.info.id }));
-      return this.result();
+      if (!CAN_CHANGE.includes(this.phase)) return fail('Сначала отключите VPN.');
+      return this.importText(text, nameHint);
     });
   }
 
   importProfileFile(): Promise<VpnResult> {
     return this.serial(async () => {
+      if (!CAN_CHANGE.includes(this.phase)) return fail('Сначала отключите VPN.');
       const picked = await this.deps.pickConfigFile();
-      if (!picked) return fail('');
-      const imported = await this.deps.profiles.import(picked.text, picked.name);
-      if (!imported.ok) return fail(imported.message);
-      const settings = await this.deps.readSettings();
-      if (!settings.activeProfileId) await this.update((s) => ({ ...s, activeProfileId: imported.info.id }));
-      return this.result();
+      return picked ? this.importText(picked.text, picked.name) : fail('');
+    });
+  }
+
+  refreshSubscription(id: string): Promise<VpnResult> {
+    return this.serial(async () => {
+      if (!CAN_CHANGE.includes(this.phase)) return fail('Сначала отключите VPN.');
+      return this.imported(await this.deps.profiles.refreshSubscription(id));
     });
   }
 

@@ -1,5 +1,6 @@
 /** Strict parser of `vless://` share links (including Reality and XTLS Vision). Never logs or echoes secrets. */
 import { cleanName, CONTROL, fail, formatEndpoint, ok, parseHost, parsePort, type Parsed } from './common';
+import { redactSecrets } from './redact';
 
 export const MAX_VLESS_LINK_LENGTH = 4096;
 
@@ -81,7 +82,8 @@ export function parseVlessLink(input: unknown): Parsed<VlessProfile> {
   const text = input.trim();
   if (!text) return fail('Вставьте ссылку vless://.');
   if (text.length > MAX_VLESS_LINK_LENGTH) return fail('Ссылка слишком длинная.');
-  if (CONTROL.test(text) || /\s/.test(text)) return fail('В ссылке есть пробелы или недопустимые символы.');
+  if (CONTROL.test(text) || /\s/.test(text.split('#', 1)[0]))
+    return fail('В ссылке есть пробелы или недопустимые символы.');
   if (!/^vless:\/\//i.test(text)) return fail('Ссылка должна начинаться с vless://.');
 
   const hashAt = text.indexOf('#');
@@ -141,7 +143,7 @@ export function parseVlessLink(input: unknown): Parsed<VlessProfile> {
         return fail('Параметры ссылки закодированы неверно.');
       }
       if (CONTROL.test(value)) return fail('В параметрах ссылки есть недопустимые символы.');
-      if (!KNOWN_PARAMS.has(key)) return fail(`Параметр «${key.slice(0, 30)}» не поддерживается.`);
+      if (!KNOWN_PARAMS.has(key)) return fail('В ссылке есть неподдерживаемый параметр.');
       if (params.has(key)) return fail(`Параметр «${key}» указан дважды.`);
       params.set(key, value);
     }
@@ -162,7 +164,7 @@ export function parseVlessLink(input: unknown): Parsed<VlessProfile> {
   const security = securityText;
   if (flow && security === 'none') return fail('flow xtls-rprx-vision требует TLS или Reality.');
 
-  const typeText = get('type') || 'tcp';
+  const typeText = get('type') === 'raw' ? 'tcp' : get('type') || 'tcp';
   if (get('headerType') && get('headerType') !== 'none') return fail('Поддерживается только headerType=none.');
 
   let sni: string | null = null;
@@ -219,11 +221,13 @@ export function parseVlessLink(input: unknown): Parsed<VlessProfile> {
     const serviceName = get('serviceName');
     if (serviceName && !SERVICE_NAME.test(serviceName)) return fail('Параметр serviceName записан неверно.');
     transport = { type: 'grpc', serviceName };
-  } else
-    return fail(`Транспорт type=${typeText.slice(0, 20)} не поддерживается (доступны tcp, ws, grpc, httpupgrade).`);
+  } else return fail('Транспорт не поддерживается (доступны tcp, ws, grpc, httpupgrade).');
 
   return ok({
-    name: cleanName(fragment, formatEndpoint(host, port)),
+    name: cleanName(
+      /:\/\//.test(fragment) ? '' : redactSecrets(fragment, [uuid, publicKey ?? '', shortId]),
+      formatEndpoint(host, port),
+    ),
     uuid: uuid.toLowerCase(),
     host,
     port,

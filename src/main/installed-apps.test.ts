@@ -19,9 +19,9 @@ describe('installed programs', () => {
   });
 
   it('caps the number of results and label lengths', () => {
-    const rows = Array.from({ length: 310 }, (_, i) => ({ name: 'a'.repeat(250), path: 'C:/Apps/' + i + '.exe' }));
+    const rows = Array.from({ length: 2010 }, (_, i) => ({ name: 'a'.repeat(250), path: 'C:/Apps/' + i + '.exe' }));
     const apps = parseInstalledApps(JSON.stringify(rows));
-    expect(apps).toHaveLength(300);
+    expect(apps).toHaveLength(2000);
     expect(apps[0].name).toHaveLength(128);
   });
 

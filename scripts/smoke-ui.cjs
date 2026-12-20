@@ -185,15 +185,40 @@ const flow = `(async () => {
   out.vpnExperimentalOn = await waitFor(() => document.querySelector('[role=switch][aria-label="Включить экспериментальный режим VPN"]')?.getAttribute('aria-checked') === 'true');
   out.vpnNeedsProfile = text().includes('Сначала добавьте профиль.');
   fill(document.getElementById('vpn-import-text'), 'hello world');
-  button('Добавить профиль').click();
+  button('Импортировать').click();
   out.vpnBadImport = await waitFor(() => !!document.querySelector('.form-errors[role=alert]')?.innerText.includes('Не похоже'));
   fill(document.getElementById('vpn-import-text'), 'vless://3f1c2a7e-9b4d-4e6a-8c11-0a2b3c4d5e6f@vpn.example.com:443?security=tls');
-  button('Добавить профиль').click();
+  button('Импортировать').click();
   out.vpnProfileAdded = await waitFor(() => text().includes('Мой сервер') && text().includes('Reality · xtls-rprx-vision'));
   out.vpnSecretCleared = document.getElementById('vpn-import-text').value === '';
   out.vpnSelected = await waitFor(() => !!button('Выбрать профиль Мой сервер')?.disabled);
+  button('Открыть Cisco').click();
+  await sleep(0);
+  await waitFor(()=>!button('Открыть Cisco').disabled);
+  fill(document.getElementById('vpn-import-text'),'https://example.org/sub/mock');
+  await waitFor(()=>!button('Импортировать').disabled);
+  button('Импортировать').click();
+  out.vpnMultiple = await waitFor(()=> text().includes('Добавлено профилей — 2. Пропущено — 1') && text().includes('🇩🇪 Berlin') && text().includes('NL Amsterdam'));
+  out.vpnUrlCleared = document.getElementById('vpn-import-text').value==='' && !text().includes('sub/mock');
+  fill(document.getElementById('vpn-profile-search'),'германия');
+  out.vpnFilter = await waitFor(()=> !text().includes('NL Amsterdam') && text().includes('🇩🇪 Berlin'));
+  fill(document.getElementById('vpn-profile-search'),'DE');
+  out.vpnFilterCode = await waitFor(()=> !text().includes('NL Amsterdam') && text().includes('DE · Германия'));
+  button('Выбрать профиль 🇩🇪 Berlin').click();
+  out.vpnSwitch = await waitFor(()=>document.querySelector('.vpn-active')?.innerText.includes('🇩🇪 Berlin') && !button('Обновить подписку Europe').disabled);
+  button('Обновить подписку Europe').click();
+  out.vpnRefresh = await waitFor(()=>text().includes('Подписка обновлена.') && text().includes('NL Amsterdam'));
   button('sandbox').click();
   await waitFor(() => !!document.getElementById('sandbox-title'));
+  out.sandboxList = await waitFor(()=>document.querySelectorAll('.installed-tile').length===80);
+  document.getElementById('installed-grid').scrollIntoView();
+  out.sandboxIcons = await waitFor(()=>!!document.querySelector('.installed-tile img'));
+  button('Развернуть список').click();
+  out.sandboxExpanded = await waitFor(()=>!!document.querySelector('.installed-grid.expanded'));
+  fill(document.querySelector('.installed-search input'),'Test79.exe');
+  out.sandboxSearch = await waitFor(()=>document.querySelectorAll('.installed-tile').length===1 && text().includes('Demo 79'));
+  fill(document.querySelector('.installed-search input'),'');
+  button('Свернуть список').click();
   const addButtons = () => [...document.querySelectorAll('button')].filter((b) => b.innerText.trim() === 'Добавить программу');
   addButtons()[1].click();
   out.vpnBypassAdded = await waitFor(() => text().includes('Game.exe') && text().includes('Games'));
@@ -276,6 +301,10 @@ app
       'vpn:setExperimental:true',
       'vpn:importProfile', // rejected
       'vpn:importProfile',
+      'vpn:openCisco',
+      'vpn:importProfile',
+      'vpn:selectProfile',
+      'vpn:refreshSubscription:de',
       'vpn:addApp:bypass',
       'vpn:addApp:blocked',
       'vpn:connect',

@@ -26,6 +26,8 @@ const Channel = {
 } as const;
 
 const VpnChannel = {
+  openCisco: 'vpn:open-cisco',
+  refreshSubscription: 'vpn:refresh-subscription',
   getState: 'vpn:get-state',
   setExperimental: 'vpn:set-experimental',
   importProfile: 'vpn:import-profile',
@@ -33,6 +35,7 @@ const VpnChannel = {
   removeProfile: 'vpn:remove-profile',
   selectProfile: 'vpn:select-profile',
   listInstalledApps: 'vpn:list-installed-apps',
+  installedAppIcon: 'vpn:installed-app-icon',
   selectInstalledApp: 'vpn:select-installed-app',
   addApp: 'vpn:add-app',
   removeApp: 'vpn:remove-app',
@@ -45,6 +48,8 @@ const VpnChannel = {
 } as const;
 
 const vpn: VpnApi = {
+  openCisco: () => ipcRenderer.invoke(VpnChannel.openCisco),
+  refreshSubscription: (id) => ipcRenderer.invoke(VpnChannel.refreshSubscription, String(id)),
   getState: () => ipcRenderer.invoke(VpnChannel.getState),
   setExperimental: (enabled) => ipcRenderer.invoke(VpnChannel.setExperimental, enabled === true),
   importProfile: (text) => ipcRenderer.invoke(VpnChannel.importProfile, String(text)),
@@ -52,6 +57,7 @@ const vpn: VpnApi = {
   removeProfile: (id) => ipcRenderer.invoke(VpnChannel.removeProfile, String(id)),
   selectProfile: (id) => ipcRenderer.invoke(VpnChannel.selectProfile, String(id)),
   listInstalledApps: () => ipcRenderer.invoke(VpnChannel.listInstalledApps),
+  installedAppIcon: (file) => ipcRenderer.invoke(VpnChannel.installedAppIcon, file),
   selectInstalledApp: (path) => ipcRenderer.invoke(VpnChannel.selectInstalledApp, path),
   // Manual additions still use the main process file dialog.
   addApp: (list) => ipcRenderer.invoke(VpnChannel.addApp, list),
