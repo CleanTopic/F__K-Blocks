@@ -248,7 +248,11 @@ describe('engine process lifecycle', () => {
     await pending;
     expect(spawn).toHaveBeenCalledWith(
       path.join(root, 'winws2.exe'),
-      ['--lua-init=@fixture.lua', '--mock=a'],
+      [
+        expect.stringMatching(/^--wf-raw-filter=.*172\.19\.0\.1.*fdfe:dcba:9876::1/),
+        '--lua-init=@fixture.lua',
+        '--mock=a',
+      ],
       expect.objectContaining({ cwd: root, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }),
     );
     expect(engine.isRunning()).toBe(true);
@@ -270,7 +274,7 @@ describe('engine process lifecycle', () => {
     await pending;
     expect(spawn).toHaveBeenCalledWith(
       path.join(root, 'winws2.exe'),
-      ['--lua-init=@fixture.lua', '--lua-desync=multisplit:pos=midsld'],
+      [expect.stringContaining('--wf-raw-filter='), '--lua-init=@fixture.lua', '--lua-desync=multisplit:pos=midsld'],
       expect.objectContaining({ shell: false }),
     );
     children[0].exit(0);

@@ -9,8 +9,7 @@
   min-width: 0;
 }
 .installed-count,
-.installed-note,
-.installed-path {
+.installed-note {
   color: var(--ink-2);
   font-size: var(--fs-sm);
 }
@@ -19,7 +18,7 @@
 }
 .installed-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(224px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(132px, 100%), 1fr));
   gap: var(--s-2);
   max-height: 360px;
   overflow-y: auto;
@@ -27,12 +26,15 @@
   margin: calc(-1 * var(--s-1));
 }
 .installed-tile {
+  position: relative;
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) 18px;
-  align-items: center;
-  text-align: left;
-  gap: var(--s-1) var(--s-2);
-  padding: var(--s-3);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 32px 2.6em;
+  justify-items: center;
+  align-items: start;
+  text-align: center;
+  gap: var(--s-2);
+  padding: var(--s-4) var(--s-2) var(--s-2);
   background: var(--bg);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-sm);
@@ -51,19 +53,19 @@
   cursor: wait;
   opacity: 0.7;
 }
-.installed-name,
-.installed-path {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .installed-name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
   font-weight: var(--fw-medium);
 }
-.installed-path {
-  grid-column: 1 / -1;
-  direction: rtl;
-  text-align: left;
+.installed-check {
+  position: absolute;
+  top: var(--s-2);
+  right: var(--s-2);
 }
 .installed-note {
   margin-top: var(--s-3);
@@ -90,10 +92,4 @@
   border-block: 1px solid var(--accent);
   margin-bottom: var(--s-3);
   font-size: var(--fs-sm);
-}
-
-.installed-helper {
-  grid-column: 1 / -1;
-  font-size: var(--fs-sm);
-  color: var(--ink-2);
 }

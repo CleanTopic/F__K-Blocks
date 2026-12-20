@@ -58,7 +58,11 @@ $appResources = Join-Path $destination 'resources'
 try {
     New-Item -ItemType Directory -Path $destination | Out-Null
     Get-ChildItem -LiteralPath $electron -Force | Copy-Item -Destination $destination -Recurse -Force
-    Copy-Item -LiteralPath $appOut -Destination (Join-Path $appRoot 'out') -Recurse
+    # Keep local previews, Electron caches and diagnostic scripts out of the portable build.
+    $runtimeOut = New-Item -ItemType Directory -Path (Join-Path $appRoot 'out') -Force
+    foreach ($part in 'main', 'preload', 'renderer') {
+        Copy-Item -LiteralPath (Join-Path $appOut $part) -Destination $runtimeOut.FullName -Recurse
+    }
     Copy-Item -LiteralPath $zapret -Destination (Join-Path $appResources 'zapret2') -Recurse
     if ($vpnPresent) {
         Copy-Item -LiteralPath $vpnEngines -Destination (Join-Path $appResources 'vpn') -Recurse

@@ -310,7 +310,8 @@ export class ZapretOrchestrator {
           if (!this.deps.engine.isRunning()) throw new Error('Процесс движка завершился до проверки.');
           if (launch) await this.settle(controller.signal, ready ? AUTO_STRATEGY_READY_SETTLE_MS : undefined);
           // Everything except the saved strategy is screened with the decisive pages only (one short wave instead of
-          // ~40 probes); only a strategy that passes the screen gets the complete set of probes.
+          // ~40 probes). Fast mode confirms the same decisive pages without waiting for optional diagnostics.
+          const confirmation = plan.autoSearch === 'fast' ? { confirmOnly: true } : undefined;
           const screened = discovered !== null || !launch;
           const probeStarted = Date.now();
           // Keep both service results for presets. Only short-circuit the large generated search.
@@ -324,14 +325,14 @@ export class ZapretOrchestrator {
                   timeoutMs: screenTimeout,
                   ...(measureNetwork ? { includeControls: true } : {}),
                 }
-              : undefined,
+              : confirmation,
           );
           if (measureNetwork) {
             screenTimeout = screenTimeoutMs(lastReport.results);
             measureNetwork = false;
           }
           if (screened && lastReport.ok && this.deps.engine.isRunning() && !controller.signal.aborted)
-            lastReport = thisReport = await this.deps.probe(controller.signal, plan);
+            lastReport = thisReport = await this.deps.probe(controller.signal, plan, undefined, confirmation);
           if (domains && strategy.id === 'domain-auto' && !controller.signal.aborted && this.deps.engine.isRunning()) {
             retryDomains = domains.update(lastReport);
           }

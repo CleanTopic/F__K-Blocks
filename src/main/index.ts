@@ -1,5 +1,5 @@
 import { findCiscoClient } from './cisco';
-import { MAX_VPN_IMPORT_BYTES } from '../shared/vpn';
+import { isChatGptPackage, MAX_VPN_IMPORT_BYTES } from '../shared/vpn';
 import { DomainMemory } from './domain-memory';
 import { DomainSearch } from './domain-search';
 import { openDonate } from './donate';
@@ -468,7 +468,14 @@ function registerVpnIpc(): void {
   const catalog = installedAppCatalog(scanInstalledApps);
   handle(VpnChannel.installedAppIcon, async (_e, file) => {
     if (!catalog.accepts(file)) return null;
-    const icon = await app.getFileIcon(file, { size: 'small' }).catch(() => null);
+    // Explorer returns the generic executable icon for the Store build of ChatGPT.
+    if (isChatGptPackage(file)) {
+      const logo = path.resolve(path.dirname(file), '../assets/Square44x44Logo.targetsize-32_altform-unplated.png');
+      const png = await readFile(logo).catch(() => null);
+      if (png && png.length <= 12000 && png.subarray(0, 8).toString('hex') === '89504e470d0a1a0a')
+        return 'data:image/png;base64,' + png.toString('base64');
+    }
+    const icon = await app.getFileIcon(file, { size: 'normal' }).catch(() => null);
     const data = icon?.toDataURL();
     return data && data.length <= 16384 && data.startsWith('data:image/png;base64,') ? data : null;
   });

@@ -23,6 +23,8 @@ type Transport = (job: Job, signal: AbortSignal, timeoutMs: number) => Promise<O
 
 /** Options of one probe run. */
 export interface ProbeOptions {
+  /** Confirm each decisive page without the optional TLS, ping and control probes. */
+  confirmOnly?: boolean;
   /** Per-request timeout; defaults to PROBE_TIMEOUT_MS. */
   timeoutMs?: number;
   /** Measure control hosts once during the no-engine baseline. */
@@ -260,7 +262,11 @@ export async function runServiceProbes(
               (target.decisive || (options.includeControls && target.serviceId === CONTROL_SERVICE_ID)),
           )
           .map((target) => ({ target, protocol: target.scheme === 'http' ? 'HTTP' : 'HTTPS' }))
-      : plan.targets.flatMap(jobsFor);
+      : options.confirmOnly
+        ? plan.targets
+            .filter((target) => target.decisive && !target.pingOnly)
+            .map((target) => ({ target, protocol: 'HTTP/1.1' }))
+        : plan.targets.flatMap(jobsFor);
   // Requests run under a local signal so a failed decisive request can cancel the others without being
   // mistaken for the caller's cancellation.
   const local = new AbortController();

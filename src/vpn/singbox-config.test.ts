@@ -39,7 +39,7 @@ describe('buildSingBoxConfig', () => {
     expect(config.route).toMatchObject({ final: 'proxy', auto_detect_interface: true, find_process: false });
   });
 
-  it('puts blocked programs first, then sniff/DNS, then bypass, then private networks', () => {
+  it('puts blocked programs first, then standard and nonstandard DNS, then bypass, then private networks', () => {
     const config = buildSingBoxConfig(reality, {
       bypassApps: ['C:\\Games\\Game.exe'],
       blockedApps: ['C:\\Tools\\Spy.exe'],
@@ -49,14 +49,15 @@ describe('buildSingBoxConfig', () => {
       process_path: ['C:\\Tools\\Spy.exe', 'c:\\tools\\spy.exe'],
       action: 'reject',
     });
-    expect(rules[1]).toEqual({ action: 'sniff' });
-    expect(rules[2]).toEqual({ protocol: 'dns', action: 'hijack-dns' });
-    expect(rules[3]).toEqual({
+    expect(rules[1]).toEqual({ port: 53, action: 'hijack-dns' });
+    expect(rules[2]).toEqual({ action: 'sniff', sniffer: ['dns'] });
+    expect(rules[3]).toEqual({ protocol: 'dns', action: 'hijack-dns' });
+    expect(rules[4]).toEqual({
       process_path: ['C:\\Games\\Game.exe', 'c:\\games\\game.exe'],
       action: 'route',
       outbound: 'direct',
     });
-    expect(rules[4]).toEqual({ ip_is_private: true, action: 'route', outbound: 'direct' });
+    expect(rules[5]).toEqual({ ip_is_private: true, action: 'route', outbound: 'direct' });
     expect((config.route as Record<string, unknown>).find_process).toBe(true);
   });
 
@@ -125,7 +126,8 @@ describe('buildSingBoxConfig', () => {
     it('sends only the selected programs to the proxy and everything else direct', () => {
       expect(route(config)).toEqual([
         { process_path: ['C:\\Tools\\Spy.exe', 'c:\\tools\\spy.exe'], action: 'reject' },
-        { action: 'sniff' },
+        { port: 53, action: 'hijack-dns' },
+        { action: 'sniff', sniffer: ['dns'] },
         { protocol: 'dns', action: 'hijack-dns' },
         { ip_is_private: true, action: 'route', outbound: 'direct' },
         { process_path_regex: [expect.stringContaining('(?i)^')], action: 'route', outbound: 'proxy' },

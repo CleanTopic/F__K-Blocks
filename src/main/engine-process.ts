@@ -12,6 +12,11 @@ import { MAC_PROXY_PORT, macStrategies } from '../engine/macos';
 import { forgetPid, reapOrphan, reapOrphanImage, recordPid } from './orphan-process';
 import { verifyPinnedFiles } from './integrity';
 import { ZAPRET2_HASHES } from './integrity.generated';
+import { TUN_ADDRESS } from '../vpn/singbox-config';
+
+// Leave packets between Windows and sing-box intact. Direct connections are handled on egress.
+const [tun4, tun6] = TUN_ADDRESS.map((cidr) => cidr.split('/')[0]);
+const skipTunnel = `--wf-raw-filter=(ip and ip.SrcAddr != ${tun4} and ip.DstAddr != ${tun4}) or (ipv6 and ipv6.SrcAddr != ${tun6} and ipv6.DstAddr != ${tun6})`;
 
 /** Desync chains of an automatically found strategy. */
 export interface GeneratedChains {
@@ -258,7 +263,8 @@ export function createEngineProcessWith(
           };
           signal.addEventListener('abort', abort, { once: true });
           try {
-            const process = spawnProcess(canonicalExe, strategy.args, {
+            const args = options.macos ? strategy.args : [skipTunnel, ...strategy.args];
+            const process = spawnProcess(canonicalExe, args, {
               cwd: canonicalRoot,
               shell: false,
               windowsHide: true,

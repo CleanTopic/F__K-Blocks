@@ -102,7 +102,12 @@ export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, p
   // Blocked programs first: nothing of theirs may reach the sniffing, DNS or proxy rules below.
   if (blocked.length) routeRules.push({ process_path: blocked, action: 'reject' });
   if (probe) routeRules.push({ inbound: ['probe-in'], action: 'route', outbound: 'proxy' });
-  routeRules.push({ action: 'sniff' }, { protocol: 'dns', action: 'hijack-dns' });
+  // Standard DNS needs no inspection. Keep DNS detection on other ports without parsing TLS, HTTP or QUIC.
+  routeRules.push(
+    { port: 53, action: 'hijack-dns' },
+    { action: 'sniff', sniffer: ['dns'] },
+    { protocol: 'dns', action: 'hijack-dns' },
+  );
   if (bypass.length) routeRules.push({ process_path: bypass, action: 'route', outbound: 'direct' });
   routeRules.push({ ip_is_private: true, action: 'route', outbound: 'direct' });
   if (selected.length) routeRules.push({ process_path_regex: selected, action: 'route', outbound: 'proxy' });

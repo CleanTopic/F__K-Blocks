@@ -8,11 +8,11 @@ afterEach(() => {
   for (const server of servers.splice(0)) server.close();
 });
 
-async function fakeProxy(status: number) {
+async function fakeProxy(status: number | ((url: string) => number)) {
   const seen: Array<{ url?: string; auth?: string }> = [];
   const server = createServer((req, res) => {
     seen.push({ url: req.url, auth: req.headers['proxy-authorization'] });
-    res.statusCode = status;
+    res.statusCode = typeof status === 'number' ? status : status(req.url ?? '');
     res.end();
   });
   servers.push(server);
@@ -35,6 +35,36 @@ describe('probeTunnel', () => {
       'http://cp.cloudflare.com/generate_204',
       'http://www.gstatic.com/generate_204',
     ]);
+  });
+
+  it('prefers the last working endpoint only for the same proxy session', async () => {
+    const first = 'http://cp.cloudflare.com/generate_204';
+    const second = 'http://www.gstatic.com/generate_204';
+    let working = second;
+    const proxy = await fakeProxy((url) => (url === working ? 204 : 502));
+    const session = { port: proxy.port, username: 'u', password: 'p' };
+    expect(await probeTunnel(session)).toBe(true);
+    expect(await probeTunnel(session)).toBe(true);
+    working = first;
+    expect(await probeTunnel({ ...session })).toBe(true);
+    expect(await probeTunnel(session)).toBe(true);
+    expect(await probeTunnel(session)).toBe(true);
+    expect(proxy.seen.map(({ url }) => url)).toEqual([first, second, second, first, second, first, first]);
+  });
+
+  it('bounds each request even when the proxy keeps sending provisional headers', async () => {
+    const server = createServer((_req, res) => {
+      const interval = setInterval(() => res.writeProcessing(), 10);
+      const late = setTimeout(() => res.writeHead(204).end(), 750);
+      res.once('close', () => {
+        clearInterval(interval);
+        clearTimeout(late);
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    expect(await probeTunnel({ port, username: 'u', password: 'p' }, 100)).toBe(false);
   });
 
   it('is false when nothing listens', async () => {

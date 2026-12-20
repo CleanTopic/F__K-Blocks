@@ -44,7 +44,9 @@ describe('installed programs in sandbox', () => {
     expect(html).toContain('Добавить программу');
     expect(html).toContain('Развернуть список');
     expect(html).toContain('aria-pressed="true"');
-    expect(html).toContain('Player.exe');
+    expect(html).toContain('title="' + manual + '"');
+    expect(html).toContain('<span class="installed-name">Player.exe</span>');
+    expect(html.replace(/<[^>]+>/g, '')).not.toContain(manual);
     expect(html).toContain('type="search"');
     expect(html).toContain('Брандмауэр');
   });

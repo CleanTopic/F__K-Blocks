@@ -64,6 +64,20 @@ export function InstalledTiles({ apps: saved, busy, exec, live = false, awg = fa
   useEffect(() => {
     if (!grid.current || !window.zapret?.vpn.installedAppIcon) return;
     let current = true;
+    // Merge IPC replies per frame instead of rebuilding the whole catalog for each visible icon.
+    const pending = new Map<string, string>();
+    let frame = 0;
+    const flush = () => {
+      frame = 0;
+      const icons = new Map(pending);
+      pending.clear();
+      setInstalled((rows) =>
+        rows.map((row) => {
+          const icon = icons.get(appKey(row.path));
+          return icon ? { ...row, icon } : row;
+        }),
+      );
+    };
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -73,8 +87,9 @@ export function InstalledTiles({ apps: saved, busy, exec, live = false, awg = fa
           void window.zapret.vpn
             .installedAppIcon(file)
             .then((icon) => {
-              if (current && icon)
-                setInstalled((rows) => rows.map((row) => (row.path === file ? { ...row, icon } : row)));
+              if (!current || !icon) return;
+              pending.set(appKey(file), icon);
+              if (!frame) frame = requestAnimationFrame(flush);
             })
             .catch(() => undefined);
         }
@@ -84,6 +99,7 @@ export function InstalledTiles({ apps: saved, busy, exec, live = false, awg = fa
     grid.current.querySelectorAll('button[data-icon-missing]').forEach((tile) => observer.observe(tile));
     return () => {
       current = false;
+      cancelAnimationFrame(frame);
       observer.disconnect();
     };
   }, [loading, query, apps, expanded]);
@@ -203,23 +219,16 @@ export function InstalledTiles({ apps: saved, busy, exec, live = false, awg = fa
                   : void exec((api) => (selected ? api.removeApp('selected', path) : api.selectInstalledApp(path)))
               }
             >
-              {icon ? (
-                <img src={icon} loading="lazy" width={20} height={20} alt="" />
-              ) : (
-                <AppWindow size={20} aria-hidden="true" />
-              )}
+              {icon ? <img src={icon} width={32} height={32} alt="" /> : <AppWindow size={32} aria-hidden="true" />}
               <span className="installed-name">{name}</span>
-              {selected ? <Check size={18} aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}
-              <span className="installed-path">{path}</span>
-              {isChatGptPackage(path) && (
-                <span className="installed-helper">Включает защиту codex.exe при наличии</span>
-              )}
+              {selected && <Check className="installed-check" size={16} aria-hidden="true" />}
             </button>
           ))}
         </div>
       )}
       <p className="installed-note">
-        Проверьте путь к .exe. Если ярлык открывает лаунчер, добавьте и саму программу вручную.
+        Наведите курсор на плитку, чтобы увидеть путь к файлу.
+        {apps.some(isChatGptPackage) && ' Для ChatGPT защита также охватывает codex.exe, если он есть в пакете.'}
       </p>
     </section>
   );

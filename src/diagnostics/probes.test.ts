@@ -9,6 +9,22 @@ const smokeJob = { target: PROBE_TARGETS[0], protocol: 'HTTP/1.1' } as const;
 const probeServiceSmoke = (signal: AbortSignal) => httpProbe(smokeJob, signal);
 
 describe('Flowseal-inspired service probes', () => {
+  it('confirms both primary pages in fast mode and still requires both to succeed', async () => {
+    const report = await runServiceProbes(
+      new AbortController().signal,
+      async ({ target }) => ({ ok: target.serviceId !== 'youtube', detail: 'fixture' }),
+      () => true,
+      undefined,
+      'full',
+      { confirmOnly: true },
+    );
+    expect(report.results.map((r) => [r.serviceId, r.protocol])).toEqual([
+      ['discord', 'HTTP/1.1'],
+      ['youtube', 'HTTP/1.1'],
+    ]);
+    expect(report.ok).toBe(false);
+  });
+
   it('requires both primary services and limits parallelism', async () => {
     let active = 0;
     let peak = 0;
