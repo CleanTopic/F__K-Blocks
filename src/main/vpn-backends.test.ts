@@ -13,6 +13,9 @@ import {
 import type { VpnEngineProcess } from './vpn-process';
 import type { StoredProfile } from './vpn-store';
 
+const resolveServer = vi.hoisted(() => vi.fn(async () => ({ address: '192.0.2.1', family: 4 })));
+vi.mock('node:dns/promises', () => ({ lookup: resolveServer }));
+
 const UUID = '3f1c2a7e-9b4d-4e6a-8c11-0a2b3c4d5e6f';
 const KEY = 'aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1eF3hJ5lM7oP9s=';
 const vless = parseVlessLink(`vless://${UUID}@vpn.example.com:443?security=tls&sni=vpn.example.com`);
@@ -124,6 +127,10 @@ describe('sing-box backend', () => {
     const config = JSON.parse(text) as { route: { rules: Array<Record<string, unknown>> }; log: { level: string } };
     expect(config.route.rules[0]).toMatchObject({ action: 'reject' });
     expect(config.log.level).toBe('info');
+    expect(JSON.parse(text).outbounds[0]).toMatchObject({
+      server: '192.0.2.1',
+      tls: { server_name: 'vpn.example.com' },
+    });
     expect(engine.runOnce).toHaveBeenCalledWith(
       expect.objectContaining({ executable: SINGBOX_EXECUTABLE, args: ['check', '-c', file] }),
       expect.any(Number),
@@ -134,6 +141,16 @@ describe('sing-box backend', () => {
     );
     await backend.stop();
     expect(written.size).toBe(0); // the config with the secrets is removed
+  });
+
+  it('does not start the tunnel or persist credentials if endpoint DNS fails', async () => {
+    const { files, written } = fakeFiles();
+    const { engine } = fakeEngine();
+    const backend = createSingBoxBackend({ engineRoot: 'bin', runDirectory: 'run', engine, files });
+    resolveServer.mockRejectedValueOnce(new Error('private data'));
+    await expect(backend.start(vlessProfile, rules, new AbortController().signal)).rejects.toThrow('Проверьте DNS');
+    expect(written.size).toBe(0);
+    expect(engine.start).not.toHaveBeenCalled();
   });
 
   it('does not start when the check fails and removes the config', async () => {

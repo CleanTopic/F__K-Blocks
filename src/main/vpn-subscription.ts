@@ -61,44 +61,63 @@ export function subscriptionTitle(input: string, title?: string, fallbackName?: 
 export async function downloadSubscription(input: string): Promise<Parsed<{ text: string; title: string }>> {
   if (input.length > 8192 || CONTROL.test(input) || /\s/.test(input)) return fail('Некорректная ссылка подписки.');
   try {
-    const url = new URL(input);
-    const host = url.hostname.replace(/^\[|\]$/g, '');
-    if (
-      url.protocol !== 'https:' ||
-      url.username ||
-      url.password ||
-      (isIP(host) ? !publicAddress(host) : !host.includes('.') || /\.(localhost|local|internal)\.?$/i.test(host))
-    )
-      return fail('Нужна HTTPS-ссылка подписки на публичном сервере.');
-    const response = await new Promise<import('node:http').IncomingMessage>((resolve, reject) => {
-      get(
-        url,
-        {
-          agent: false,
-          lookup: publicLookup,
-          signal: AbortSignal.timeout(15000),
-          headers: { 'User-Agent': 'F__K-Blocks', 'Accept-Encoding': 'identity' },
-        },
-        resolve,
-      ).on('error', reject);
-    });
-    // Never follow a server-supplied redirect with the subscription token.
-    if (response.statusCode !== 200) {
-      response.destroy();
-      return fail('Подписка недоступна. Проверьте прямую HTTPS-ссылку и срок действия.');
+    const signal = AbortSignal.timeout(15000);
+    let url = new URL(input);
+    const fallback = cleanName(redactSecrets(url.hostname), 'VLESS');
+    const visited = new Set<string>();
+    for (;;) {
+      url.hash = '';
+      if (visited.has(url.href) || visited.size >= 6) return fail('Слишком много перенаправлений подписки.');
+      visited.add(url.href);
+      const host = url.hostname.replace(/^\[|\]$/g, '');
+      if (
+        url.href.length > 8192 ||
+        url.protocol !== 'https:' ||
+        url.username ||
+        url.password ||
+        (isIP(host) ? !publicAddress(host) : !host.includes('.') || /\.(localhost|local|internal)\.?$/i.test(host))
+      )
+        return fail('Нужна HTTPS-ссылка подписки на публичном сервере.');
+      const response = await new Promise<import('node:http').IncomingMessage>((resolve, reject) => {
+        get(
+          url,
+          {
+            agent: false,
+            lookup: publicLookup,
+            signal,
+            headers: { 'User-Agent': 'F__K-Blocks', 'Accept-Encoding': 'identity' },
+          },
+          resolve,
+        ).on('error', reject);
+      });
+      if ([301, 302, 303, 307, 308].includes(response.statusCode ?? 0)) {
+        const location = response.headers.location;
+        response.destroy();
+        if (!location || CONTROL.test(location))
+          return fail('Сервер подписки не указал корректный адрес перенаправления.');
+        // Revalidate every destination and its DNS. Never copy credentials, cookies or the original query.
+        url = new URL(location, url);
+        continue;
+      }
+      if (response.statusCode !== 200) {
+        response.destroy();
+        return fail('Подписка недоступна. Проверьте HTTPS-ссылку и срок действия.');
+      }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of response) {
+        size += chunk.length;
+        if (size > MAX_BYTES) return fail('Размер подписки превышает 1 МиБ.');
+        chunks.push(chunk);
+      }
+      const title = response.headers['profile-title'];
+      let name = subscriptionTitle(input, typeof title === 'string' ? title : undefined);
+      for (const address of visited) if (address !== input) name = subscriptionTitle(address, name, fallback);
+      return ok({
+        text: Buffer.concat(chunks).toString('utf8'),
+        title: name,
+      });
     }
-    const chunks: Buffer[] = [];
-    let size = 0;
-    for await (const chunk of response) {
-      size += chunk.length;
-      if (size > MAX_BYTES) return fail('Размер подписки превышает 1 МиБ.');
-      chunks.push(chunk);
-    }
-    const title = response.headers['profile-title'];
-    return ok({
-      text: Buffer.concat(chunks).toString('utf8'),
-      title: subscriptionTitle(input, typeof title === 'string' ? title : undefined),
-    });
   } catch {
     return fail('Не удалось загрузить подписку. Проверьте адрес и подключение к сети.');
   }

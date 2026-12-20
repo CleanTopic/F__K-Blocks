@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { access, mkdir, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
+import { createServer, isIP } from 'node:net';
+import { lookup } from 'node:dns/promises';
 import path from 'node:path';
 import { serializeAwgConfig } from '../vpn/awg';
 import { buildSingBoxConfig, serializeSingBoxConfig } from '../vpn/singbox-config';
@@ -75,14 +76,24 @@ export function createSingBoxBackend(options: SingBoxBackendOptions): VpnBackend
     isInstalled: () => files.exists(path.join(options.engineRoot, SINGBOX_EXECUTABLE)),
     async start(profile: StoredProfile, rules: VpnRules, signal) {
       if (profile.kind !== 'vless') throw new Error('Этот профиль запускается другим движком.');
+      // Resolve before installing TUN routes. Only pin the dial address for this run, preserving TLS SNI.
       const vless = profile.vless;
+      const host = isIP(vless.host)
+        ? vless.host
+        : await lookup(vless.host, { order: 'ipv4first' }).then(
+            ({ address }) => address,
+            () => {
+              throw new Error('Не удалось определить адрес сервера VPN. Проверьте DNS или выберите другой сервер.');
+            },
+          );
+      signal.throwIfAborted();
       proxy = {
         port: await (options.pickPort ?? freePort)(),
         username: randomBytes(8).toString('hex'),
         password: randomBytes(16).toString('hex'),
       };
       const secrets = [vless.uuid, vless.publicKey ?? '', vless.shortId, proxy.username, proxy.password];
-      const config = buildSingBoxConfig(vless, rules, proxy);
+      const config = buildSingBoxConfig({ ...vless, host }, rules, proxy);
       // Level "info" prints the "started" marker; everything but warnings is dropped by SINGBOX_KEEP.
       (config.log as Record<string, unknown>).level = 'info';
       await files.write(configFile, serializeSingBoxConfig(config));

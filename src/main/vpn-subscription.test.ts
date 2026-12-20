@@ -41,18 +41,19 @@ describe('VLESS subscription', () => {
     }
     expect(request).not.toHaveBeenCalled();
   });
-  it('receives a bounded HTTPS body and never follows a redirect', async () => {
-    const url = 'https://sub.example.net/secret';
-    const serve = (statusCode: number, body: string) =>
-      request.mockImplementationOnce((_url, _options, resolve) => {
-        resolve(
-          Object.assign(Readable.from([Buffer.from(body)]), {
-            statusCode,
-            headers: { 'profile-title': 'Germany', location: 'https://localhost' },
-          }),
-        );
-        return { on: vi.fn() };
-      });
+  const url = 'https://sub.example.net/secret';
+  const serve = (statusCode: number, body: string, location = 'https://localhost') =>
+    request.mockImplementationOnce((_url, _options, resolve) => {
+      resolve(
+        Object.assign(Readable.from([Buffer.from(body)]), {
+          statusCode,
+          headers: { 'profile-title': 'Germany', location },
+        }),
+      );
+      return { on: vi.fn() };
+    });
+  it('receives a bounded HTTPS body and rejects a redirect to localhost', async () => {
+    request.mockClear();
     serve(200, 'list');
     expect(await downloadSubscription(url)).toEqual({ ok: true, value: { text: 'list', title: 'Germany' } });
     serve(200, 'x'.repeat(1024 * 1024 + 1));
@@ -60,6 +61,44 @@ describe('VLESS subscription', () => {
     serve(302, '');
     expect((await downloadSubscription(url)).ok).toBe(false);
     expect(request).toHaveBeenCalledTimes(3);
+  });
+  it('follows a public 307 to a second host and a relative redirect with one total timeout', async () => {
+    request.mockClear();
+    serve(307, '', 'https://nodes.example.org/list');
+    serve(302, '', '/final');
+    serve(200, 'list');
+    expect(await downloadSubscription(url + '?token=hidden')).toEqual({
+      ok: true,
+      value: { text: 'list', title: 'Germany' },
+    });
+    const calls = request.mock.calls;
+    expect(calls.map(([u]) => u.href)).toEqual([
+      url + '?token=hidden',
+      'https://nodes.example.org/list',
+      'https://nodes.example.org/final',
+    ]);
+    expect(calls[2][1].signal).toBe(calls[0][1].signal);
+    expect(calls[2][1].lookup).toBe(calls[0][1].lookup);
+    expect(JSON.stringify(calls[1][1].headers)).not.toContain('hidden');
+  });
+  it.each([
+    'http://example.org',
+    'https://127.0.0.1',
+    'https://[::1]',
+    'https://name:password@example.org',
+    url + '#loop',
+    '',
+  ])('blocks unsafe redirect %s', async (location) => {
+    request.mockClear();
+    serve(307, '', location);
+    expect((await downloadSubscription(url)).ok).toBe(false);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+  it('stops a long chain', async () => {
+    request.mockClear();
+    for (let i = 0; i < 6; i++) serve(308, '', '/next' + i);
+    expect((await downloadSubscription(url)).ok).toBe(false);
+    expect(request).toHaveBeenCalledTimes(6);
   });
   it('uses the display title or domain, hiding tokens', () => {
     const url = 'https://example.org/secret?token=abcd';

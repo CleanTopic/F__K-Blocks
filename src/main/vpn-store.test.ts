@@ -161,3 +161,15 @@ it('refreshes one encrypted subscription after restart, retaining matching ids a
   expect((await restored.import(url)).ok).toBe(true);
   expect(await restored.list()).toHaveLength(4);
 });
+
+it('prefers the first regional node over a subscription notice without reordering profiles', async () => {
+  const text = [LINK.replace('Home', 'Notice'), LINK.replace(':443', ':444').replace('Home', '🇩🇪 Germany')].join('\n');
+  const store = new VpnProfileStore(await file(), cipher(), ids, async () => ({
+    ok: true,
+    value: { text, title: 'Provider' },
+  }));
+  const result = await store.import('https://sub.example.net/fixture');
+  const [notice, regional] = await store.list();
+  expect(notice.name).toBe('Notice');
+  expect(result.ok && result.info.id).toBe(regional.id);
+});

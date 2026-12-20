@@ -119,6 +119,7 @@ export class VpnProfileStore {
       const seen = new Set<string>();
       const added: Entry[] = [];
       let first: VpnProfileInfo | undefined;
+      let firstRegion: VpnProfileInfo | undefined;
       let duplicate: VpnProfileInfo | undefined;
       const replacing = new Set(remote ? existing.map((p) => p.info.id) : []);
       for (const item of items) {
@@ -157,9 +158,11 @@ export class VpnProfileStore {
         const stored = this.decode(entry);
         if (!stored) return { ok: false as const, message: 'Профиль не сохранён.' };
         first ??= stored.info;
+        // Some providers prepend an informational node before the actual regional servers.
+        if (remote && /[🇦-🇿]{2}/u.test(stored.info.name)) firstRegion ??= stored.info;
         added.push(entry);
       }
-      const info = first ?? duplicate;
+      const info = firstRegion ?? first ?? duplicate;
       if (!info) return { ok: false as const, message: 'Не найдено подходящих профилей.' };
       for (let i = entries.length - 1; i >= 0; i--) if (replacing.has(entries[i].id)) entries.splice(i, 1);
       entries.push(...added);
