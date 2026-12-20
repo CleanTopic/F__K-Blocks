@@ -23,6 +23,8 @@ export interface SingBoxRules {
   /** Defaults to `all`. */
   routingMode?: 'all' | 'selected';
   selectedApps?: readonly string[];
+  ciscoApps?: readonly string[];
+  ciscoAdapter?: string;
 }
 
 /** A password-protected local HTTP proxy the watchdog uses to test the tunnel; it always routes to the VLESS outbound. */
@@ -38,6 +40,11 @@ function pathVariants(paths: readonly string[]): string[] {
   const out: string[] = [];
   for (const path of paths) for (const variant of [path, appKey(path)]) if (!out.includes(variant)) out.push(variant);
   return out;
+}
+
+// Match the complete Windows path, including any variation in drive or folder casing.
+function processPatterns(paths: readonly string[] = []): string[] {
+  return paths.map((path) => '(?i)^' + path.replace(/[.*+?^{}$()|[\]\\]/g, '\\$&') + '$');
 }
 
 function tlsSettings(profile: VlessProfile): Json | undefined {
@@ -74,11 +81,10 @@ export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, p
   const blocked = pathVariants(rules.blockedApps);
   // Only the list of the current mode takes part: `bypass` is meaningless when everything else is direct anyway.
   const bypass = selectedMode ? [] : pathVariants(rules.bypassApps);
-  // Match the complete Windows path, including any variation in drive or folder casing.
-  const selected = selectedMode
-    ? (rules.selectedApps ?? []).map((path) => '(?i)^' + path.replace(/[.*+?^{}$()|[\]\\]/g, '\\$&') + '$')
-    : [];
-  const hasProcessRules = blocked.length > 0 || bypass.length > 0 || selected.length > 0;
+  const selected = selectedMode ? processPatterns(rules.selectedApps) : [];
+  const cisco = processPatterns(rules.ciscoApps);
+  const adapter = cisco.length ? rules.ciscoAdapter?.trim() : undefined;
+  const hasProcessRules = blocked.length > 0 || bypass.length > 0 || selected.length > 0 || cisco.length > 0;
 
   const outbound: Json = {
     type: 'vless',
@@ -102,6 +108,13 @@ export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, p
   // Blocked programs first: nothing of theirs may reach the sniffing, DNS or proxy rules below.
   if (blocked.length) routeRules.push({ process_path: blocked, action: 'reject' });
   if (probe) routeRules.push({ inbound: ['probe-in'], action: 'route', outbound: 'proxy' });
+  // Corporate destinations are often private. Never fall through to direct/VLESS without a live adapter.
+  if (cisco.length)
+    routeRules.push(
+      adapter
+        ? { process_path_regex: cisco, action: 'route', outbound: 'cisco' }
+        : { process_path_regex: cisco, action: 'reject' },
+    );
   // Standard DNS needs no inspection. Keep DNS detection on other ports without parsing TLS, HTTP or QUIC.
   routeRules.push(
     { port: 53, action: 'hijack-dns' },
@@ -147,7 +160,11 @@ export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, p
           ]
         : []),
     ],
-    outbounds: [outbound, { type: 'direct', tag: 'direct' }],
+    outbounds: [
+      outbound,
+      { type: 'direct', tag: 'direct' },
+      ...(adapter ? [{ type: 'direct', tag: 'cisco', bind_interface: adapter }] : []),
+    ],
     route: {
       rules: routeRules,
       final: selectedMode ? 'direct' : 'proxy',

@@ -201,7 +201,13 @@ export function createEngineProcessWith(
         if (scope || id === 'app-auto') {
           if (options.macos || generated || id !== 'app-auto' || !scope?.files.length)
             throw new Error('Для запуска zapret выберите приложения Windows.');
-          strategy = buildAppAuto(engineRoot, luaArgs, hostlists, options.domainSearch?.seedArgs() ?? []);
+          strategy = buildAppAuto(
+            engineRoot,
+            luaArgs,
+            hostlists,
+            options.domainSearch?.seedArgs() ?? [],
+            scope.exclude,
+          );
         } else if (!options.macos && !generated && id === 'domain-auto' && options.domainSearch) {
           strategy = buildDomainAuto(engineRoot, luaArgs, hostlists, [
             '--lua-init=@' + path.join(engineRoot, 'lua', 'zapret-auto.lua'),
@@ -334,7 +340,7 @@ export function createEngineProcessWith(
                 if (success) scope.onStrategy?.(Number(success[1]));
                 if (line.startsWith('FKB_FLOW ')) {
                   void resolver
-                    .lookup(line.slice(9))
+                    .lookup(line.slice(9), scope.exclude)
                     .then((selected) => {
                       reply(selected);
                       if (selected && child === process) scope.onMatch();

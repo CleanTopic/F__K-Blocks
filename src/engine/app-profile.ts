@@ -53,7 +53,13 @@ io.stdout:flush()
 const profiles = ['services-http', 'youtube-tls', 'services-tls', 'youtube-quic', 'services-quic', 'discord-voice'];
 
 /** Reuse the bundled strategies and their ranges. Only YouTube needs a more specific profile. */
-export function buildAppAuto(root: string, luaArgs: string[], lists: HostlistFiles, seeds: string[]): Strategy {
+export function buildAppAuto(
+  root: string,
+  luaArgs: string[],
+  lists: HostlistFiles,
+  seeds: string[],
+  exclude = false,
+): Strategy {
   const lua = (name: string) => '--lua-init=@' + path.join(root, 'lua', name);
   const base = buildDomainAuto(root, luaArgs, lists, [
     lua('zapret-auto.lua'),
@@ -82,12 +88,12 @@ export function buildAppAuto(root: string, luaArgs: string[], lists: HostlistFil
       // same selectors for the guard so it can cancel the entire remaining plan.
       if (!guarded) args.push('--lua-desync=fkb_app');
       guarded = true;
-    } else if (arg.startsWith('--hostlist=') && !profiles[index].startsWith('youtube-')) {
+    } else if (!exclude && arg.startsWith('--hostlist=') && !profiles[index].startsWith('youtube-')) {
       continue;
-    } else if (/^--wf-(tcp-in|tcp-out|udp-out)=/.test(arg)) {
+    } else if (!exclude && /^--wf-(tcp-in|tcp-out|udp-out)=/.test(arg)) {
       args.push(arg.split('=')[0] + '=1-65535');
       continue;
-    } else if (/^--filter-(tcp|udp)=/.test(arg)) {
+    } else if (!exclude && /^--filter-(tcp|udp)=/.test(arg)) {
       args.push(arg.split('=')[0] + '=*');
       continue;
     }

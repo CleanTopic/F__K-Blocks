@@ -74,10 +74,19 @@ function setup(settingsPatch: unknown, availability: Record<string, string[]>) {
     },
     log: () => undefined,
   });
-  return { orchestrator, started, writes };
+  return { orchestrator, started, writes, plan };
 }
 
 describe('strategy selection with user services', () => {
+  it('keeps global services behind the app guard when direct routes are present', async () => {
+    const { orchestrator, started, plan } = setup({}, {});
+    plan.zapretExcludedApps = ['C:\\Apps\\Direct.exe'];
+    const state = await orchestrator.setEnabled(true);
+    expect(started).toEqual(['app-auto']);
+    expect(state.phase).toBe('on');
+    expect(state.detail).toContain('Исключения программ активны');
+    await orchestrator.setEnabled(false);
+  });
   it('uses the selected programs even without service checks and does not claim that probes passed', async () => {
     const { orchestrator, started } = setup(
       { builtin: { discord: false, youtube: false }, zapretApps: ['C:\\Apps\\Demo.exe'] },

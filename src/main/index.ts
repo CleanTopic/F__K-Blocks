@@ -1,4 +1,4 @@
-import { findCiscoClient } from './cisco';
+import { ciscoStatus, ciscoAction, findCiscoClient } from './cisco';
 import { isChatGptPackage, MAX_VPN_IMPORT_BYTES } from '../shared/vpn';
 import { DomainMemory } from './domain-memory';
 import { DomainSearch } from './domain-search';
@@ -52,7 +52,7 @@ import { isProcessElevated } from './elevation';
 import { createAwgBackend, createSingBoxBackend, runCommand } from './vpn-backends';
 import { installedAppCatalog, scanInstalledApps } from './installed-apps';
 import { VpnFirewall } from './vpn-firewall';
-import { powerShellArgs, VpnKillSwitch } from './vpn-killswitch';
+import { powerShellArgs, VpnKillSwitch, type ScriptRunner } from './vpn-killswitch';
 import { sandboxPrograms, VpnManager } from './vpn-manager';
 import { createVpnEngineProcess } from './vpn-process';
 import { verifyPinnedFiles, IntegrityError } from './integrity';
@@ -87,6 +87,9 @@ const Channel = {
 } as const;
 
 const VpnChannel = {
+  ciscoStatus: 'vpn:cisco-status',
+  ciscoAction: 'vpn:cisco-action',
+  applyRoutes: 'vpn:apply-routes',
   openCisco: 'vpn:open-cisco',
   refreshSubscription: 'vpn:refresh-subscription',
   getState: 'vpn:get-state',
@@ -139,7 +142,11 @@ const currentHostlists = (): HostlistFiles => {
 };
 
 async function loadPlan(): Promise<ServicePlan> {
-  const plan = buildServicePlan((await store!.read()).settings);
+  const { settings, vpn } = await store!.read();
+  const plan = buildServicePlan(settings);
+  const excluded = [...vpn.bypassApps, ...(vpn.ciscoApps ?? [])];
+  if (process.platform === 'win32' && !plan.zapretApps && excluded.length)
+    plan.zapretExcludedApps = sandboxPrograms([...excluded, path.join(vpnEngineRoot('sing-box'), 'sing-box.exe')]);
   if (plan.zapretApps) {
     if (process.platform !== 'win32') throw new Error('Выбор приложений zapret доступен только в Windows.');
     plan.zapretApps = sandboxPrograms(plan.zapretApps);
@@ -156,7 +163,15 @@ async function updateSettings(input: unknown): Promise<SettingsUpdateResult> {
   // The renderer is not trusted: everything is re-validated and normalised here.
   const { settings, issues } = validateSettings(input);
   if (issues.length) return { ok: false, issues };
-  const previous = (await store!.read()).settings;
+  const { settings: previous, vpn } = await store!.read();
+  const reserved = new Set(
+    [...(vpn.ciscoApps ?? []), ...vpn.bypassApps, ...vpn.selectedApps, ...vpn.blockedApps].map((p) => p.toLowerCase()),
+  );
+  if (settings.zapretApps?.some((file) => reserved.has(file.toLowerCase()) && !previous.zapretApps?.includes(file)))
+    return {
+      ok: false,
+      issues: [{ path: 'zapretApps', message: 'Измените назначенный маршрут программы в Sandbox.' }],
+    };
   if (settings.zapretApps?.some((file) => !previous.zapretApps?.includes(file) && !catalog.accepts(file)))
     return { ok: false, issues: [{ path: 'zapretApps', message: 'Обновите список приложений и повторите выбор.' }] };
   await store!.update({ settings });
@@ -370,15 +385,16 @@ function createVpnManager(): VpnManager {
     },
   );
   const powershell = path.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const killSwitch = new VpnKillSwitch((script, data) =>
+  const runFirewall: ScriptRunner = (script, data) =>
     runCommand(
       powershell,
-      powerShellArgs(script),
+      powerShellArgs('$env:PSModulePath = "$PSHOME\\Modules"\n' + script),
       120_000,
       data ? { FKB_KILLSWITCH: JSON.stringify(data) } : undefined,
-    ),
-  );
+    );
   return new VpnManager({
+    ciscoStatus,
+    ciscoGuard: new VpnKillSwitch(runFirewall, 'FKB-Cisco-Only'),
     supported: windows,
     cisco: windows
       ? {
@@ -389,7 +405,8 @@ function createVpnManager(): VpnManager {
             const signature = await runCommand(
               powershell,
               powerShellArgs(
-                `$sig = Get-AuthenticodeSignature -LiteralPath $env:FKB_CISCO
+                `$env:PSModulePath = "$PSHOME\\Modules"
+          $sig = Get-AuthenticodeSignature -LiteralPath $env:FKB_CISCO
           if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -notin @('Cisco Systems, Inc.', 'Cisco Systems, Inc')) { exit 1 }`,
               ),
               15000,
@@ -399,10 +416,17 @@ function createVpnManager(): VpnManager {
           },
         }
       : undefined,
-    killSwitch,
-    readSettings: async () => (await store!.read()).vpn,
-    writeSettings: async (settings) => {
-      await store!.update({ vpn: settings });
+    killSwitch: new VpnKillSwitch(runFirewall),
+    readSettings: async () => {
+      const { vpn, settings } = await store!.read();
+      return { ...vpn, zapretApps: settings.zapretApps ?? [] };
+    },
+    writeSettings: async ({ zapretApps, ...vpn }) => {
+      const { settings } = await store!.read();
+      await store!.update({
+        vpn,
+        ...(zapretApps ? { settings: { ...settings, zapretApps: zapretApps.length ? zapretApps : undefined } } : {}),
+      });
     },
     profiles: new VpnProfileStore(path.join(vpnDirectory(), 'profiles.json'), {
       isAvailable: () => safeStorage.isEncryptionAvailable(),
@@ -466,6 +490,28 @@ function registerVpnIpc(): void {
       return { ok: false, message: error instanceof Error ? error.message : 'Не удалось выполнить действие.' };
     }
   };
+  handle(VpnChannel.ciscoStatus, async () => {
+    const status = await ciscoStatus();
+    await vpn!.refreshCisco(status);
+    return status;
+  });
+  handle(VpnChannel.ciscoAction, async (_e, action, host) => {
+    if (action !== 'connect' && action !== 'disconnect') throw new Error('Неизвестная команда Cisco.');
+    const status = await ciscoAction(action, host === undefined ? undefined : text(host));
+    if (action === 'disconnect') await vpn!.refreshCisco(status);
+    return status;
+  });
+  handle(VpnChannel.applyRoutes, (_e, rules) =>
+    guard(async () => {
+      const result = await vpn!.applyRoutes(rules, catalog.accepts);
+      if (result.ok && orchestrator?.getState().phase === 'on') {
+        await browsers?.stop();
+        const state = await orchestrator.restart();
+        if (state.phase !== 'on') return { ok: false, message: 'Маршруты сохранены. Проверьте запуск zapret.' };
+      }
+      return result;
+    }),
+  );
   handle(VpnChannel.openCisco, () => guard(() => vpn!.openCisco()));
   handle(VpnChannel.refreshSubscription, (_e, id) => guard(() => vpn!.refreshSubscription(text(id))));
   handle(VpnChannel.getState, () => vpn!.getState());
@@ -714,6 +760,22 @@ if (!app.requestSingleInstanceLock()) {
     orchestrator = createOrchestrator();
     vpn = createVpnManager();
     void vpn.initialize().catch(() => undefined);
+    if (process.platform === 'win32') {
+      let checking = false;
+      const checkCisco = async () => {
+        if (checking || shutdown || !vpn) return;
+        checking = true;
+        try {
+          if ((await store!.read()).vpn.ciscoApps?.length) await vpn.refreshCisco(await ciscoStatus());
+        } catch {
+          /* Keep the last firewall rules and retry. */
+        } finally {
+          checking = false;
+        }
+      };
+      void checkCisco();
+      setInterval(() => void checkCisco(), 30000).unref();
+    }
     updates = createUpdateChecker();
     registerIpc();
     mainWindow = createWindow();

@@ -17,6 +17,13 @@ const seed = ['--lua-init=@zapret-auto.lua', '--lua-init=@fkb-auto.lua'];
 const preset = buildPreset2(root, lua, lists);
 const auto = buildDomainAuto(root, lua, lists, seed);
 
+it('preserves all service filters and ports when guarding app exclusions', () => {
+  const { args } = buildAppAuto(root, lua, lists, [], true);
+  const selectors = (items: string[]) => items.filter((arg) => /^--(wf-|filter-|hostlist)/.test(arg));
+  expect(selectors(args)).toEqual(selectors(auto.args));
+  expect(args.filter((arg) => arg === '--lua-desync=fkb_app')).toHaveLength(6);
+});
+
 it('gates every app profile before any action, covers nonstandard ports and keeps domain exclusions', () => {
   const { args } = buildAppAuto(root, lua, lists, []);
   expect(args).toContain('--wf-tcp-out=1-65535');

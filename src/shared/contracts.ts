@@ -175,7 +175,22 @@ export interface VpnProfileInfo {
 export type VpnRoutingMode = 'all' | 'selected';
 
 /** Stored in preferences (v5, extended without a version bump: missing fields read as the defaults). App lists hold absolute Windows paths of .exe files. */
+export type AppRoute = 'cisco' | 'vless' | 'zapret' | 'direct';
+export interface AppRule {
+  path: string;
+  route: AppRoute;
+}
+export interface CiscoStatus {
+  installed: boolean;
+  connected: boolean;
+  adapter?: string;
+  addresses: string[];
+  message?: string;
+}
+
 export interface VpnSettings {
+  ciscoApps?: string[];
+  zapretApps?: string[];
   /** The experimental mode switch; the VPN cannot be connected while it is off (default). */
   experimental: boolean;
   activeProfileId: string | null;
@@ -200,6 +215,7 @@ export type VpnPhase = 'off' | 'starting' | 'on' | 'stopping' | 'error' | 'recon
 export type VpnAppList = 'bypass' | 'blocked' | 'selected';
 
 export interface VpnState {
+  appRoutes?: AppRule[];
   ciscoInstalled?: boolean;
   phase: VpnPhase;
   detail: string;
@@ -226,6 +242,9 @@ export interface InstalledApp {
 }
 
 export interface VpnApi {
+  applyRoutes(rules: AppRule[]): Promise<VpnResult>;
+  ciscoStatus(): Promise<CiscoStatus>;
+  ciscoAction(action: 'connect' | 'disconnect', host?: string): Promise<CiscoStatus>;
   openCisco(): Promise<VpnResult>;
   refreshSubscription(profileId: string): Promise<VpnResult>;
   listInstalledApps(): Promise<InstalledApp[]>;

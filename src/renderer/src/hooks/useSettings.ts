@@ -40,16 +40,17 @@ export function useSettings(): SettingsHandle {
   useEffect(() => {
     if (!available) return;
     let active = true;
+    const before = latest.current;
     api
       .getSettings()
       .then((value) => {
         // A save that finished first is newer than the initial load.
-        if (!active || latest.current) return;
+        if (!active || latest.current !== before) return;
         latest.current = value;
         setSettings(value);
       })
       .catch(() => {
-        if (active && !latest.current) setLoadError(strings.errors.settingsLoadFailed);
+        if (active && latest.current === before) setLoadError(strings.errors.settingsLoadFailed);
       });
     return () => {
       active = false;

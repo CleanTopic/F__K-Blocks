@@ -7,12 +7,14 @@ import { useVpn } from '../hooks/useVpn';
 import type { VpnHandle } from '../hooks/useVpn';
 import { strings } from '../strings';
 import { InstalledTiles } from './InstalledTiles';
+import { AppRoutes } from './AppRoutes';
+import { CiscoPanel } from './CiscoPanel';
 import { Switch } from './Switch';
 
 const t = strings.vpn;
 
 /** Screen "VPN": experimental switch, connection, profiles and the per-program lists. */
-export function VpnPanel({ sandbox = false }: { sandbox?: boolean }) {
+export function VpnPanel({ sandbox = false, onRoutesSaved }: { sandbox?: boolean; onRoutesSaved?: () => void }) {
   const { state, loading, error, reload, run } = useVpn();
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -59,6 +61,15 @@ export function VpnPanel({ sandbox = false }: { sandbox?: boolean }) {
           ? t.needsProfile
           : null;
   const awg = active?.kind === 'awg';
+  const cisco = state.supported && (
+    <CiscoPanel
+      installed={!!state.ciscoInstalled}
+      busy={busy || switching}
+      blocked={connected}
+      open={() => void exec((api) => api.openCisco())}
+    />
+  );
+  const routes = state.supported && !awg ? state.appRoutes : undefined;
 
   if (sandbox) {
     return (
@@ -79,7 +90,7 @@ export function VpnPanel({ sandbox = false }: { sandbox?: boolean }) {
               </button>
             )}
           </div>
-          <p className="section-hint">{t.sandboxHint}</p>
+          {!routes && <p className="section-hint">{t.sandboxHint}</p>}
           <p className="section-hint" role="status">
             {t.phase[state.phase]}. {state.killSwitchActive ? t.killSwitchOn : t.killSwitchOff}
           </p>
@@ -101,13 +112,25 @@ export function VpnPanel({ sandbox = false }: { sandbox?: boolean }) {
             </div>
           )}
         </section>
-        <InstalledTiles
-          apps={state.settings.selectedApps}
-          busy={busy || switching || state.phase === 'reconnecting' || !state.supported}
-          live={state.phase === 'on'}
-          awg={awg}
-          exec={exec}
-        />
+        {routes ? (
+          <AppRoutes
+            saved={routes}
+            busy={busy || switching || state.phase === 'reconnecting'}
+            vless={active?.kind === 'vless'}
+            live={connected || state.killSwitchActive}
+            exec={exec}
+            onSaved={onRoutesSaved}
+          />
+        ) : (
+          <InstalledTiles
+            apps={state.settings.selectedApps}
+            busy={busy || switching || state.phase === 'reconnecting' || !state.supported}
+            live={state.phase === 'on'}
+            awg={awg}
+            exec={exec}
+          />
+        )}
+        {cisco}
         <section className="block" aria-labelledby="vpn-mode-title">
           <div className="section-head">
             <h2 id="vpn-mode-title">{t.modeTitle}</h2>
@@ -261,29 +284,7 @@ export function VpnPanel({ sandbox = false }: { sandbox?: boolean }) {
       </section>
 
       <ProfilesSection state={state} busy={busy} exec={exec} />
-      {state.supported && (
-        <section className="block" aria-labelledby="cisco-title">
-          <div className="section-head">
-            <h2 id="cisco-title">{t.ciscoTitle}</h2>
-            <button
-              type="button"
-              className="btn"
-              disabled={busy || !state.ciscoInstalled || switching || connected || blocked || state.killSwitchActive}
-              onClick={() => void exec((api) => api.openCisco())}
-            >
-              {t.ciscoOpen}
-            </button>
-          </div>
-          <p className="section-hint">{t.ciscoHint}</p>
-          {!state.ciscoInstalled ? (
-            <p className="section-hint">{t.ciscoMissing}</p>
-          ) : (
-            (switching || connected || blocked || state.killSwitchActive) && (
-              <p className="section-hint">{t.ciscoBusy}</p>
-            )
-          )}
-        </section>
-      )}
+      {cisco}
     </div>
   );
 }

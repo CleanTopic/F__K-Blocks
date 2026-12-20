@@ -163,7 +163,13 @@ export function powerShellArgs(script: string): string[] {
 
 /** Windows Firewall block rules for the programs that must only use the VPN. They persist until `clear()`. */
 export class VpnKillSwitch {
-  constructor(private readonly run: ScriptRunner) {}
+  constructor(
+    private readonly run: ScriptRunner,
+    private readonly group: typeof KILLSWITCH_GROUP | 'FKB-Cisco-Only' = KILLSWITCH_GROUP,
+  ) {}
+  private script(source: string): string {
+    return source.replaceAll(KILLSWITCH_GROUP, this.group);
+  }
 
   async requestClose(programs: readonly string[]): Promise<void> {
     await this.run(CLOSE_SCRIPT, {
@@ -175,7 +181,14 @@ export class VpnKillSwitch {
   }
 
   async apply(programs: readonly string[], tunnelAddresses: readonly string[]): Promise<void> {
-    const result = await this.run(APPLY_SCRIPT, buildKillSwitchPlan(programs, tunnelAddresses));
+    const plan = buildKillSwitchPlan(programs, tunnelAddresses);
+    if (this.group === 'FKB-Cisco-Only') {
+      plan.group = this.group;
+      // Corporate destinations are often private. Only loopback is exempt.
+      plan.remote4 = complementRanges(['127.0.0.0/8'], 4);
+      plan.remote6 = complementRanges(['::1'], 6);
+    }
+    const result = await this.run(this.script(APPLY_SCRIPT), plan);
     if (result.output.includes('firewall-off'))
       throw new Error('Брандмауэр Windows выключен: kill switch не сработает. Включите его или отключите kill switch.');
     if (result.output.includes('policy-blocked'))
@@ -184,12 +197,13 @@ export class VpnKillSwitch {
   }
 
   async clear(): Promise<void> {
-    if ((await this.run(CLEAR_SCRIPT)).code !== 0) throw new Error('Не удалось снять блокировку брандмауэра.');
+    if ((await this.run(this.script(CLEAR_SCRIPT))).code !== 0)
+      throw new Error('Не удалось снять блокировку брандмауэра.');
   }
 
   /** Whether rules of the group exist (they survive a crash of the app, so this is asked at startup). */
   async isActive(): Promise<boolean> {
-    const result = await this.run(QUERY_SCRIPT);
+    const result = await this.run(this.script(QUERY_SCRIPT));
     return result.code === 0 && result.output.includes('present');
   }
 }

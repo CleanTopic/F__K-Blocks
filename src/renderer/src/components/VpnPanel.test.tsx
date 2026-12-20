@@ -5,6 +5,7 @@ import { defaultVpnSettings } from '../../../shared/vpn';
 import { useVpn } from '../hooks/useVpn';
 import { strings } from '../strings';
 import { VpnPanel } from './VpnPanel';
+import { assignRoute } from './AppRoutes';
 
 vi.mock('../hooks/useVpn', () => ({ useVpn: vi.fn() }));
 
@@ -49,10 +50,38 @@ describe('VpnPanel', () => {
     expect(html.match(/aria-label="Обновить подписку Example"/g)).toHaveLength(2);
   });
 
-  it('keeps Cisco separate from the built-in VPN and Sandbox', () => {
-    expect(render(false)).toContain(t.ciscoMissing);
-    expect(render(false, false, false, { ciscoInstalled: true })).not.toContain(t.ciscoMissing);
-    expect(render(true)).not.toContain(t.ciscoOpen);
+  it('exposes Cisco status and controls on both Windows screens', () => {
+    expect(render(false)).toContain('Проверить Cisco');
+    for (const sandbox of [true, false]) {
+      const html = render(sandbox, false, false, { ciscoInstalled: true });
+      expect(html).toContain(t.ciscoOpen);
+      expect(html).toContain('Подключить Cisco');
+      expect(html).toContain('Сервер Cisco');
+      expect(render(sandbox, false, false, { supported: false })).not.toContain(t.ciscoTitle);
+    }
+  });
+
+  it('shows one scanner with saved routes and disables VLESS until a profile is selected', () => {
+    const html = render(true, false, false, { appRoutes: [{ path: 'C:\\Apps\\Test.exe', route: 'direct' }] });
+    expect(html.match(/type="search"/g)).toHaveLength(1);
+    expect(html).toContain('Маршрут для Test.exe');
+    expect(html).toContain('value="direct" selected=""');
+    expect(html).toContain('value="vless" disabled=""');
+    expect(html).toContain('По умолчанию');
+    expect(html).toContain('value="cisco"');
+    expect(html).toContain('value="zapret"');
+    expect(html).not.toContain('Сохранить маршруты');
+  });
+
+  it('replaces one Windows path or resets it without mutating saved assignments', () => {
+    const saved = [
+      { path: 'C:/Apps/Test.exe', route: 'vless' as const },
+      { path: 'C:/Other.exe', route: 'zapret' as const },
+    ];
+    const updated = assignRoute(saved, 'c:/apps/test.exe', 'cisco');
+    expect(updated).toEqual([saved[1], { path: 'c:/apps/test.exe', route: 'cisco' }]);
+    expect(assignRoute(updated, saved[0].path, '')).toEqual([saved[1]]);
+    expect(saved[0].route).toBe('vless');
   });
 
   it('shows the inactive kill switch and app controls before connecting', () => {

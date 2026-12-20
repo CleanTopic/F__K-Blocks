@@ -174,6 +174,7 @@ let vpnState = {
   supported: true,
   engineInstalled: true,
   ciscoInstalled: true,
+  appRoutes: [],
   killSwitchActive: false,
   settings: {
     experimental: false,
@@ -195,7 +196,25 @@ const vpnEmit = (next) => {
 const vpnListKey = { bypass: 'bypassApps', blocked: 'blockedApps', selected: 'selectedApps' };
 const vpnOk = () => ({ ok: true, state: clone(vpnState) });
 const vpnSettings = (patch) => vpnEmit({ settings: { ...vpnState.settings, ...patch } });
+let ciscoConnected = false;
+const ciscoStatus = () => ({
+  installed: true,
+  connected: ciscoConnected,
+  addresses: ciscoConnected ? ['10.90.0.2'] : [],
+});
 const vpn = {
+  ciscoStatus: async () => ciscoStatus(),
+  ciscoAction: async (action, host) => {
+    calls.push('vpn:cisco:' + action + (host ? ':' + host : ''));
+    ciscoConnected = action === 'connect';
+    return { installed: true, connected: false, addresses: [] };
+  },
+  applyRoutes: async (appRoutes) => {
+    calls.push('vpn:routes:' + appRoutes.map((r) => r.route).join(','));
+    vpnEmit({ appRoutes });
+    vpnSettings({ selectedApps: appRoutes.filter((r) => r.route === 'vless').map((r) => r.path) });
+    return vpnOk();
+  },
   applySandbox: async (selectedApps) => {
     calls.push('vpn:applySandbox:' + selectedApps.length);
     vpnSettings({ selectedApps, routingMode: selectedApps.length ? 'selected' : 'all', killSwitch: true });
@@ -256,6 +275,7 @@ const vpn = {
     if (!path) return { ok: false, message: '' };
     const key = vpnListKey[list];
     vpnSettings({ [key]: [...vpnState.settings[key], path] });
+    if (list === 'selected') vpnEmit({ appRoutes: [...vpnState.appRoutes, { path, route: 'vless' }] });
     return vpnOk();
   },
   removeApp: async (list, path) => {

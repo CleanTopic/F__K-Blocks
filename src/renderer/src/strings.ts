@@ -291,9 +291,9 @@ export const strings = {
     ciscoTitle: 'Cisco Secure Client / AnyConnect',
     ciscoOpen: 'Открыть Cisco',
     ciscoHint:
-      'Подключение и выбор сервера выполняются в окне Cisco. Sandbox и Kill switch приложения этим туннелем не управляют.',
+      'Сначала подключите Cisco и завершите вход в окне клиента. Нажмите «Проверить Cisco», чтобы обновить правила для адреса адаптера. Если адрес изменился, переподключите VLESS.',
     ciscoMissing: 'Для подключения установите Cisco Secure Client с модулем VPN.',
-    ciscoBusy: 'Сначала отключите встроенный VPN и снимите блокировку.',
+    ciscoBusy: 'Сначала отключите встроенный VPN. Защиту программ можно оставить включённой.',
     imported: (added: number, skipped: number) =>
       'Добавлено профилей — ' + added + (skipped ? '. Пропущено — ' + skipped : ''),
     refreshed: 'Подписка обновлена.',

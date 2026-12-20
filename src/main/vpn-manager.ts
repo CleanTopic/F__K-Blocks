@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs';
 import { win32 } from 'node:path';
 import type {
+  AppRule,
+  CiscoStatus,
   VpnAppList,
   VpnPhase,
   VpnProfileInfo,
@@ -24,6 +26,8 @@ import { TUN_ADDRESS } from '../vpn/singbox-config';
 import type { StoredProfile, ImportResult } from './vpn-store';
 
 export interface VpnRules {
+  ciscoApps?: readonly string[];
+  ciscoAdapter?: string;
   bypassApps: readonly string[];
   blockedApps: readonly string[];
   routingMode: VpnRoutingMode;
@@ -95,6 +99,8 @@ export interface VpnManagerDeps {
   backends: Record<VpnProfileKind, VpnBackend>;
   firewall?: VpnFirewallLike;
   killSwitch?: VpnKillSwitchLike;
+  ciscoGuard?: VpnKillSwitchLike;
+  ciscoStatus?(): Promise<CiscoStatus>;
   timing?: VpnTiming;
   /** Shows the file dialog for a program; null when the user cancelled. */
   pickProgram(): Promise<string | null>;
@@ -133,7 +139,7 @@ const tunnelAddresses = (profile: StoredProfile): readonly string[] =>
 const rulesFor = (profile: StoredProfile, settings: VpnSettings): VpnRules =>
   profile.kind === 'vless'
     ? {
-        bypassApps: settings.bypassApps,
+        bypassApps: sandboxPrograms([...settings.bypassApps, ...(settings.zapretApps ?? [])]),
         blockedApps: settings.blockedApps,
         routingMode: settings.routingMode,
         selectedApps: sandboxPrograms(settings.selectedApps),
@@ -144,7 +150,110 @@ const rulesFor = (profile: StoredProfile, settings: VpnSettings): VpnRules =>
  * State machine of the experimental VPN. Commands are serialised and every failure is mapped to a short Russian
  * message. Sandbox rules survive connection failures and disconnects until explicitly removed.
  */
+function appRules(settings: VpnSettings): AppRule[] {
+  const result = new Map<string, AppRule>();
+  const add = (paths: string[] | undefined, route: AppRule['route']) => {
+    for (const path of paths ?? []) result.set(appKey(path), { path, route });
+  };
+  add(settings.bypassApps, 'direct');
+  add(settings.zapretApps, 'zapret');
+  if (settings.routingMode === 'selected') add(settings.selectedApps, 'vless');
+  add(settings.ciscoApps, 'cisco');
+  return [...result.values()];
+}
+
 export class VpnManager {
+  private ciscoKey = '';
+  private boundAdapter?: string;
+  private tunnelGuard?: { paths: string[]; status: CiscoStatus };
+  private async removeTunAllowance() {
+    const saved = this.tunnelGuard;
+    if (saved) await this.guardCisco(saved.paths, saved.status, false);
+  }
+
+  private async guardCisco(paths: string[], status: CiscoStatus, tun: boolean) {
+    const guard = this.deps.ciscoGuard;
+    if (!guard) throw new Error('Для Cisco нужен брандмауэр Windows.');
+    const addresses = status.connected && status.adapter ? [...status.addresses, ...(tun ? TUN_ADDRESS : [])] : [];
+    const key = JSON.stringify([paths, addresses]);
+    if (key === this.ciscoKey) return;
+    if (paths.length) await guard.apply(sandboxPrograms(paths), addresses);
+    else await guard.clear();
+    this.tunnelGuard = tun && status.connected ? { paths, status } : undefined;
+    this.ciscoKey = key;
+  }
+
+  refreshCisco(status: CiscoStatus): Promise<void> {
+    return this.serial(async () => {
+      if (this.closed) return;
+      const paths = (await this.deps.readSettings()).ciscoApps;
+      if (!paths?.length) return;
+      const tun = this.session?.profile.kind === 'vless';
+      await this.guardCisco(paths, status, tun && this.boundAdapter === status.adapter);
+      if (tun && this.phase === 'on' && status.connected && this.boundAdapter !== status.adapter)
+        this.beginReconnect('Изменился адаптер Cisco. Обновляем маршруты…');
+    });
+  }
+
+  applyRoutes(raw: unknown, accepts: (file: unknown) => boolean): Promise<VpnResult> {
+    return this.serial(async () => {
+      if (!this.deps.supported || this.closed || !(CAN_CHANGE.includes(this.phase) || this.phase === 'on'))
+        return fail('Дождитесь завершения подключения VPN.');
+      if (!Array.isArray(raw) || raw.length > MAX_VPN_APPS) return fail('Можно выбрать до 100 программ.');
+      const current = await this.deps.readSettings();
+      const saved = appRules(current);
+      const known = new Set(saved.map((r) => appKey(r.path)));
+      const keys = new Set<string>();
+      const groups: Record<AppRule['route'], string[]> = { direct: [], cisco: [], vless: [], zapret: [] };
+      for (const rule of raw) {
+        const checked = normalizeAppPath(rule?.path);
+        if (!checked.ok || typeof rule.route !== 'string' || !Object.hasOwn(groups, rule.route))
+          return fail('Некорректное правило маршрутизации.');
+        const key = appKey(checked.path);
+        if (keys.has(key) || (!known.has(key) && !accepts(checked.path)))
+          return fail('Обновите список установленных программ.');
+        if (current.blockedApps.some((p) => appKey(p) === key))
+          return fail('Сначала снимите блокировку программы в VPN.');
+        keys.add(key);
+        groups[rule.route as AppRule['route']].push(checked.path);
+      }
+      const profile = current.activeProfileId ? await this.deps.profiles.get(current.activeProfileId) : null;
+      const owners = new Set<string>();
+      for (const path of keys) {
+        for (const candidate of sandboxPrograms([path])) {
+          if (owners.has(appKey(candidate)))
+            return fail('Для приложения и его сетевого процесса оставьте одно назначение.');
+          owners.add(appKey(candidate));
+        }
+      }
+      if (groups.vless.length && profile?.kind !== 'vless') return fail('Выберите профиль VLESS в разделе VPN.');
+      if (this.session?.profile.kind === 'awg') return fail('Сначала отключите AmneziaWG.');
+      const next: VpnSettings = {
+        ...current,
+        selectedApps: groups.vless,
+        routingMode: groups.vless.length ? 'selected' : 'all',
+        killSwitch: groups.vless.length ? true : current.killSwitch,
+        bypassApps: groups.direct,
+        zapretApps: groups.zapret,
+        ciscoApps: groups.cisco,
+      };
+      const hasCisco = !!(current.ciscoApps?.length || groups.cisco.length);
+      const status = hasCisco ? await this.deps.ciscoStatus?.() : undefined;
+      if (hasCisco && !status) return fail('Не удалось проверить Cisco.');
+      if (status) {
+        try {
+          await this.guardCisco(groups.cisco, status, false);
+        } catch (error) {
+          return fail(error instanceof Error ? error.message : 'Ошибка брандмауэра Cisco.');
+        }
+      }
+      const result = await this.editApps(() => next, this.phase === 'on');
+      if (status && !result.ok)
+        await this.guardCisco(current.ciscoApps ?? [], status, !!this.session && this.boundAdapter === status.adapter);
+
+      return result;
+    });
+  }
   private phase: VpnPhase = 'off';
   private detail = '';
   private abort: AbortController | null = null;
@@ -189,6 +298,7 @@ export class VpnManager {
     const backend = active ? this.deps.backends[active.kind] : this.deps.backends.vless;
     const kind = this.activeKind ?? active?.kind ?? 'vless';
     return {
+      appRoutes: appRules(settings),
       phase: this.phase,
       detail: this.detail,
       supported: this.deps.supported,
@@ -238,8 +348,7 @@ export class VpnManager {
 
   openCisco(): Promise<VpnResult> {
     return this.serial(async () => {
-      if (this.killSwitchHeld || !['off', 'error'].includes(this.phase))
-        return fail('Сначала отключите встроенный VPN и снимите блокировку.');
+      if (!CAN_CHANGE.includes(this.phase)) return fail('Сначала отключите встроенный VPN.');
       if (!this.deps.supported || !(await this.deps.cisco?.open()))
         return fail('Не удалось открыть Cisco Secure Client или AnyConnect. Проверьте установку клиента.');
       return this.result();
@@ -370,6 +479,9 @@ export class VpnManager {
   private async editApps(change: (settings: VpnSettings) => VpnSettings, reconnect = false): Promise<VpnResult> {
     const current = await this.deps.readSettings();
     const next = change(current);
+    const reserved = new Set([...(next.ciscoApps ?? []), ...(next.zapretApps ?? [])].map(appKey));
+    if ([...next.selectedApps, ...next.bypassApps, ...next.blockedApps].some((p) => reserved.has(appKey(p))))
+      return fail('Сначала измените назначение программы в маршрутах Sandbox.');
     if (next.selectedApps.length > MAX_VPN_APPS) return fail('Можно выбрать до ' + MAX_VPN_APPS + ' программ.');
     const live = reconnect ? this.session : null;
     const signal = this.abort?.signal;
@@ -470,6 +582,8 @@ export class VpnManager {
     if (settings.routingMode === 'selected' && !settings.selectedApps.length)
       return fail('Добавьте программы, которые должны работать через VPN.');
     const backend = this.deps.backends[profile.kind];
+    if (profile.kind === 'awg' && settings.ciscoApps?.length)
+      return fail('Сначала снимите назначения Cisco в Sandbox.');
     if (!(await backend.isInstalled())) return fail('Движок VPN не установлен.');
 
     // Rules of an earlier run stay in force while we try again: a failed retry leaves the programs blocked.
@@ -497,6 +611,7 @@ export class VpnManager {
       const message = error instanceof Error ? error.message : 'Не удалось подключиться.';
       this.lastLogLines = backend.getLog().slice(-50);
       await backend.stop().catch(() => undefined);
+      await this.removeTunAllowance().catch(() => undefined);
       await this.deps.firewall?.clear().catch(() => undefined);
       this.activeKind = null;
       this.abort = null;
@@ -522,7 +637,16 @@ export class VpnManager {
     settings: VpnSettings,
     signal: AbortSignal,
   ): Promise<void> {
-    await backend.start(profile, rulesFor(profile, settings), signal);
+    const rules = rulesFor(profile, settings);
+    this.boundAdapter = undefined;
+    if (profile.kind === 'vless' && settings.ciscoApps?.length) {
+      const status = await this.deps.ciscoStatus?.();
+      if (!status) throw new Error('Не удалось проверить Cisco.');
+      rules.ciscoApps = sandboxPrograms(settings.ciscoApps);
+      this.boundAdapter = rules.ciscoAdapter = status.connected ? status.adapter : undefined;
+      await this.guardCisco(settings.ciscoApps, status, true);
+    }
+    await backend.start(profile, rules, signal);
     if (signal.aborted) throw new Error('Подключение отменено.');
     this.offExit?.();
     this.offExit = backend.onExit(() => void this.onBackendExit(backend, profile.kind));
@@ -631,6 +755,7 @@ export class VpnManager {
     await this.emit('stopping', 'Отключаем…');
     this.offExit?.();
     this.offExit = null;
+    await this.removeTunAllowance().catch(() => undefined);
     if (kind) {
       this.lastLogLines = this.deps.backends[kind].getLog().slice(-50);
       await this.deps.backends[kind].stop().catch(() => undefined);
@@ -655,6 +780,7 @@ export class VpnManager {
     this.stopTimers();
     await this.serial(async () => {
       this.offExit?.();
+      await this.removeTunAllowance().catch(() => undefined);
       for (const backend of Object.values(this.deps.backends)) {
         await backend.stop().catch(() => undefined);
         await backend.cleanup().catch(() => undefined);

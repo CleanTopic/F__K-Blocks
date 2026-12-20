@@ -29,6 +29,9 @@ it.runIf(process.platform === 'win32')(
           const tcp = 'tcp' + family + ' ' + hex + ' ' + client.localPort + ' ' + hex + ' ' + remote.port;
           expect(await owner.lookup(tcp)).toBe(true);
           expect(await unrelated.lookup(tcp)).toBe(false);
+          expect(await owner.lookup(tcp, true)).toBe(false);
+          expect(await unrelated.lookup(tcp, true)).toBe(true);
+          expect(await unrelated.lookup(tcp.replace(/\d+$/, '1'), true)).toBe(false);
           expect(await owner.lookup(tcp + '\n')).toBe(false);
           expect(await owner.lookup(tcp.replace(/\d+$/, '1'))).toBe(false);
           expect(await owner.lookup('udp' + family + ' ' + hex + ' ' + udp.address().port + ' ' + hex + ' 443')).toBe(

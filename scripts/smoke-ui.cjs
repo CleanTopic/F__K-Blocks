@@ -198,6 +198,12 @@ const flow = `(async () => {
   button('Открыть Cisco').click();
   await sleep(0);
   await waitFor(()=>!button('Открыть Cisco').disabled);
+  fill(document.querySelector('[aria-label="Сервер Cisco"]'), 'vpn.example.org');
+  await waitFor(()=>!button('Подключить Cisco').disabled);
+  button('Подключить Cisco').click();
+  out.ciscoPolled = await waitFor(()=>!!button('Отключить Cisco') && text().includes('10.90.0.2'));
+  button('Отключить Cisco').click();
+  out.ciscoDisconnected = await waitFor(()=>!!button('Подключить Cisco'));
   fill(document.getElementById('vpn-import-text'),'https://example.org/sub/mock');
   await waitFor(()=>!button('Импортировать').disabled);
   button('Импортировать').click();
@@ -223,9 +229,9 @@ const flow = `(async () => {
   fill(document.querySelector('.installed-search input'),'');
   button('Свернуть список').click();
   const addButtons = () => [...document.querySelectorAll('button')].filter((b) => b.innerText.trim() === 'Добавить программу');
-  addButtons()[1].click();
+  addButtons()[0].click();
   out.vpnBypassAdded = await waitFor(() => text().includes('Game.exe') && text().includes('Games'));
-  addButtons()[2].click();
+  addButtons()[1].click();
   out.vpnBlockedAdded = await waitFor(() => text().includes('Tracker.exe'));
   out.vpnRemoveLabelled = !!button('Убрать программу Tracker.exe из списка');
   button('VPN').click();
@@ -243,25 +249,32 @@ const flow = `(async () => {
   const killSwitchSwitch = () => document.querySelector('[role=switch][aria-label="Kill switch для выбранных программ"]');
   out.vpnModeAllDefault = button('Весь трафик')?.getAttribute('aria-pressed') === 'true' && killSwitchSwitch()?.disabled === true && text().includes('Мимо VPN');
   button('Только выбранные программы').click();
-  out.vpnModeSelected = await waitFor(() => button('Только выбранные программы')?.getAttribute('aria-pressed') === 'true' && text().includes('Программы через VPN'));
+  out.vpnModeSelected = await waitFor(() => button('Только выбранные программы')?.getAttribute('aria-pressed') === 'true' && text().includes('Маршруты приложений'));
   out.vpnBypassHidden = !text().includes('Мимо VPN');
   out.vpnKillSwitchDefaultOn = killSwitchSwitch()?.getAttribute('aria-checked') === 'true';
-  addButtons()[0].click();
+  button('Добавить .exe сразу в VLESS').click();
   out.vpnSelectedAdded = await waitFor(() => text().includes('Chat.exe'));
   button('Подключить VPN').click();
   out.vpnKillSwitchActive = await waitFor(() => text().includes('Kill switch включён: выбранные программы не выйдут'));
   const tile = name=>[...document.querySelectorAll('.installed-tile')].find(t=>t.innerText.includes(name));
   await waitFor(()=>!!tile('Demo 79') && !tile('Demo 79').disabled);
-  tile('Chat.exe').click();
-  out.sandboxUnprotectWarning=await waitFor(()=>text().includes('Защита Sandbox будет снята'));
+  const route = name => tile(name)?.querySelector('select');
+  const assign = (name, value) => {
+    const select = route(name);
+    select.value = value;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  assign('Chat.exe','');
+  out.sandboxUnprotectWarning=await waitFor(()=>text().includes('последнее назначение VLESS'));
   button('Отменить изменения').click();
-  out.sandboxCancelled=await waitFor(()=>tile('Chat.exe')?.getAttribute('aria-pressed')==='true' && !button('Применить и переподключить'));
-  tile('Demo 79').click();
-  await waitFor(()=>!!button('Применить и переподключить'));
-  tile('Demo 78').click();
-  out.sandboxPending=await waitFor(()=>document.querySelectorAll('.installed-tile[aria-pressed=true]').length===3);
-  button('Применить и переподключить').click();
-  out.sandboxApplied=await waitFor(()=>!button('Применить и переподключить') && document.querySelectorAll('.installed-tile[aria-pressed=true]').length===3);
+  out.sandboxCancelled=await waitFor(()=>route('Chat.exe')?.value==='vless' && !button('Сохранить маршруты'));
+  assign('Demo 79','vless');
+  assign('Demo 78','cisco');
+  assign('Demo 77','zapret');
+  assign('Demo 76','direct');
+  out.sandboxPending=await waitFor(()=>document.querySelectorAll('.installed-tile[data-assigned=true]').length===5);
+  button('Сохранить маршруты').click();
+  out.sandboxApplied=await waitFor(()=>!button('Сохранить маршруты') && route('Demo 78')?.value==='cisco' && route('Demo 77')?.value==='zapret' && route('Demo 76')?.value==='direct');
   button('VPN').click();
   await waitFor(() => !!document.getElementById('vpn-status-title'));
   window.smokeProbe.vpnBlocked();
@@ -338,6 +351,8 @@ app
       'vpn:importProfile', // rejected
       'vpn:importProfile',
       'vpn:openCisco',
+      'vpn:cisco:connect:vpn.example.org',
+      'vpn:cisco:disconnect',
       'vpn:importProfile',
       'vpn:selectProfile',
       'vpn:refreshSubscription:de',
@@ -348,7 +363,8 @@ app
       'vpn:setRoutingMode:selected',
       'vpn:addApp:selected',
       'vpn:connect',
-      'vpn:applySandbox:3',
+      'vpn:routes:vless,vless,cisco,zapret,direct',
+      'getSettings',
       'vpn:disconnect', // "Очистить sandbox и снять блокировку"
       'vpn:setKillSwitch:false',
     ];

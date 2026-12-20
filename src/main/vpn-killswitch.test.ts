@@ -14,6 +14,20 @@ import {
 const TUN = ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'];
 
 describe('kill switch plan', () => {
+  it('keeps Cisco rules separate and covers private destinations', async () => {
+    const run = vi.fn<ScriptRunner>(async () => ({ code: 0, output: '' }));
+    const guard = new VpnKillSwitch(run, 'FKB-Cisco-Only');
+    await guard.apply(['C:\\work.exe'], ['10.0.0.2']);
+    await guard.clear();
+    for (const [script] of run.mock.calls) {
+      expect(script).toContain('FKB-Cisco-Only');
+      expect(script).not.toContain(KILLSWITCH_GROUP);
+    }
+    expect(run.mock.calls[0][1]).toMatchObject({
+      group: 'FKB-Cisco-Only',
+      remote4: ['0.0.0.0-126.255.255.255', '128.0.0.0-255.255.255.255'],
+    });
+  });
   it('blocks every source address except the tunnel and every target outside the local networks', () => {
     const plan = buildKillSwitchPlan(['C:\\Apps\\Chat.exe'], TUN);
     expect(plan.group).toBe(KILLSWITCH_GROUP);

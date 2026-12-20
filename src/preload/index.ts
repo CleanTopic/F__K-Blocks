@@ -27,6 +27,9 @@ const Channel = {
 } as const;
 
 const VpnChannel = {
+  ciscoStatus: 'vpn:cisco-status',
+  ciscoAction: 'vpn:cisco-action',
+  applyRoutes: 'vpn:apply-routes',
   openCisco: 'vpn:open-cisco',
   refreshSubscription: 'vpn:refresh-subscription',
   getState: 'vpn:get-state',
@@ -50,6 +53,9 @@ const VpnChannel = {
 } as const;
 
 const vpn: VpnApi = {
+  ciscoStatus: () => ipcRenderer.invoke(VpnChannel.ciscoStatus),
+  ciscoAction: (action, host) => ipcRenderer.invoke(VpnChannel.ciscoAction, action, host),
+  applyRoutes: (rules) => ipcRenderer.invoke(VpnChannel.applyRoutes, rules),
   openCisco: () => ipcRenderer.invoke(VpnChannel.openCisco),
   refreshSubscription: (id) => ipcRenderer.invoke(VpnChannel.refreshSubscription, String(id)),
   getState: () => ipcRenderer.invoke(VpnChannel.getState),

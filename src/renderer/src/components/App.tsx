@@ -304,7 +304,7 @@ export function App() {
                 )}
               </>
             ) : view === 'vpn' || view === 'sandbox' ? (
-              <VpnPanel sandbox={view === 'sandbox'} />
+              <VpnPanel sandbox={view === 'sandbox'} onRoutesSaved={settingsHandle.reload} />
             ) : settingsHandle.loading ? (
               <p className="loading-note" role="status">
                 {strings.services.loading}

@@ -46,6 +46,7 @@ const AUTO_ADVICE =
 
 export interface AppScope {
   files: readonly string[];
+  exclude?: boolean;
   onMatch(): void;
   onStrategy?(number: number): void;
 }
@@ -260,18 +261,23 @@ export class ZapretOrchestrator {
         detail: 'Проверяем готовность встроенного комплекта.',
       });
       const plan = await this.deps.loadPlan();
-      if (plan.zapretApps?.length) {
+      const exclude = !plan.zapretApps?.length;
+      const files = exclude ? plan.zapretExcludedApps : plan.zapretApps;
+      if (files?.length) {
+        if (exclude && !plan.checked.length) throw new Error(NO_SERVICES_MESSAGE);
         // A probe from Electron cannot prove that a different process works. Let its live connections train Lua.
-        const strategy = 'Автоподбор для приложений';
+        const strategy = exclude ? 'Автоподбор для сервисов с исключениями' : 'Автоподбор для приложений';
         let matches = 0;
         let lastStrategy: string | undefined;
         const detail = () =>
           matches
-            ? `Соединений выбранных программ: ${matches}. ` +
+            ? `Обработано соединений: ${matches}. ` +
               (lastStrategy
                 ? `Последняя успешная стратегия TLS: ${lastStrategy}.`
                 : 'Стратегии подбираются по доменам.')
-            : 'Откройте выбранную программу и создайте новое соединение. Ожидаем трафик.';
+            : exclude
+              ? 'Ожидаем трафик выбранных сервисов. Исключения программ активны.'
+              : 'Откройте выбранную программу и создайте новое соединение. Ожидаем трафик.';
         const refresh = () => {
           if (this.state.phase === 'on' && this.state.strategy === strategy)
             this.publish({ ...this.state, detail: detail() });
@@ -284,7 +290,8 @@ export class ZapretOrchestrator {
           detail: 'Проверяем доступ к сетевым подключениям Windows.',
         });
         await this.deps.engine.start('app-auto', controller.signal, undefined, {
-          files: plan.zapretApps,
+          files,
+          exclude,
           onMatch: () => {
             matches++;
             refresh();

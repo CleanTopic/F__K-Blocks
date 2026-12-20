@@ -451,7 +451,7 @@ it('waits for the application guard and resolves only traffic from the current e
   };
   const flowOwner = vi.fn(async () => owner);
   const { engine, children, spawn } = harness(await fixture(), { flowOwner, readyPattern: /windivert initialized/i });
-  const scope = { files: ['C:\\Apps\\Demo.exe'], onMatch: vi.fn(), onStrategy: vi.fn() };
+  const scope = { files: ['C:\\Apps\\Demo.exe'], exclude: true, onMatch: vi.fn(), onStrategy: vi.fn() };
   const controller = new AbortController();
   const started = engine.start('app-auto', controller.signal, undefined, scope);
   await vi.waitFor(() => expect(children).toHaveLength(1));
@@ -467,7 +467,7 @@ it('waits for the application guard and resolves only traffic from the current e
   const tuple = 'tcp4 7f000001 51122 7f000001 443';
   child.stdout.write('FKB_FLOW ' + tuple + '\n');
   await vi.waitFor(() => expect(scope.onMatch).toHaveBeenCalledOnce());
-  expect(owner.lookup).toHaveBeenCalledWith(tuple);
+  expect(owner.lookup).toHaveBeenCalledWith(tuple, scope.exclude);
   expect(child.stdin.read().toString()).toBe('1\n');
   child.stdout.write('FKB_FLOW ' + tuple + '\nFKB_OK private.example 4\n');
   await vi.waitFor(() => expect(child.stdin.readableLength).toBe(2));

@@ -17,6 +17,36 @@ type Rule = Record<string, unknown>;
 const route = (config: Record<string, unknown>) => (config.route as { rules: Rule[] }).rules;
 
 describe('buildSingBoxConfig', () => {
+  it('binds Cisco apps before private destinations and bypass, while preserving the block list', () => {
+    const app = 'C:\\Work (IT)\\Chat.exe';
+    const config = buildSingBoxConfig(reality, {
+      blockedApps: ['C:\\Tools\\Spy.exe'],
+      bypassApps: [app],
+      ciscoApps: [app],
+      ciscoAdapter: 'Ethernet 4',
+    });
+    expect(config.outbounds).toContainEqual({ type: 'direct', tag: 'cisco', bind_interface: 'Ethernet 4' });
+    const rules = route(config);
+    expect(rules[0].action).toBe('reject');
+    expect(rules[1]).toMatchObject({ action: 'route', outbound: 'cisco' });
+    const [pattern] = rules[1].process_path_regex as string[];
+    const matcher = new RegExp(pattern.slice(4), 'i');
+    expect(matcher.test(app.toLowerCase())).toBe(true);
+    expect(matcher.test(app + '.exe')).toBe(false);
+  });
+
+  it.each(['selected', 'all'] as const)('rejects Cisco traffic without an adapter in %s mode', (routingMode) => {
+    const config = buildSingBoxConfig(reality, {
+      blockedApps: [],
+      bypassApps: [],
+      routingMode,
+      ciscoApps: ['C:\\Work\\Chat.exe'],
+    });
+    expect(config.route).toMatchObject({ find_process: true });
+    expect(route(config)[0]).toMatchObject({ action: 'reject', process_path_regex: [expect.any(String)] });
+    expect(config.outbounds).toHaveLength(2);
+  });
+
   it('builds a Reality + Vision outbound and a TUN inbound', () => {
     const config = buildSingBoxConfig(reality, { bypassApps: [], blockedApps: [] }) as Record<string, unknown>;
     const outbound = (config.outbounds as Rule[])[0];

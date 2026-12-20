@@ -96,6 +96,8 @@ export function parseVpnSettings(raw: unknown, knownProfileIds?: ReadonlySet<str
   if (typeof raw.killSwitch === 'boolean') result.killSwitch = raw.killSwitch;
   result.blockedApps = parseAppList(raw.blockedApps);
   const notBlocked = (path: string) => !result.blockedApps.some((item) => appKey(item) === appKey(path));
+  const cisco = parseAppList(raw.ciscoApps).filter(notBlocked);
+  if (cisco.length) result.ciscoApps = cisco;
   result.bypassApps = parseAppList(raw.bypassApps).filter(notBlocked);
   result.selectedApps = parseAppList(raw.selectedApps).filter(notBlocked);
   if (typeof raw.activeProfileId === 'string' && /^vpn-[a-z0-9]{6,32}$/.test(raw.activeProfileId))

@@ -102,11 +102,12 @@ interface ProgramPickerProps {
   apps: readonly string[];
   busy: boolean;
   titleId: string;
-  onToggle: (path: string, selected: boolean) => void;
+  onToggle?: (path: string, selected: boolean) => void;
+  routeControl?: (path: string, name: string) => React.ReactNode;
   children: (loading: boolean) => React.ReactNode;
 }
 
-export function ProgramPicker({ apps, busy, titleId, onToggle, children }: ProgramPickerProps) {
+export function ProgramPicker({ apps, busy, titleId, onToggle, routeControl, children }: ProgramPickerProps) {
   const grid = useRef<HTMLDivElement>(null);
   const [installed, setInstalled] = useState<InstalledApp[]>([]);
   const [query, setQuery] = useState('');
@@ -167,7 +168,7 @@ export function ProgramPicker({ apps, busy, titleId, onToggle, children }: Progr
       },
       { rootMargin: '150px' },
     );
-    grid.current.querySelectorAll('button[data-icon-missing]').forEach((tile) => observer.observe(tile));
+    grid.current.querySelectorAll('[data-icon-missing]').forEach((tile) => observer.observe(tile));
     return () => {
       current = false;
       cancelAnimationFrame(frame);
@@ -233,22 +234,40 @@ export function ProgramPicker({ apps, busy, titleId, onToggle, children }: Progr
           aria-labelledby={titleId}
           aria-describedby="program-protection"
         >
-          {tiles.map(({ name, path, icon, selected }) => (
-            <button
-              type="button"
-              key={appKey(path)}
-              className="installed-tile"
-              aria-pressed={selected}
-              disabled={busy || (loading && !selected)}
-              data-icon-missing={!icon || undefined}
-              title={path}
-              onClick={() => onToggle(path, selected)}
-            >
-              {icon ? <img src={icon} width={32} height={32} alt="" /> : <AppWindow size={32} aria-hidden="true" />}
-              <span className="installed-name">{name}</span>
-              {selected && <Check className="installed-check" size={16} aria-hidden="true" />}
-            </button>
-          ))}
+          {tiles.map(({ name, path, icon, selected }) => {
+            const content = (
+              <>
+                {icon ? <img src={icon} width={32} height={32} alt="" /> : <AppWindow size={32} aria-hidden="true" />}
+                <span className="installed-name">{name}</span>
+                {selected && <Check className="installed-check" size={16} aria-hidden="true" />}
+              </>
+            );
+            return routeControl ? (
+              <label
+                key={appKey(path)}
+                className="installed-tile"
+                data-assigned={selected}
+                title={path}
+                data-icon-missing={!icon || undefined}
+              >
+                {content}
+                {routeControl(path, name)}
+              </label>
+            ) : (
+              <button
+                type="button"
+                key={appKey(path)}
+                className="installed-tile"
+                aria-pressed={selected}
+                disabled={busy || (loading && !selected)}
+                data-icon-missing={!icon || undefined}
+                title={path}
+                onClick={() => onToggle?.(path, selected)}
+              >
+                {content}
+              </button>
+            );
+          })}
         </div>
       )}
       <p className="installed-note">

@@ -44,6 +44,18 @@
 .installed-tile:hover:not(:disabled) {
   background: var(--raised);
 }
+.installed-tile select {
+  width: 100%;
+  min-width: 0;
+  padding: var(--s-1);
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.installed-tile[data-assigned='true'],
 .installed-tile[aria-pressed='true'] {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, var(--surface));

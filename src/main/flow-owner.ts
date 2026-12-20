@@ -32,7 +32,7 @@ public static class FlowOwner {
     }
     return same || (wildcard && zero);
   }
-  static bool Match(string[] parts) {
+  static string Match(string[] parts) {
     bool tcp = parts[0].StartsWith("tcp"), ipv6 = parts[0].EndsWith("6");
     int family = ipv6 ? 23 : 2;
     int local = int.Parse(parts[2]), remote = int.Parse(parts[4]);
@@ -42,7 +42,7 @@ public static class FlowOwner {
       int status = tcp ? GetExtendedTcpTable(rows, ref size, false, family, 5, 0)
                        : GetExtendedUdpTable(rows, ref size, false, family, 1, 0);
       if (status == 0) break;
-      if (status != 122 || attempt >= 2 || size > 16777216) return false;
+      if (status != 122 || attempt >= 2 || size > 16777216) return "?";
       rows = new byte[size + 4096];
     }
     // MIB_TCP[6]ROW_OWNER_PID and MIB_UDP[6]ROW_OWNER_PID. Ports are network-order.
@@ -54,17 +54,18 @@ public static class FlowOwner {
       if (!Address(row + (tcp && !ipv6 ? 4 : 0), parts[1], !tcp)) continue;
       if (tcp && (Port(row + (ipv6 ? 44 : 16)) != remote || !Address(row + (ipv6 ? 24 : 12), parts[3], false))) continue;
       // UDP only exposes the local endpoint. Never guess on a shared binding.
-      if (pid != 0) return false;
+      if (pid != 0) return "?";
       pid = BitConverter.ToInt32(rows, row+stride-4);
-      if (pid <= 0) return false;
+      if (pid <= 0) return "?";
     }
-    if (pid == 0) return false;
+    if (pid == 0) return "?";
     IntPtr handle = OpenProcess(0x1000, false, pid);
-    if (handle == IntPtr.Zero) return false;
+    if (handle == IntPtr.Zero) return "?";
     try {
       int size = 1024;
       var file = new StringBuilder(size);
-      return QueryFullProcessImageName(handle, 0, file, ref size) && files.Contains(file.ToString());
+      if (!QueryFullProcessImageName(handle, 0, file, ref size)) return "?";
+      return files.Contains(file.ToString()) ? "1" : "0";
     } finally { CloseHandle(handle); }
   }
   public static void Run() {
@@ -73,8 +74,8 @@ public static class FlowOwner {
       files.Add(Encoding.UTF8.GetString(Convert.FromBase64String(line)));
     Console.WriteLine("ready");
     while ((line = Console.ReadLine()) != null) {
-      try { Console.WriteLine(Match(line.Split(' ')) ? "1" : "0"); }
-      catch { Console.WriteLine("0"); }
+      try { Console.WriteLine(Match(line.Split(' '))); }
+      catch { Console.WriteLine("?"); }
     }
   }
 }
@@ -141,9 +142,9 @@ export async function createFlowOwner(files: readonly string[], signal: AbortSig
     get closed() {
       return closed;
     },
-    async lookup(flow: string): Promise<boolean> {
+    async lookup(flow: string, exclude = false): Promise<boolean> {
       if (closed || pending.length >= 64 || flow.length > 90 || !validFlow(flow)) return false;
-      return (await request(flow, 300)) === '1';
+      return (await request(flow, 300)) === (exclude ? '0' : '1');
     },
   };
 }

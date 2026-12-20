@@ -18,6 +18,7 @@ export interface CheckedService {
 /** Everything one strategy-selection run derives from the user settings. */
 export interface ServicePlan {
   zapretApps?: readonly string[];
+  zapretExcludedApps?: readonly string[];
   /** Enabled services that must all be available for a strategy to be accepted. */
   checked: CheckedService[];
   /** Probe targets: control targets, enabled built-ins and enabled custom services. */

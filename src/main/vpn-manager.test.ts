@@ -129,7 +129,19 @@ function harness(
     remove: async (id: string) => id in stored,
   };
   const cisco = { installed: async () => !!overrides.cisco, open: vi.fn(async () => !!overrides.cisco) };
+  const ciscoGuard = {
+    ...killSwitch,
+    apply: vi.fn(async (_paths: readonly string[], _addresses: readonly string[]) => {}),
+    clear: vi.fn(async () => {}),
+  };
   const manager = new VpnManager({
+    ciscoGuard,
+    ciscoStatus: async () => ({
+      installed: true,
+      connected: !!overrides.cisco,
+      adapter: overrides.cisco ? 'Cisco 1' : undefined,
+      addresses: overrides.cisco ? ['10.1.2.3'] : [],
+    }),
     cisco,
     supported: overrides.supported ?? true,
     readSettings: async () => structuredClone(settings),
@@ -147,6 +159,7 @@ function harness(
   });
   return {
     manager,
+    ciscoGuard,
     cisco,
     profiles,
     vless,
@@ -160,6 +173,53 @@ function harness(
 }
 
 describe('VpnManager', () => {
+  it('saves one route per program, reconnects the TUN and closes Cisco on a drop', async () => {
+    const h = harness({ cisco: true });
+    await h.manager.connect();
+    const rules = ['cisco', 'vless', 'zapret', 'direct'].map((route) => ({ route, path: 'C:\\' + route + '.exe' }));
+    const result = await h.manager.applyRoutes(rules, () => true);
+    expect(result.ok && result.state.appRoutes).toEqual(expect.arrayContaining(rules));
+    expect(h.vless.calls[1].rules).toMatchObject({
+      ciscoApps: ['C:\\cisco.exe'],
+      ciscoAdapter: 'Cisco 1',
+      selectedApps: ['C:\\vless.exe'],
+      bypassApps: ['C:\\direct.exe', 'C:\\zapret.exe'],
+    });
+    expect(h.ciscoGuard.apply).toHaveBeenLastCalledWith(
+      ['C:\\cisco.exe'],
+      expect.arrayContaining(['10.1.2.3', '172.19.0.1/30']),
+    );
+    await h.manager.refreshCisco({ installed: true, connected: false, addresses: [] });
+    expect(h.ciscoGuard.apply).toHaveBeenLastCalledWith(['C:\\cisco.exe'], []);
+    expect((await h.manager.addApp('selected', 'C:\\cisco.exe')).ok).toBe(false);
+    await h.manager.applyRoutes([], () => false);
+    expect(h.ciscoGuard.clear).toHaveBeenCalled();
+    await h.manager.close();
+  });
+  it('blocks offline Cisco, persists the assignment and restores the guard on failure', async () => {
+    const h = harness();
+    const rule = { path: 'C:\\work.exe', route: 'cisco' };
+    expect((await h.manager.applyRoutes([rule], () => true)).ok).toBe(true);
+    expect(h.ciscoGuard.apply).toHaveBeenCalledWith([rule.path], []);
+    h.killSwitch.apply.mockRejectedValueOnce(new Error('firewall'));
+    expect((await h.manager.applyRoutes([{ ...rule, route: 'vless' }], () => false)).ok).toBe(false);
+    expect(h.settings().ciscoApps).toEqual([rule.path]);
+    expect(h.ciscoGuard.apply).toHaveBeenCalledTimes(2);
+  });
+  it('refuses unknown, duplicate, malformed and blocked route assignments', async () => {
+    const h = harness({ settings: { blockedApps: ['C:\\blocked.exe'] } });
+    const r = { path: 'C:\\test.exe', route: 'direct' };
+    expect((await h.manager.applyRoutes([r], () => false)).ok).toBe(false);
+    for (const input of [
+      [r, { ...r, path: 'c:\\Test.exe' }],
+      [{ ...r, route: 'constructor' }],
+      [null],
+      [{ ...r, path: 'C:\\blocked.exe' }],
+    ]) {
+      expect((await h.manager.applyRoutes(input, () => true)).ok).toBe(false);
+    }
+    expect(h.settings().bypassApps).toEqual([]);
+  });
   it('connects, applies the program rules and disconnects', async () => {
     const h = harness({ settings: { bypassApps: ['C:\\a.exe'], blockedApps: ['C:\\b.exe'] } });
     const result = await h.manager.connect();
@@ -267,8 +327,9 @@ describe('VpnManager', () => {
     expect((await harness().manager.openCisco()).ok).toBe(false);
     const blocked = harness({ cisco: true, killSwitchActive: true });
     await blocked.manager.initialize();
-    expect((await blocked.manager.openCisco()).ok).toBe(false);
-    expect(blocked.cisco.open).not.toHaveBeenCalled();
+    expect((await blocked.manager.openCisco()).ok).toBe(true);
+    expect(blocked.cisco.open).toHaveBeenCalled();
+    expect(blocked.killSwitch.clear).not.toHaveBeenCalled();
     await h.manager.connect();
     expect((await h.manager.openCisco()).ok).toBe(false);
     expect(h.cisco.open).toHaveBeenCalledTimes(1);
