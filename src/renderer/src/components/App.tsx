@@ -24,6 +24,7 @@ import { UpdateBanner } from './UpdateBanner';
 import { UpdateSplash } from './UpdateSplash';
 import { UpdatesSection } from './UpdatesSection';
 import { VpnPanel } from './VpnPanel';
+import { ZapretApps } from './ZapretApps';
 
 /** Shown until the real settings arrive: the built-in services, both checked. */
 const DEFAULT_SETTINGS = defaultSettings();
@@ -55,6 +56,12 @@ export function App() {
   const [resetError, setResetError] = useState<string | null>(null);
 
   const macPort = state.report?.installation.macProxyPort;
+  const canSelectApps =
+    !macPort && /Windows/i.test(navigator.userAgent) && typeof window.zapret?.vpn?.listInstalledApps === 'function';
+  const byApp =
+    state.phase === 'on'
+      ? state.strategy === 'Автоподбор для приложений'
+      : canSelectApps && !!settings?.zapretApps?.length;
   const browserProxy = state.browserProxy;
   const browserProxyBusy = browserProxy?.phase === 'starting' || browserProxy?.phase === 'stopping';
   const needsYoutubeCheck = state.phase === 'on' && serviceVerdict(state.results, 'youtube') !== 'available';
@@ -282,8 +289,19 @@ export function App() {
                     </aside>
                   </section>
                 )}
-                <ServiceList results={state.results} settings={settingsHandle.settings ?? DEFAULT_SETTINGS} />
-                <ProbeDetails state={state} />
+                {canSelectApps && settings && <ZapretApps saved={settings.zapretApps ?? []} save={saveSettings} />}
+                {byApp ? (
+                  <p className="section-hint">
+                    {state.phase === 'on'
+                      ? 'Откройте выбранную программу и начните работу. zapret подбирает стратегию на новых соединениях. Если сайт уже открыт, обновите страницу.'
+                      : 'Выбран режим по приложениям. Для возврата к сервисам снимите все отметки и примените изменения.'}
+                  </p>
+                ) : (
+                  <>
+                    <ServiceList results={state.results} settings={settingsHandle.settings ?? DEFAULT_SETTINGS} />
+                    <ProbeDetails state={state} />
+                  </>
+                )}
               </>
             ) : view === 'vpn' || view === 'sandbox' ? (
               <VpnPanel sandbox={view === 'sandbox'} />

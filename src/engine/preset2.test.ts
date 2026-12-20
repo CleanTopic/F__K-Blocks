@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { DISCORD_VOICE_PORTS, UDP_PORTS } from '../shared/config';
 import { FLOWSEAL_VARIANTS } from './flowseal';
 import { buildDomainAuto, buildPreset2 } from './preset2';
+import { buildAppAuto } from './app-profile';
 
 const root = path.resolve('тест запущен');
 const lists = {
@@ -15,6 +16,23 @@ const lua = ['--lua-init=@lib.lua', '--lua-init=@antidpi.lua'];
 const seed = ['--lua-init=@zapret-auto.lua', '--lua-init=@fkb-auto.lua'];
 const preset = buildPreset2(root, lua, lists);
 const auto = buildDomainAuto(root, lua, lists, seed);
+
+it('gates every app profile before any action, covers nonstandard ports and keeps domain exclusions', () => {
+  const { args } = buildAppAuto(root, lua, lists, []);
+  expect(args).toContain('--wf-tcp-out=1-65535');
+  expect(args).toContain('--wf-udp-out=1-65535');
+  expect(args).not.toContain('--hostlist=' + lists.tls);
+  expect(args).not.toContain('--hostlist=' + lists.quic);
+  expect(args.filter((arg) => arg === '--hostlist-exclude=' + lists.exclude)).toHaveLength(5);
+  const profiles = args.join('\n').split('\n--new\n');
+  expect(profiles).toHaveLength(6);
+  for (const profile of profiles) {
+    const actions = profile.split('\n').filter((arg) => arg.startsWith('--lua-desync='));
+    expect(actions[0]).toBe('--lua-desync=fkb_app');
+    expect(actions.length).toBeGreaterThan(1);
+    if (profile.includes('-tls\n')) expect(actions[1]).toContain('fkb_circular');
+  }
+});
 function profile(args: string[], name: string) {
   const first = args.indexOf('--name=' + name);
   expect(first).toBeGreaterThan(0);

@@ -275,6 +275,27 @@ const flow = `(async () => {
 
   out.payloads = window.smokeProbe.payloads();
   out.calls = window.smokeProbe.calls();
+  if (/Windows/i.test(navigator.userAgent)) {
+    button('zapret').click();
+    const picker = () => document.getElementById('zapret-apps-title');
+    await waitFor(() => !!picker());
+    picker().click();
+    await waitFor(() => !!tile('Demo 0') && !tile('Demo 0').disabled);
+    tile('Demo 0').click();
+    await waitFor(() => !!button('Отменить изменения'));
+    button('Отменить изменения').click();
+    out.zapretDraftCancelled = await waitFor(() => tile('Demo 0')?.getAttribute('aria-pressed') === 'false');
+    tile('Demo 0').click();
+    await waitFor(() => !!button('Применить'));
+    tile('Demo 1').click();
+    await waitFor(() => document.querySelectorAll('.installed-tile[aria-pressed=true]').length === 2);
+    button('Применить').click();
+    out.zapretAppsSaved = await waitFor(() => picker().textContent.includes('выбрано 2'));
+    button('Снять все отметки').click();
+    await waitFor(() => !!button('Применить'));
+    button('Применить').click();
+    out.zapretServiceModeRestored = await waitFor(() => picker().textContent.includes('по сервисам'));
+  }
   return out;
 })()`;
 

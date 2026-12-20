@@ -1082,6 +1082,10 @@ h2[tabindex='-1']:focus:not(:focus-visible),
     height 200ms var(--ease-out-quint),
     content-visibility 200ms allow-discrete;
 }
+/* The app list arrives asynchronously and changes height while scanning. */
+.details.app-picker::details-content {
+  transition: none;
+}
 .detail-body {
   padding-bottom: var(--s-3);
   color: var(--ink-2);

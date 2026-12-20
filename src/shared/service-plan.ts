@@ -17,6 +17,7 @@ export interface CheckedService {
 
 /** Everything one strategy-selection run derives from the user settings. */
 export interface ServicePlan {
+  zapretApps?: readonly string[];
   /** Enabled services that must all be available for a strategy to be accepted. */
   checked: CheckedService[];
   /** Probe targets: control targets, enabled built-ins and enabled custom services. */
@@ -74,6 +75,7 @@ export function buildServicePlan(settings: UserSettings): ServicePlan {
   // Switching a check off never removes bypass: every service domain stays in the hostlists.
   const customDomains = settings.services.flatMap((service) => service.domains);
   return {
+    ...(settings.zapretApps?.length ? { zapretApps: settings.zapretApps } : {}),
     checked,
     targets,
     tlsDomains: unique([...YOUTUBE_DOMAIN_LIST, ...DISCORD_DOMAIN_LIST, ...customDomains]),

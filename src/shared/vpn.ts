@@ -72,7 +72,7 @@ export function withoutApp(list: readonly string[], path: string): string[] {
   return list.filter((item) => appKey(item) !== appKey(path));
 }
 
-function parseAppList(raw: unknown): string[] {
+export function parseAppList(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
   const result: string[] = [];
   for (const value of raw.slice(0, MAX_VPN_APPS)) {

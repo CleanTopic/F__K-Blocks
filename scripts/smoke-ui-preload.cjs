@@ -126,6 +126,7 @@ function validate(input) {
   const issues = [];
   const next = {
     builtin: { ...input.builtin },
+    ...(input.zapretApps?.length ? { zapretApps: [...input.zapretApps] } : {}),
     services: [],
     exclusions: [],
     checkUpdates: input.checkUpdates !== false,

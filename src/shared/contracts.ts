@@ -123,6 +123,8 @@ export interface UserSettings {
   services: CustomService[];
   /** Domains (with subdomains) that must never be bypassed, e.g. banks and government portals. */
   exclusions: string[];
+  /** Windows only. A nonempty set replaces service-based selection with live per-process matching. */
+  zapretApps?: string[];
   /** Ask api.github.com once a day (shortly after start) whether a newer release exists. */
   checkUpdates: boolean;
   useGitHubLogin?: boolean;

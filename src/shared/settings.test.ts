@@ -16,6 +16,20 @@ const ids = () => `svc-test${++counter}`;
 const steam = { name: 'Steam', domains: ['steampowered.com', 'steamcommunity.com'], url: null, enabled: true };
 
 describe('validateSettings', () => {
+  it('keeps normalized zapret apps separate from VPN and rejects ambiguous or invalid selections', () => {
+    const { settings, issues } = validateSettings({ zapretApps: ['c:/Apps/Game.exe'] });
+    expect(issues).toEqual([]);
+    expect(settings.zapretApps).toEqual(['C:\\Apps\\Game.exe']);
+    expect(validateSettings({ ...settings, zapretApps: [] }).settings.zapretApps).toBeUndefined();
+    for (const zapretApps of [
+      ['program.exe'],
+      ['C:/Apps/Demo.exe', 'c:/apps/demo.exe'],
+      ['//server/share/test.exe'],
+      'x',
+    ]) {
+      expect(validateSettings({ zapretApps }).issues[0]?.path).toBe('zapretApps');
+    }
+  });
   it('reads the update check switch and rejects a non-boolean one', () => {
     expect(validateSettings({ checkUpdates: false }, ids).settings.checkUpdates).toBe(false);
     expect(validateSettings({}, ids).settings.checkUpdates).toBe(true);

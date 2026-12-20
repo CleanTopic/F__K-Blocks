@@ -53,7 +53,7 @@ import { createAwgBackend, createSingBoxBackend, runCommand } from './vpn-backen
 import { installedAppCatalog, scanInstalledApps } from './installed-apps';
 import { VpnFirewall } from './vpn-firewall';
 import { powerShellArgs, VpnKillSwitch } from './vpn-killswitch';
-import { VpnManager } from './vpn-manager';
+import { sandboxPrograms, VpnManager } from './vpn-manager';
 import { createVpnEngineProcess } from './vpn-process';
 import { verifyPinnedFiles, IntegrityError } from './integrity';
 import { VPN_HASHES } from './integrity.generated';
@@ -132,6 +132,7 @@ const vpnEngineRoot = (name: string): string => path.join(resourcesDirectory(), 
 
 /** Hostlists of the current run; written by loadPlan() right before the engine is started. */
 let activeHostlists: HostlistFiles | null = null;
+const catalog = installedAppCatalog(scanInstalledApps);
 const currentHostlists = (): HostlistFiles => {
   if (!activeHostlists) throw new Error('Списки доменов для движка не подготовлены.');
   return activeHostlists;
@@ -139,6 +140,10 @@ const currentHostlists = (): HostlistFiles => {
 
 async function loadPlan(): Promise<ServicePlan> {
   const plan = buildServicePlan((await store!.read()).settings);
+  if (plan.zapretApps) {
+    if (process.platform !== 'win32') throw new Error('Выбор приложений zapret доступен только в Windows.');
+    plan.zapretApps = sandboxPrograms(plan.zapretApps);
+  }
   if (process.platform === 'darwin') {
     plan.tlsDomains = [...new Set([...plan.tlsDomains, ...YOUTUBE_DOMAINS])];
     activeExclusions = plan.excludeDomains;
@@ -152,6 +157,8 @@ async function updateSettings(input: unknown): Promise<SettingsUpdateResult> {
   const { settings, issues } = validateSettings(input);
   if (issues.length) return { ok: false, issues };
   const previous = (await store!.read()).settings;
+  if (settings.zapretApps?.some((file) => !previous.zapretApps?.includes(file) && !catalog.accepts(file)))
+    return { ok: false, issues: [{ path: 'zapretApps', message: 'Обновите список приложений и повторите выбор.' }] };
   await store!.update({ settings });
   // Switching the update check on or off changes what the banner may show right away.
   if (previous.checkUpdates !== settings.checkUpdates || previous.useGitHubLogin !== settings.useGitHubLogin) {
@@ -467,7 +474,6 @@ function registerVpnIpc(): void {
   handle(VpnChannel.importProfileFile, () => guard(() => vpn!.importProfileFile()));
   handle(VpnChannel.removeProfile, (_e, id) => guard(() => vpn!.removeProfile(text(id))));
   handle(VpnChannel.selectProfile, (_e, id) => guard(() => vpn!.selectProfile(text(id))));
-  const catalog = installedAppCatalog(scanInstalledApps);
   handle(VpnChannel.installedAppIcon, async (_e, file) => {
     if (!catalog.accepts(file)) return null;
     // Explorer returns the generic executable icon for the Store build of ChatGPT.

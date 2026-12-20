@@ -1,4 +1,4 @@
-import type { EngineProcess, GeneratedChains } from './engine-process';
+import type { EngineProcess } from './engine-process';
 
 /**
  * The engine factory needs the bundled root and Lua init arguments, which come from the (async) installation
@@ -12,7 +12,7 @@ export function createLazyEngine(create: () => Promise<EngineProcess>): EnginePr
   const exits = new Map<(code: number | null) => void, (() => void) | null>();
   const logListeners = new Map<(line: string) => void, (() => void) | null>();
   return {
-    async start(id: string, signal: AbortSignal, generated?: GeneratedChains) {
+    async start(...args) {
       if (disposed) throw new Error('Управление движком уже завершено.');
       if (!inner) {
         const created = await create();
@@ -20,7 +20,7 @@ export function createLazyEngine(create: () => Promise<EngineProcess>): EnginePr
         for (const listener of exits.keys()) exits.set(listener, created.onExit(listener));
         for (const listener of logListeners.keys()) logListeners.set(listener, created.onLog(listener));
       }
-      await inner.start(id, signal, generated);
+      await inner.start(...args);
     },
     async stop() {
       await inner?.stop();

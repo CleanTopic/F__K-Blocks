@@ -1,4 +1,7 @@
 import { buildDomainAuto, buildPreset2 } from '../engine/preset2';
+import { buildAppAuto } from '../engine/app-profile';
+import { createFlowOwner } from './flow-owner';
+import type { AppScope } from './orchestrator';
 import type { DomainSearch } from './domain-search';
 import { execFile, spawn as defaultSpawn, type ChildProcess } from 'node:child_process';
 import { access, realpath, lstat } from 'node:fs/promises';
@@ -32,7 +35,7 @@ export interface EngineProcess {
    * (`args`: TLS, `httpArgs`, `quicArgs`) must be an allowlisted candidate of its protocol (src/engine/blockcheck),
    * otherwise start() fails before any process is spawned.
    */
-  start(id: string, signal: AbortSignal, generated?: GeneratedChains): Promise<void>;
+  start(id: string, signal: AbortSignal, generated?: GeneratedChains, scope?: AppScope): Promise<void>;
   stop(): Promise<void>;
   dispose(): Promise<void>;
   isRunning(): boolean;
@@ -77,6 +80,7 @@ export function createEngineProcess(
 }
 
 export interface EngineProcessOptions {
+  flowOwner?: typeof createFlowOwner;
   domainSearch?: Pick<DomainSearch, 'seedArgs' | 'observe'>;
   /** Paths of the generated hostlists for the run being started (read at every start()). */
   hostlists?: () => HostlistFiles;
@@ -125,11 +129,13 @@ export function createEngineProcessWith(
   let ready = false;
   const exits = new Set<(code: number | null) => void>();
   let acceptingSignals = false;
+  let appSignal: ((line: string) => void) | undefined;
   const log = new LogBuffer({
     maxLines: options.logLines,
     consume: (line) => {
       if (!line.startsWith('FKB_')) return false;
-      if (acceptingSignals) options.domainSearch?.observe(line);
+      if (appSignal) appSignal(line);
+      else if (acceptingSignals) options.domainSearch?.observe(line);
       return true;
     },
   });
@@ -179,19 +185,24 @@ export function createEngineProcessWith(
   }
 
   return {
-    async start(id, signal, generated) {
+    async start(id, signal, generated, scope) {
       if (disposed) throw new Error('Управление движком уже завершено.');
       if (signal.aborted) throw stopped();
       if (child || starting)
         throw new Error('Движок уже запущен или запускается; дождитесь завершения текущего запуска.');
       starting = true;
+      let owner: Awaited<ReturnType<typeof createFlowOwner>> | undefined;
       try {
         if (!options.hostlists) throw new Error('Списки доменов для движка не подготовлены.');
         const hostlists = options.hostlists();
         if (options.macos && generated) throw new Error('Автоматически найденные стратегии недоступны для tpws.');
         let strategy;
         acceptingSignals = false;
-        if (!options.macos && !generated && id === 'domain-auto' && options.domainSearch) {
+        if (scope || id === 'app-auto') {
+          if (options.macos || generated || id !== 'app-auto' || !scope?.files.length)
+            throw new Error('Для запуска zapret выберите приложения Windows.');
+          strategy = buildAppAuto(engineRoot, luaArgs, hostlists, options.domainSearch?.seedArgs() ?? []);
+        } else if (!options.macos && !generated && id === 'domain-auto' && options.domainSearch) {
           strategy = buildDomainAuto(engineRoot, luaArgs, hostlists, [
             '--lua-init=@' + path.join(engineRoot, 'lua', 'zapret-auto.lua'),
             ...options.domainSearch.seedArgs(),
@@ -246,6 +257,7 @@ export function createEngineProcessWith(
           await reap.catch(() => false);
         }
         if (options.macos) await assertPortFree(macPort);
+        if (scope) owner = await (options.flowOwner ?? createFlowOwner)(scope.files, signal);
         if (signal.aborted || disposed) throw stopped();
         const current = ++generation;
         await new Promise<void>((resolve, reject) => {
@@ -268,16 +280,23 @@ export function createEngineProcessWith(
               cwd: canonicalRoot,
               shell: false,
               windowsHide: true,
-              stdio: ['ignore', 'pipe', 'pipe'],
+              stdio: [scope ? 'pipe' : 'ignore', 'pipe', 'pipe'],
             });
             log.note(`--- запуск стратегии ${id} ---`);
             const spawnedAt = Date.now();
             ready = false;
             let readyTail = '';
+            let driverReady = !options.readyPattern;
+            let scopeReady = !scope;
             let readyTimer: NodeJS.Timeout | undefined;
             const markReady = (note: string) => {
               clearTimeout(readyTimer);
               if (child !== process || settled) return;
+              if (scope && (!scopeReady || !driverReady)) {
+                process.kill();
+                finish(new Error('Не удалось подтвердить запуск фильтра приложений zapret.'));
+                return;
+              }
               ready = note === 'ready';
               log.note(
                 ready
@@ -290,8 +309,44 @@ export function createEngineProcessWith(
               if (!options.readyPattern || ready || settled) return;
               // A line may arrive split between two chunks.
               readyTail = (readyTail + String(chunk)).slice(-400);
-              if (options.readyPattern.test(readyTail)) markReady('ready');
+              if (options.readyPattern.test(readyTail)) driverReady = true;
+              if (driverReady && scopeReady) markReady('ready');
             };
+            if (scope && owner) {
+              const resolver = owner;
+              const fail = () => {
+                if (child === process && !exited(process)) process.kill();
+              };
+              process.stdin?.on('error', fail);
+              const reply = (selected: boolean) => {
+                if (child !== process || exited(process)) return;
+                if (!process.stdin?.writable || resolver.closed) return fail();
+                process.stdin.write(selected ? '1\n' : '0\n');
+              };
+              appSignal = (line) => {
+                if (child !== process) return;
+                if (line === 'FKB_LINK') return reply(true);
+                if (line === 'FKB_APP_READY') {
+                  scopeReady = true;
+                  if (driverReady) markReady('ready');
+                }
+                const success = /^FKB_OK [a-zA-Z0-9._-]{1,253} ([1-6])$/.exec(line);
+                if (success) scope.onStrategy?.(Number(success[1]));
+                if (line.startsWith('FKB_FLOW ')) {
+                  void resolver
+                    .lookup(line.slice(9))
+                    .then((selected) => {
+                      reply(selected);
+                      if (selected && child === process) scope.onMatch();
+                    })
+                    .catch(fail);
+                }
+              };
+              process.once('close', () => {
+                resolver.close();
+                if (generation === current) appSignal = undefined;
+              });
+            } else appSignal = undefined;
             process.stdout?.on('data', (chunk: Buffer | string) => {
               if (current !== generation) return;
               log.write('stdout', chunk);
@@ -327,12 +382,13 @@ export function createEngineProcessWith(
                         .finally(() => finish(error));
                   },
                 );
-              } else if (options.readyPattern) {
+              } else if (options.readyPattern || scope) {
                 readyTimer = setTimeout(() => markReady('timeout'), options.readyTimeoutMs ?? 5000);
               } else finish();
             });
             process.once('close', () => log.flush());
             process.once('exit', (code) => {
+              owner?.close();
               if (child === process) {
                 child = null;
               }
@@ -354,6 +410,9 @@ export function createEngineProcessWith(
             finish(new Error('Не удалось создать процесс встроенного движка.'));
           }
         });
+      } catch (error) {
+        owner?.close();
+        throw error;
       } finally {
         starting = false;
       }

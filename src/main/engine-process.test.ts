@@ -27,6 +27,7 @@ vi.mock('../engine/strategies', () => ({
 import { createEngineProcessWith, NOT_ELEVATED_MESSAGE } from './engine-process';
 
 class FakeChild extends EventEmitter {
+  stdin = new PassThrough();
   stdout = new PassThrough();
   stderr = new PassThrough();
   exitCode: number | null = null;
@@ -440,4 +441,55 @@ it('loads the auto modules in order and keeps split Lua events out of the public
   expect(engine.getLog().join(' ')).not.toContain('test.example');
   children[0].exit();
   await engine.stop();
+});
+
+it('waits for the application guard and resolves only traffic from the current engine', async () => {
+  const owner = {
+    lookup: vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false),
+    close: vi.fn(),
+    closed: false,
+  };
+  const flowOwner = vi.fn(async () => owner);
+  const { engine, children, spawn } = harness(await fixture(), { flowOwner, readyPattern: /windivert initialized/i });
+  const scope = { files: ['C:\\Apps\\Demo.exe'], onMatch: vi.fn(), onStrategy: vi.fn() };
+  const controller = new AbortController();
+  const started = engine.start('app-auto', controller.signal, undefined, scope);
+  await vi.waitFor(() => expect(children).toHaveLength(1));
+  const child = children[0];
+  child.spawn();
+  child.stdout.write('windivert initialized\r\nFKB_L');
+  expect(engine.readyConfirmed?.()).toBe(false);
+  child.stdout.write('INK\nFKB_APP_READY\n');
+  await started;
+  expect(child.stdin.read().toString()).toBe('1\n');
+  expect(flowOwner).toHaveBeenCalledWith(scope.files, controller.signal);
+  expect(JSON.stringify(spawn.mock.calls)).not.toContain('Demo.exe');
+  const tuple = 'tcp4 7f000001 51122 7f000001 443';
+  child.stdout.write('FKB_FLOW ' + tuple + '\n');
+  await vi.waitFor(() => expect(scope.onMatch).toHaveBeenCalledOnce());
+  expect(owner.lookup).toHaveBeenCalledWith(tuple);
+  expect(child.stdin.read().toString()).toBe('1\n');
+  child.stdout.write('FKB_FLOW ' + tuple + '\nFKB_OK private.example 4\n');
+  await vi.waitFor(() => expect(child.stdin.readableLength).toBe(2));
+  expect(child.stdin.read().toString()).toBe('0\n');
+  expect(scope.onMatch).toHaveBeenCalledOnce();
+  expect(scope.onStrategy).toHaveBeenCalledWith(4);
+  expect(engine.getLog().join(' ')).not.toMatch(/7f000001|private.example/);
+  child.exit();
+  expect(owner.close).toHaveBeenCalled();
+});
+
+it('does not silently launch an unfiltered strategy when ownership lookup is unavailable', async () => {
+  const { engine, spawn } = harness(await fixture(), {
+    flowOwner: async () => {
+      throw new Error('unavailable');
+    },
+  });
+  await expect(
+    engine.start('app-auto', new AbortController().signal, undefined, {
+      files: ['C:\\Apps\\Demo.exe'],
+      onMatch: vi.fn(),
+    }),
+  ).rejects.toThrow('unavailable');
+  expect(spawn).not.toHaveBeenCalled();
 });

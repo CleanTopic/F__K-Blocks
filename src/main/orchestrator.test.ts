@@ -78,6 +78,17 @@ function setup(settingsPatch: unknown, availability: Record<string, string[]>) {
 }
 
 describe('strategy selection with user services', () => {
+  it('uses the selected programs even without service checks and does not claim that probes passed', async () => {
+    const { orchestrator, started } = setup(
+      { builtin: { discord: false, youtube: false }, zapretApps: ['C:\\Apps\\Demo.exe'] },
+      {},
+    );
+    const state = await orchestrator.setEnabled(true);
+    expect(started).toEqual(['app-auto']);
+    expect(state).toMatchObject({ phase: 'on', strategy: 'Автоподбор для приложений', results: [] });
+    expect(state.detail).toContain('Ожидаем трафик');
+    await orchestrator.setEnabled(false);
+  });
   it('accepts a strategy only when all enabled services are available', async () => {
     const { orchestrator, started, writes } = setup(
       { services: [{ name: 'Steam', domains: ['steampowered.com'], url: null, enabled: true }] },

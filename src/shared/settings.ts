@@ -22,7 +22,7 @@ import type {
 } from './contracts';
 import { isSameOrSubdomain, normalizeDomain, normalizeProbeUrl } from './domains';
 import { normalizeRelease, parseVersion } from './updates';
-import { defaultVpnSettings, parseVpnSettings } from './vpn';
+import { defaultVpnSettings, parseAppList, parseVpnSettings } from './vpn';
 
 export const PREFERENCES_VERSION = 5;
 
@@ -195,6 +195,13 @@ export function validateSettings(
       enabled: typeof raw.enabled === 'boolean' ? raw.enabled : true,
     });
   });
+
+  if (input.zapretApps !== undefined) {
+    const apps = parseAppList(input.zapretApps);
+    if (!Array.isArray(input.zapretApps) || apps.length !== input.zapretApps.length)
+      issue('zapretApps', 'Выберите до 100 разных программ из списка установленных приложений.');
+    if (apps.length) settings.zapretApps = apps;
+  }
 
   // Update check switch.
   if (input.useGitHubLogin === true) settings.useGitHubLogin = true;

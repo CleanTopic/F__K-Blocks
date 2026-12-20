@@ -44,9 +44,15 @@ export interface GeneratedLaunch {
 const AUTO_ADVICE =
   'Что можно сделать: отключите другой VPN или антивирус, перехватывающий трафик, попробуйте другое подключение (например, раздачу с телефона) и запустите подбор снова.';
 
+export interface AppScope {
+  files: readonly string[];
+  onMatch(): void;
+  onStrategy?(number: number): void;
+}
+
 export interface EngineController {
   /** `generated` is set for strategies of the automatic search; `id` then is their candidate id. */
-  start(id: string, signal: AbortSignal, generated?: GeneratedLaunch): Promise<void>;
+  start(id: string, signal: AbortSignal, generated?: GeneratedLaunch, scope?: AppScope): Promise<void>;
   stop(): Promise<void>;
   dispose(): Promise<void>;
   isRunning(): boolean;
@@ -254,6 +260,50 @@ export class ZapretOrchestrator {
         detail: 'Проверяем готовность встроенного комплекта.',
       });
       const plan = await this.deps.loadPlan();
+      if (plan.zapretApps?.length) {
+        // A probe from Electron cannot prove that a different process works. Let its live connections train Lua.
+        const strategy = 'Автоподбор для приложений';
+        let matches = 0;
+        let lastStrategy: string | undefined;
+        const detail = () =>
+          matches
+            ? `Соединений выбранных программ: ${matches}. ` +
+              (lastStrategy
+                ? `Последняя успешная стратегия TLS: ${lastStrategy}.`
+                : 'Стратегии подбираются по доменам.')
+            : 'Откройте выбранную программу и создайте новое соединение. Ожидаем трафик.';
+        const refresh = () => {
+          if (this.state.phase === 'on' && this.state.strategy === strategy)
+            this.publish({ ...this.state, detail: detail() });
+        };
+        this.publish({
+          ...this.state,
+          strategy,
+          results: [],
+          progress: null,
+          detail: 'Проверяем доступ к сетевым подключениям Windows.',
+        });
+        await this.deps.engine.start('app-auto', controller.signal, undefined, {
+          files: plan.zapretApps,
+          onMatch: () => {
+            matches++;
+            refresh();
+          },
+          onStrategy: (number) => {
+            lastStrategy = DOMAIN_STRATEGIES[number - 1];
+            refresh();
+          },
+        });
+        active = true;
+        if (controller.signal.aborted) throw abortError();
+        if (!this.deps.engine.isRunning()) throw new Error('Движок zapret остановился до начала обработки приложений.');
+        this.preferences = { ...this.preferences, enabled: true };
+        await this.savePreferences();
+        if (controller.signal.aborted) throw abortError();
+        if (!this.deps.engine.isRunning()) throw new Error('Движок zapret остановился.');
+        this.publish({ ...this.state, phase: 'on', enabled: true, detail: detail() });
+        return this.getState();
+      }
       if (!plan.checked.length) throw new Error(NO_SERVICES_MESSAGE);
       const checkedNames = plan.checked.map((service) => service.name).join(', ');
       const strategies = this.deps.strategies(report);

@@ -36,6 +36,77 @@ export function InstalledTiles({ apps: saved, busy, exec, live = false, awg = fa
   const apps = live && draft ? draft : saved;
   const dirty = live && draft && (draft.length !== saved.length || draft.some((p) => !saved.includes(p)));
   if (!live && draft) setDraft(null);
+  return (
+    <section className="block installed-programs" aria-labelledby="vpn-selected-title">
+      <div className="section-head">
+        <h2 id="vpn-selected-title">{strings.vpn.selectedTitle}</h2>
+        <button
+          type="button"
+          className="btn"
+          disabled={busy || live}
+          onClick={() => void exec((api) => api.addApp('selected'))}
+        >
+          <Plus size={16} aria-hidden="true" /> {strings.vpn.addApp}
+        </button>
+      </div>
+      <p className="section-hint" id="program-protection">
+        {live
+          ? 'Отметьте программы и примените изменения. До переподключения действуют прежние правила. Для ручного выбора файла отключите VPN.'
+          : 'Выбор включает Kill switch и режим «Только выбранные программы». Брандмауэр сразу блокирует прямой выход в интернет для всего списка даже без VPN. При обрыве VPN приложение попросит выбранные программы закрыть окна.'}
+      </p>
+      <ProgramPicker
+        apps={apps}
+        busy={busy}
+        titleId="vpn-selected-title"
+        onToggle={(path, selected) =>
+          live
+            ? setDraft(selected ? withoutApp(apps, path) : withApp(apps, path))
+            : void exec((api) => (selected ? api.removeApp('selected', path) : api.selectInstalledApp(path)))
+        }
+      >
+        {(loading) =>
+          dirty && (
+            <div className="sandbox-draft">
+              <p role="status">
+                Изменения не применены. VPN ненадолго отключится.{' '}
+                {apps.length
+                  ? awg
+                    ? strings.vpn.awgSelected
+                    : 'После подключения только выбранные программы пойдут через VPN с защитой Kill switch.'
+                  : 'Список пуст. Защита Sandbox будет снята, включится режим «Весь трафик».'}
+              </p>
+              <div className="vpn-controls">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={busy || loading}
+                  onClick={async () => {
+                    if (await exec((api) => api.applySandbox(draft))) setDraft(null);
+                  }}
+                >
+                  Применить и переподключить
+                </button>
+                <button type="button" className="btn" disabled={busy} onClick={() => setDraft(null)}>
+                  Отменить изменения
+                </button>
+              </div>
+            </div>
+          )
+        }
+      </ProgramPicker>
+    </section>
+  );
+}
+
+interface ProgramPickerProps {
+  apps: readonly string[];
+  busy: boolean;
+  titleId: string;
+  onToggle: (path: string, selected: boolean) => void;
+  children: (loading: boolean) => React.ReactNode;
+}
+
+export function ProgramPicker({ apps, busy, titleId, onToggle, children }: ProgramPickerProps) {
   const grid = useRef<HTMLDivElement>(null);
   const [installed, setInstalled] = useState<InstalledApp[]>([]);
   const [query, setQuery] = useState('');
@@ -106,23 +177,7 @@ export function InstalledTiles({ apps: saved, busy, exec, live = false, awg = fa
 
   const tiles = programTiles(apps, installed, query);
   return (
-    <section className="block installed-programs" aria-labelledby="vpn-selected-title">
-      <div className="section-head">
-        <h2 id="vpn-selected-title">{strings.vpn.selectedTitle}</h2>
-        <button
-          type="button"
-          className="btn"
-          disabled={busy || live}
-          onClick={() => void exec((api) => api.addApp('selected'))}
-        >
-          <Plus size={16} aria-hidden="true" /> {strings.vpn.addApp}
-        </button>
-      </div>
-      <p className="section-hint" id="program-protection">
-        {live
-          ? 'Отметьте программы и примените изменения. До переподключения действуют прежние правила. Для ручного выбора файла отключите VPN.'
-          : 'Выбор включает Kill switch и режим «Только выбранные программы». Брандмауэр сразу блокирует прямой выход в интернет для всего списка даже без VPN. При обрыве VPN приложение попросит выбранные программы закрыть окна.'}
-      </p>
+    <>
       <div className="installed-search">
         <div className="field">
           <input
@@ -151,7 +206,7 @@ export function InstalledTiles({ apps: saved, busy, exec, live = false, awg = fa
           {loading
             ? 'Ищем программы…'
             : !installed.length
-              ? 'Список недоступен. Добавьте .exe вручную.'
+              ? 'Список недоступен. Попробуйте обновить его.'
               : !tiles.length
                 ? 'Совпадений нет.'
                 : 'Найдено ' + tiles.length + '.'}
@@ -168,40 +223,14 @@ export function InstalledTiles({ apps: saved, busy, exec, live = false, awg = fa
           </button>
         )}
       </div>
-      {dirty && (
-        <div className="sandbox-draft">
-          <p role="status">
-            Изменения не применены. VPN ненадолго отключится.{' '}
-            {apps.length
-              ? awg
-                ? strings.vpn.awgSelected
-                : 'После подключения только выбранные программы пойдут через VPN с защитой Kill switch.'
-              : 'Список пуст. Защита Sandbox будет снята, включится режим «Весь трафик».'}
-          </p>
-          <div className="vpn-controls">
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy || loading}
-              onClick={async () => {
-                if (await exec((api) => api.applySandbox(draft))) setDraft(null);
-              }}
-            >
-              Применить и переподключить
-            </button>
-            <button type="button" className="btn" disabled={busy} onClick={() => setDraft(null)}>
-              Отменить изменения
-            </button>
-          </div>
-        </div>
-      )}
+      {children(loading)}
       {tiles.length > 0 && (
         <div
           ref={grid}
           id="installed-grid"
           className={expanded ? 'installed-grid expanded' : 'installed-grid'}
           role="group"
-          aria-labelledby="vpn-selected-title"
+          aria-labelledby={titleId}
           aria-describedby="program-protection"
         >
           {tiles.map(({ name, path, icon, selected }) => (
@@ -213,11 +242,7 @@ export function InstalledTiles({ apps: saved, busy, exec, live = false, awg = fa
               disabled={busy || (loading && !selected)}
               data-icon-missing={!icon || undefined}
               title={path}
-              onClick={() =>
-                live
-                  ? setDraft(selected ? withoutApp(apps, path) : withApp(apps, path))
-                  : void exec((api) => (selected ? api.removeApp('selected', path) : api.selectInstalledApp(path)))
-              }
+              onClick={() => onToggle(path, selected)}
             >
               {icon ? <img src={icon} width={32} height={32} alt="" /> : <AppWindow size={32} aria-hidden="true" />}
               <span className="installed-name">{name}</span>
@@ -228,8 +253,8 @@ export function InstalledTiles({ apps: saved, busy, exec, live = false, awg = fa
       )}
       <p className="installed-note">
         Наведите курсор на плитку, чтобы увидеть путь к файлу.
-        {apps.some(isChatGptPackage) && ' Для ChatGPT защита также охватывает codex.exe, если он есть в пакете.'}
+        {apps.some(isChatGptPackage) && ' Для ChatGPT также учитывается codex.exe, если он есть в пакете.'}
       </p>
-    </section>
+    </>
   );
 }
