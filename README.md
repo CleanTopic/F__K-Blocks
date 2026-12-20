@@ -4,6 +4,25 @@
 
 **[Скачать для Windows x64](https://github.com/CleanTopic/F__K-Blocks/releases/latest)** · [Все версии](https://github.com/CleanTopic/F__K-Blocks/releases)
 
+## Поддержка платформ
+
+| Платформа | Статус | Что доступно |
+| --- | --- | --- |
+| **Windows 10 и 11 x64** | ✅ Стабильная версия | [Готовая сборка](https://github.com/CleanTopic/F__K-Blocks/releases/latest) с zapret, экспериментальным VPN и Sandbox |
+| **macOS** | 🧪 Экспериментальная версия | YouTube в браузерах через локальный прокси. [Сборка через GitHub Actions](https://github.com/CleanTopic/F__K-Blocks/actions/workflows/package-macos.yml) |
+| **Android** | — Не поддерживается | APK для Android нет |
+| **iPhone (iOS)** | — Не поддерживается | Приложения для iOS нет |
+
+## Как выглядит приложение
+
+Интерфейс Windows версии 0.7.4 с демонстрационными данными. Нажмите на снимок, чтобы открыть его в полном размере.
+
+| zapret · Стратегия и доступность сервисов | VPN · Подключение и выбор сервера |
+| :---: | :---: |
+| [![zapret включён, Discord и YouTube доступны](.github/screenshots/zapret.png)](.github/screenshots/zapret.png) | [![VPN подключён к Амстердаму, в подписке три сервера](.github/screenshots/vpn.png)](.github/screenshots/vpn.png) |
+| **Sandbox · Выбор приложений** | **Настройки · Обновления и автоподбор** |
+| [![В Sandbox выбраны ChatGPT и Firefox, включён Kill Switch](.github/screenshots/sandbox.png)](.github/screenshots/sandbox.png) | [![Настройки проверки обновлений, найденная стратегия и журнал](.github/screenshots/settings.png)](.github/screenshots/settings.png) |
+
 ## Установка и запуск (portable)
 
 1. На странице последнего релиза откройте **Assets** и скачайте архив с окончанием `-win-x64.zip`. Файлы **Source code** содержат исходники.
