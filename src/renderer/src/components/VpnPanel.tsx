@@ -68,21 +68,44 @@ export function VpnPanel({ sandbox = false }: { sandbox?: boolean }) {
             <h2 id="sandbox-title" tabIndex={-1}>
               {strings.sidebar.navSandbox}
             </h2>
+            {!connected && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy || switching || !!blockReason || (selectedMode && !state.settings.selectedApps.length)}
+                onClick={() => void exec((api) => api.connect())}
+              >
+                {blocked ? t.reconnect : 'Подключить VPN'}
+              </button>
+            )}
           </div>
           <p className="section-hint">{t.sandboxHint}</p>
           <p className="section-hint" role="status">
             {t.phase[state.phase]}. {state.killSwitchActive ? t.killSwitchOn : t.killSwitchOff}
           </p>
-          {!state.supported && <div className="notice notice-warning">{t.unsupported}</div>}
+          {!connected && blockReason && <div className="notice notice-warning">{blockReason}</div>}
+          {(blocked || state.phase === 'error') && state.detail && (
+            <div role="alert" className="form-errors">
+              {state.detail}
+            </div>
+          )}
           {message && (
-            <div className="form-errors" role="alert">
+            <div
+              className="form-errors"
+              role="alert"
+              ref={(el) => {
+                el?.scrollIntoView({ block: 'nearest' });
+              }}
+            >
               <p>{message}</p>
             </div>
           )}
         </section>
         <InstalledTiles
           apps={state.settings.selectedApps}
-          busy={busy || connected || switching || !state.supported}
+          busy={busy || switching || state.phase === 'reconnecting' || !state.supported}
+          live={state.phase === 'on'}
+          awg={awg}
           exec={exec}
         />
         <section className="block" aria-labelledby="vpn-mode-title">

@@ -36,6 +36,7 @@ const VpnChannel = {
   selectProfile: 'vpn:select-profile',
   listInstalledApps: 'vpn:list-installed-apps',
   installedAppIcon: 'vpn:installed-app-icon',
+  applySandbox: 'vpn:apply-sandbox',
   selectInstalledApp: 'vpn:select-installed-app',
   addApp: 'vpn:add-app',
   removeApp: 'vpn:remove-app',
@@ -58,6 +59,7 @@ const vpn: VpnApi = {
   selectProfile: (id) => ipcRenderer.invoke(VpnChannel.selectProfile, String(id)),
   listInstalledApps: () => ipcRenderer.invoke(VpnChannel.listInstalledApps),
   installedAppIcon: (file) => ipcRenderer.invoke(VpnChannel.installedAppIcon, file),
+  applySandbox: (paths) => ipcRenderer.invoke(VpnChannel.applySandbox, paths),
   selectInstalledApp: (path) => ipcRenderer.invoke(VpnChannel.selectInstalledApp, path),
   // Manual additions still use the main process file dialog.
   addApp: (list) => ipcRenderer.invoke(VpnChannel.addApp, list),

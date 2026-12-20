@@ -128,7 +128,7 @@ describe('buildSingBoxConfig', () => {
         { action: 'sniff' },
         { protocol: 'dns', action: 'hijack-dns' },
         { ip_is_private: true, action: 'route', outbound: 'direct' },
-        { process_path: ['C:\\Apps\\Chat.exe', 'c:\\apps\\chat.exe'], action: 'route', outbound: 'proxy' },
+        { process_path_regex: [expect.stringContaining('(?i)^')], action: 'route', outbound: 'proxy' },
       ]);
       expect(config.route).toMatchObject({ final: 'direct', find_process: true, auto_detect_interface: true });
     });
@@ -170,7 +170,12 @@ describe('buildSingBoxConfig', () => {
       ) as { route: { rules: Rule[] } };
       const rule = parsed.route.rules.at(-1)!;
       expect(rule.outbound).toBe('proxy');
-      expect(rule.process_path).toContain(evil);
+      const [pattern] = rule.process_path_regex as string[];
+      const matcher = new RegExp(pattern.slice(4), 'i');
+      expect(matcher.test(evil)).toBe(true);
+      expect(matcher.test(evil.toUpperCase())).toBe(true);
+      expect(matcher.test(evil + '.exe')).toBe(false);
+      expect(matcher.test(evil.replace('.exe', 'Xexe'))).toBe(false);
     });
   });
 

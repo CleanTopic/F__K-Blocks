@@ -245,10 +245,22 @@ const flow = `(async () => {
   out.vpnKillSwitchDefaultOn = killSwitchSwitch()?.getAttribute('aria-checked') === 'true';
   addButtons()[0].click();
   out.vpnSelectedAdded = await waitFor(() => text().includes('Chat.exe'));
+  button('Подключить VPN').click();
+  out.vpnKillSwitchActive = await waitFor(() => text().includes('Kill switch включён: выбранные программы не выйдут'));
+  const tile = name=>[...document.querySelectorAll('.installed-tile')].find(t=>t.innerText.includes(name));
+  await waitFor(()=>!!tile('Demo 79') && !tile('Demo 79').disabled);
+  tile('Chat.exe').click();
+  out.sandboxUnprotectWarning=await waitFor(()=>text().includes('Защита Sandbox будет снята'));
+  button('Отменить изменения').click();
+  out.sandboxCancelled=await waitFor(()=>tile('Chat.exe')?.getAttribute('aria-pressed')==='true' && !button('Применить и переподключить'));
+  tile('Demo 79').click();
+  await waitFor(()=>!!button('Применить и переподключить'));
+  tile('Demo 78').click();
+  out.sandboxPending=await waitFor(()=>document.querySelectorAll('.installed-tile[aria-pressed=true]').length===3);
+  button('Применить и переподключить').click();
+  out.sandboxApplied=await waitFor(()=>!button('Применить и переподключить') && document.querySelectorAll('.installed-tile[aria-pressed=true]').length===3);
   button('VPN').click();
   await waitFor(() => !!document.getElementById('vpn-status-title'));
-  button('Подключить').click();
-  out.vpnKillSwitchActive = await waitFor(() => text().includes('Kill switch включён: выбранные программы не выйдут'));
   window.smokeProbe.vpnBlocked();
   out.vpnBlockedState = await waitFor(() => text().includes('Интернет для программ заблокирован') && !!button('Переподключить') && !!button('Очистить sandbox и снять блокировку'));
   button('Очистить sandbox и снять блокировку').click();
@@ -312,6 +324,7 @@ app
       'vpn:setRoutingMode:selected',
       'vpn:addApp:selected',
       'vpn:connect',
+      'vpn:applySandbox:3',
       'vpn:disconnect', // "Очистить sandbox и снять блокировку"
       'vpn:setKillSwitch:false',
     ];

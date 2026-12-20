@@ -228,6 +228,7 @@ export interface VpnApi {
   refreshSubscription(profileId: string): Promise<VpnResult>;
   listInstalledApps(): Promise<InstalledApp[]>;
   installedAppIcon(path: string): Promise<string | null>;
+  applySandbox(paths: string[]): Promise<VpnResult>;
   selectInstalledApp(path: string): Promise<VpnResult>;
   getState(): Promise<VpnState>;
   setExperimental(enabled: boolean): Promise<VpnResult>;

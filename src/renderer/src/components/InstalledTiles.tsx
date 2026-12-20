@@ -1,7 +1,7 @@
 import { AppWindow, Check, Plus, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { InstalledApp } from '../../../shared/contracts';
-import { appFileName, appKey } from '../../../shared/vpn';
+import { appFileName, appKey, isChatGptPackage, withApp, withoutApp } from '../../../shared/vpn';
 import type { VpnHandle } from '../hooks/useVpn';
 import { strings } from '../strings';
 import './InstalledTiles.css';
@@ -9,6 +9,8 @@ import './InstalledTiles.css';
 interface InstalledTilesProps {
   apps: readonly string[];
   busy: boolean;
+  live?: boolean;
+  awg?: boolean;
   exec: (command: Parameters<VpnHandle['run']>[0]) => Promise<boolean>;
 }
 
@@ -29,7 +31,11 @@ export function programTiles(apps: readonly string[], installed: readonly Instal
   );
 }
 
-export function InstalledTiles({ apps, busy, exec }: InstalledTilesProps) {
+export function InstalledTiles({ apps: saved, busy, exec, live = false, awg = false }: InstalledTilesProps) {
+  const [draft, setDraft] = useState<string[] | null>(null);
+  const apps = live && draft ? draft : saved;
+  const dirty = live && draft && (draft.length !== saved.length || draft.some((p) => !saved.includes(p)));
+  if (!live && draft) setDraft(null);
   const grid = useRef<HTMLDivElement>(null);
   const [installed, setInstalled] = useState<InstalledApp[]>([]);
   const [query, setQuery] = useState('');
@@ -90,15 +96,16 @@ export function InstalledTiles({ apps, busy, exec }: InstalledTilesProps) {
         <button
           type="button"
           className="btn"
-          disabled={busy}
+          disabled={busy || live}
           onClick={() => void exec((api) => api.addApp('selected'))}
         >
           <Plus size={16} aria-hidden="true" /> {strings.vpn.addApp}
         </button>
       </div>
       <p className="section-hint" id="program-protection">
-        Выбор включает Kill switch и режим «Только выбранные программы». Брандмауэр сразу блокирует прямой выход в
-        интернет для всего списка даже без VPN. При обрыве VPN приложение попросит выбранные программы закрыть окна.
+        {live
+          ? 'Отметьте программы и примените изменения. До переподключения действуют прежние правила. Для ручного выбора файла отключите VPN.'
+          : 'Выбор включает Kill switch и режим «Только выбранные программы». Брандмауэр сразу блокирует прямой выход в интернет для всего списка даже без VPN. При обрыве VPN приложение попросит выбранные программы закрыть окна.'}
       </p>
       <div className="installed-search">
         <div className="field">
@@ -145,6 +152,33 @@ export function InstalledTiles({ apps, busy, exec }: InstalledTilesProps) {
           </button>
         )}
       </div>
+      {dirty && (
+        <div className="sandbox-draft">
+          <p role="status">
+            Изменения не применены. VPN ненадолго отключится.{' '}
+            {apps.length
+              ? awg
+                ? strings.vpn.awgSelected
+                : 'После подключения только выбранные программы пойдут через VPN с защитой Kill switch.'
+              : 'Список пуст. Защита Sandbox будет снята, включится режим «Весь трафик».'}
+          </p>
+          <div className="vpn-controls">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy || loading}
+              onClick={async () => {
+                if (await exec((api) => api.applySandbox(draft))) setDraft(null);
+              }}
+            >
+              Применить и переподключить
+            </button>
+            <button type="button" className="btn" disabled={busy} onClick={() => setDraft(null)}>
+              Отменить изменения
+            </button>
+          </div>
+        </div>
+      )}
       {tiles.length > 0 && (
         <div
           ref={grid}
@@ -164,7 +198,9 @@ export function InstalledTiles({ apps, busy, exec }: InstalledTilesProps) {
               data-icon-missing={!icon || undefined}
               title={path}
               onClick={() =>
-                void exec((api) => (selected ? api.removeApp('selected', path) : api.selectInstalledApp(path)))
+                live
+                  ? setDraft(selected ? withoutApp(apps, path) : withApp(apps, path))
+                  : void exec((api) => (selected ? api.removeApp('selected', path) : api.selectInstalledApp(path)))
               }
             >
               {icon ? (
@@ -175,6 +211,9 @@ export function InstalledTiles({ apps, busy, exec }: InstalledTilesProps) {
               <span className="installed-name">{name}</span>
               {selected ? <Check size={18} aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}
               <span className="installed-path">{path}</span>
+              {isChatGptPackage(path) && (
+                <span className="installed-helper">Включает защиту codex.exe при наличии</span>
+              )}
             </button>
           ))}
         </div>

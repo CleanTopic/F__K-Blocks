@@ -74,7 +74,10 @@ export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, p
   const blocked = pathVariants(rules.blockedApps);
   // Only the list of the current mode takes part: `bypass` is meaningless when everything else is direct anyway.
   const bypass = selectedMode ? [] : pathVariants(rules.bypassApps);
-  const selected = selectedMode ? pathVariants(rules.selectedApps ?? []) : [];
+  // Match the complete Windows path, including any variation in drive or folder casing.
+  const selected = selectedMode
+    ? (rules.selectedApps ?? []).map((path) => '(?i)^' + path.replace(/[.*+?^{}$()|[\]\\]/g, '\\$&') + '$')
+    : [];
   const hasProcessRules = blocked.length > 0 || bypass.length > 0 || selected.length > 0;
 
   const outbound: Json = {
@@ -102,7 +105,7 @@ export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, p
   routeRules.push({ action: 'sniff' }, { protocol: 'dns', action: 'hijack-dns' });
   if (bypass.length) routeRules.push({ process_path: bypass, action: 'route', outbound: 'direct' });
   routeRules.push({ ip_is_private: true, action: 'route', outbound: 'direct' });
-  if (selected.length) routeRules.push({ process_path: selected, action: 'route', outbound: 'proxy' });
+  if (selected.length) routeRules.push({ process_path_regex: selected, action: 'route', outbound: 'proxy' });
 
   return {
     log: { level: 'warn', timestamp: true },

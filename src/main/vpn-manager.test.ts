@@ -3,7 +3,7 @@ import type { VpnProfileInfo, VpnProfileKind, VpnSettings, VpnState } from '../s
 import { defaultVpnSettings } from '../shared/vpn';
 import { parseAwgConfig } from '../vpn/awg';
 import { parseVlessLink } from '../vpn/vless';
-import { VpnManager, type VpnBackend, type VpnRules } from './vpn-manager';
+import { VpnManager, sandboxPrograms, type VpnBackend, type VpnRules } from './vpn-manager';
 import type { StoredProfile } from './vpn-store';
 
 const UUID = '3f1c2a7e-9b4d-4e6a-8c11-0a2b3c4d5e6f';
@@ -310,6 +310,53 @@ describe('VpnManager kill switch and watchdog', () => {
 
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
+
+  it('protects the ChatGPT helper from the same package and leaves unrelated executables alone', () => {
+    const chat = 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_1.2.3.4_x64__example\\app\\ChatGPT.exe';
+    const helper = chat.replace('ChatGPT.exe', 'resources\\codex.exe');
+    expect(sandboxPrograms([chat], () => true)).toEqual([chat, helper]);
+    expect(sandboxPrograms([chat, helper], () => true)).toEqual([chat, helper]);
+    expect(sandboxPrograms([chat], () => false)).toEqual([chat]);
+    expect(sandboxPrograms(['C:\\Games\\ChatGPT.exe'], () => true)).toEqual(['C:\\Games\\ChatGPT.exe']);
+  });
+  it('protects a batch before restarting an active tunnel and keeps the new selections on failure', async () => {
+    const h = harness();
+    const apps = ['C:\\Apps\\Chat.exe', 'D:\\Games\\Game.exe'];
+    await h.manager.connect();
+    expect((await h.manager.applySandbox(apps, () => false)).ok).toBe(false);
+    expect(h.vless.stopped).toBe(0);
+    expect(h.killSwitch.apply).not.toHaveBeenCalled();
+    const result = await h.manager.applySandbox(apps, () => true);
+    expect(result).toMatchObject({ ok: true, state: { phase: 'on', killSwitchActive: true } });
+    expect(h.killSwitch.apply.mock.calls[0]).toEqual([apps, []]);
+    expect(h.killSwitch.clear).not.toHaveBeenCalled();
+    expect(h.vless.calls[1].rules).toMatchObject({ routingMode: 'selected', selectedApps: apps });
+    h.vless.startError = new Error('vpn error');
+    const failed = await h.manager.applySandbox([apps[1]], () => false);
+    expect(failed).toMatchObject({ ok: true, state: { phase: 'blocked', killSwitchActive: true } });
+    expect(h.settings().selectedApps).toEqual([apps[1]]);
+    expect(h.rulesInstalled.value).toBe(true);
+    await h.manager.close();
+  });
+  it('switches back to all traffic after clearing the final live selection', async () => {
+    const h = harness({ settings: selected });
+    await h.manager.connect();
+    expect(await h.manager.applySandbox([], () => false)).toMatchObject({
+      ok: true,
+      state: { phase: 'on', killSwitchActive: false },
+    });
+    expect(h.vless.calls[1].rules).toMatchObject({ routingMode: 'all', selectedApps: [] });
+    await h.manager.close();
+  });
+  it('keeps the active tunnel if Windows rejects a live selection', async () => {
+    const h = harness();
+    await h.manager.connect();
+    h.killSwitch.apply.mockRejectedValueOnce(new Error('firewall off'));
+    expect((await h.manager.applySandbox(selected.selectedApps, () => true)).ok).toBe(false);
+    expect(h.vless.isRunning()).toBe(true);
+    expect(h.settings().routingMode).toBe('all');
+    await h.manager.close();
+  });
 
   it('installs the rules before the engine starts and gives it the selected programs', async () => {
     const h = harness({ settings: selected });

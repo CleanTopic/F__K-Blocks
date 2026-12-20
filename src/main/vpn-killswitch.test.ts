@@ -121,6 +121,18 @@ describe('kill switch commands', () => {
     await expect(new VpnKillSwitch(runner(3, 'firewall-off')).apply(['C:\\a.exe'], TUN)).rejects.toThrow('выключен');
   });
 
+  it('checks effective policy and both families before replacing the previous group', async () => {
+    expect(APPLY_SCRIPT).toContain('Get-NetFirewallProfile -PolicyStore ActiveStore');
+    expect(APPLY_SCRIPT).toContain('AllowLocalFirewallRules');
+    expect(APPLY_SCRIPT).toContain('Get-NetFirewallRule -PolicyStore ActiveStore');
+    expect(APPLY_SCRIPT.indexOf('$active.Count -ne 2 * $i')).toBeLessThan(APPLY_SCRIPT.indexOf('$old | Remove'));
+    expect(APPLY_SCRIPT).toContain('Get-SandboxRules | Where-Object { $_.Name -like "$prefix-*" } | Remove');
+    expect(CLEAR_SCRIPT).not.toContain('SilentlyContinue');
+    await expect(new VpnKillSwitch(runner(4, 'policy-blocked')).apply(['C:\\a.exe'], TUN)).rejects.toThrow(
+      'Политика Windows',
+    );
+  });
+
   it('turns script failures into errors, and reads the rule state', async () => {
     await expect(new VpnKillSwitch(runner(1)).apply(['C:\\a.exe'], TUN)).rejects.toThrow();
     await expect(new VpnKillSwitch(runner(1)).clear()).rejects.toThrow();

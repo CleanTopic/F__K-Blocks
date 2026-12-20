@@ -58,6 +58,7 @@ describe('VpnPanel', () => {
   it('shows the inactive kill switch and app controls before connecting', () => {
     const html = render(true);
     expect(html).not.toContain(t.importLabel);
+    expect(html).toContain('Подключить VPN');
     expect(html).toContain(t.bypassTitle);
     expect(html).toContain(t.blockedTitle);
     expect(html).toContain(t.killSwitchNeedsSelected);

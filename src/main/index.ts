@@ -96,6 +96,7 @@ const VpnChannel = {
   selectProfile: 'vpn:select-profile',
   listInstalledApps: 'vpn:list-installed-apps',
   installedAppIcon: 'vpn:installed-app-icon',
+  applySandbox: 'vpn:apply-sandbox',
   selectInstalledApp: 'vpn:select-installed-app',
   addApp: 'vpn:add-app',
   removeApp: 'vpn:remove-app',
@@ -472,6 +473,7 @@ function registerVpnIpc(): void {
     return data && data.length <= 16384 && data.startsWith('data:image/png;base64,') ? data : null;
   });
   handle(VpnChannel.listInstalledApps, () => catalog.list());
+  handle(VpnChannel.applySandbox, (_e, paths) => guard(() => vpn!.applySandbox(paths, catalog.accepts)));
   handle(VpnChannel.selectInstalledApp, (_e, file) =>
     guard(async () => {
       if (!catalog.accepts(file)) return { ok: false, message: 'Обновите список установленных программ.' };

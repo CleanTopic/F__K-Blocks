@@ -195,6 +195,12 @@ const vpnListKey = { bypass: 'bypassApps', blocked: 'blockedApps', selected: 'se
 const vpnOk = () => ({ ok: true, state: clone(vpnState) });
 const vpnSettings = (patch) => vpnEmit({ settings: { ...vpnState.settings, ...patch } });
 const vpn = {
+  applySandbox: async (selectedApps) => {
+    calls.push('vpn:applySandbox:' + selectedApps.length);
+    vpnSettings({ selectedApps, routingMode: selectedApps.length ? 'selected' : 'all', killSwitch: true });
+    vpnEmit({ killSwitchActive: selectedApps.length > 0 });
+    return vpnOk();
+  },
   listInstalledApps: async () =>
     Array.from({ length: 80 }, (_, i) => ({ name: 'Demo ' + i, path: 'C:/Apps/Test' + i + '.exe', icon: null })),
   installedAppIcon: async () =>

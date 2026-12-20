@@ -26,6 +26,19 @@ describe('installed programs in sandbox', () => {
     expect(matches('nothing')).toEqual([]);
   });
 
+  it('finds ChatGPT from a spaced search and explains its helper while connected', () => {
+    const app = {
+      name: 'ChatGPT',
+      path: 'C:/Program Files/WindowsApps/OpenAI.Codex_26.12/app/ChatGPT.exe',
+      icon: null,
+    };
+    expect(programTiles([], [app], 'Chat GPT')).toHaveLength(1);
+    const html = renderToStaticMarkup(<InstalledTiles apps={[app.path]} live busy={false} exec={vi.fn()} />);
+    expect(html).toContain('codex.exe');
+    expect(html).toContain('До переподключения');
+    expect(html).toMatch(/<button[^>]*class="installed-tile"[^>]*aria-pressed="true"[^>]*>/);
+  });
+
   it('offers the manual picker and shows existing selections before discovery completes', () => {
     const html = renderToStaticMarkup(<InstalledTiles apps={[manual]} busy={false} exec={vi.fn()} />);
     expect(html).toContain('Добавить программу');

@@ -50,6 +50,28 @@ foreach ($folder in 'Programs','CommonPrograms','DesktopDirectory','CommonDeskto
   $depth = if ($folder -like '*Desktop*') { 1 } else { 6 }
   Read-Programs ([Environment]::GetFolderPath($folder)) $depth $true
 }
+# Store shortcuts identify an application by family!id, not by an executable path.
+$startNames = @{}
+Get-StartApps | Where-Object AppID -like '*!*' | ForEach-Object {
+  $family, $id = $_.AppID.Split('!',2)
+  if (!$startNames.ContainsKey($family)) { $startNames[$family] = @{} }
+  $startNames[$family][$id] = $_.Name
+}
+foreach ($package in (Get-AppxPackage -PackageTypeFilter Main)) {
+  $names = $startNames[$package.PackageFamilyName]
+  if (!$names) { continue }
+  $root = $package.InstallLocation
+  if (!$root -or $root -notmatch '^[a-z]:\\' -or $root.Substring(0,3) -notin $fixed) { continue }
+  try {
+    $manifest = Get-AppxPackageManifest -Package $package.PackageFullName
+    foreach ($entry in $manifest.Package.Applications.Application) {
+      $name = $names[$entry.Id]
+      $exe = ([string]$entry.Executable).Replace('/','\')
+      if (!$name -or $exe -notmatch '\.exe$' -or $exe -match '^\\|:|(^|\\)\.\.?(\\|$)') { continue }
+      Add-Program $name ([IO.Path]::Combine($root,$exe))
+    }
+  } catch { continue }
+}
 $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
 Get-Process | Where-Object SessionId -eq $session | ForEach-Object {
   if ($_.Path -and !$_.Path.StartsWith("$env:SystemRoot\",[StringComparison]::OrdinalIgnoreCase)) {

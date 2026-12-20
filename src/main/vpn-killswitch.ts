@@ -67,25 +67,48 @@ function checkedPrograms(programs: readonly string[]): string[] {
 }
 
 // The scripts are constants: the plan reaches them as JSON in the FKB_KILLSWITCH environment variable, never as text.
+// A missing group is normal on first use; access and provider errors must not be mistaken for an empty group.
+const READ_RULES = `
+$ErrorActionPreference = 'Stop'
+function Get-SandboxRules {
+  try { Get-NetFirewallRule -Group '${KILLSWITCH_GROUP}' -ErrorAction Stop }
+  catch { if ($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound_RuleGroup,*') { throw } }
+}
+`;
 // New rules are created before the old ones are removed, so re-applying never opens a gap.
 export const APPLY_SCRIPT = `
-$ErrorActionPreference = 'Stop'
+${READ_RULES}
 $c = $env:FKB_KILLSWITCH | ConvertFrom-Json
-if (Get-NetFirewallProfile | Where-Object { $_.Enabled -eq 'False' }) { Write-Output 'firewall-off'; exit 3 }
-$old = @(Get-NetFirewallRule -Group $c.group -ErrorAction SilentlyContinue)
-foreach ($p in $c.programs) {
-  $n = Split-Path -Leaf $p
-  New-NetFirewallRule -DisplayName "F__K Blocks VPN kill switch (IPv4): $n" -Group $c.group -Direction Outbound -Action Block -Program $p -Profile Any -LocalAddress $c.local4 -RemoteAddress $c.remote4 | Out-Null
-  New-NetFirewallRule -DisplayName "F__K Blocks VPN kill switch (IPv6): $n" -Group $c.group -Direction Outbound -Action Block -Program $p -Profile Any -LocalAddress $c.local6 -RemoteAddress $c.remote6 | Out-Null
+$profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
+if (!$profiles.Count -or ($profiles | Where-Object { $_.Enabled -eq 'False' })) { Write-Output 'firewall-off'; exit 3 }
+if ($profiles | Where-Object { $_.AllowLocalFirewallRules -eq 'False' }) { Write-Output 'policy-blocked'; exit 4 }
+$old = @(Get-SandboxRules)
+$prefix = 'FKB-' + [guid]::NewGuid().ToString()
+$i = 0
+try {
+  foreach ($p in $c.programs) {
+    $i++
+    $n = Split-Path -Leaf $p
+    New-NetFirewallRule -Name "$prefix-$i-v4" -DisplayName "F__K Blocks VPN kill switch (IPv4): $n" -Group $c.group -Direction Outbound -Action Block -Program $p -Profile Any -LocalAddress $c.local4 -RemoteAddress $c.remote4 | Out-Null
+    New-NetFirewallRule -Name "$prefix-$i-v6" -DisplayName "F__K Blocks VPN kill switch (IPv6): $n" -Group $c.group -Direction Outbound -Action Block -Program $p -Profile Any -LocalAddress $c.local6 -RemoteAddress $c.remote6 | Out-Null
+  }
+  $active = @(Get-NetFirewallRule -PolicyStore ActiveStore -Group $c.group | Where-Object {
+    $_.Name -like "$prefix-*" -and $_.Enabled -eq 'True' -and $_.Direction -eq 'Outbound' -and $_.Action -eq 'Block'
+  })
+  if ($active.Count -ne 2 * $i) { throw 'incomplete rules' }
+} catch {
+  Get-SandboxRules | Where-Object { $_.Name -like "$prefix-*" } | Remove-NetFirewallRule
+  throw
 }
 if ($old.Count) { $old | Remove-NetFirewallRule }
 `;
 export const CLEAR_SCRIPT = `
-$ErrorActionPreference = 'Stop'
-Get-NetFirewallRule -Group '${KILLSWITCH_GROUP}' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+${READ_RULES}
+Get-SandboxRules | Remove-NetFirewallRule
 `;
 export const QUERY_SCRIPT = `
-if (Get-NetFirewallRule -Group '${KILLSWITCH_GROUP}' -ErrorAction SilentlyContinue) { Write-Output 'present' } else { Write-Output 'absent' }
+${READ_RULES}
+if (Get-SandboxRules) { Write-Output 'present' } else { Write-Output 'absent' }
 `;
 
 interface CloseRequest {
@@ -155,6 +178,8 @@ export class VpnKillSwitch {
     const result = await this.run(APPLY_SCRIPT, buildKillSwitchPlan(programs, tunnelAddresses));
     if (result.output.includes('firewall-off'))
       throw new Error('Брандмауэр Windows выключен: kill switch не сработает. Включите его или отключите kill switch.');
+    if (result.output.includes('policy-blocked'))
+      throw new Error('Политика Windows запрещает локальные правила брандмауэра для sandbox.');
     if (result.code !== 0) throw new Error('Не удалось создать правила брандмауэра для kill switch.');
   }
 

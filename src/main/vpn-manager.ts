@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { win32 } from 'node:path';
 import type {
   VpnAppList,
   VpnPhase,
@@ -8,7 +10,16 @@ import type {
   VpnSettings,
   VpnState,
 } from '../shared/contracts';
-import { MAX_VPN_IMPORT_BYTES, normalizeAppPath, appKey, isRoutingMode, withApp, withoutApp } from '../shared/vpn';
+import {
+  isChatGptPackage,
+  MAX_VPN_APPS,
+  MAX_VPN_IMPORT_BYTES,
+  normalizeAppPath,
+  appKey,
+  isRoutingMode,
+  withApp,
+  withoutApp,
+} from '../shared/vpn';
 import { TUN_ADDRESS } from '../vpn/singbox-config';
 import type { StoredProfile, ImportResult } from './vpn-store';
 
@@ -99,9 +110,20 @@ const CAN_CHANGE: readonly VpnPhase[] = ['off', 'error', 'blocked'];
 const LISTS: readonly VpnAppList[] = ['bypass', 'blocked', 'selected'];
 const LIST_FIELD = { bypass: 'bypassApps', blocked: 'blockedApps', selected: 'selectedApps' } as const;
 
+// ChatGPT delegates some network requests to the Codex executable inside its MSIX package.
+export function sandboxPrograms(paths: readonly string[], installed = existsSync): readonly string[] {
+  let result = paths;
+  for (const file of paths) {
+    if (!isChatGptPackage(file)) continue;
+    const helper = win32.join(win32.dirname(file), 'resources', 'codex.exe');
+    if (installed(helper)) result = withApp(result, helper);
+  }
+  return result;
+}
+
 /** The programs that must have no network outside the tunnel (only in `selected` mode, and only if the user wants it). */
 const protectedPrograms = (settings: VpnSettings): readonly string[] =>
-  settings.killSwitch && settings.routingMode === 'selected' ? settings.selectedApps : [];
+  settings.killSwitch && settings.routingMode === 'selected' ? sandboxPrograms(settings.selectedApps) : [];
 
 /** The tunnel's own addresses: the kill switch lets a program out only from one of them. */
 const tunnelAddresses = (profile: StoredProfile): readonly string[] =>
@@ -114,7 +136,7 @@ const rulesFor = (profile: StoredProfile, settings: VpnSettings): VpnRules =>
         bypassApps: settings.bypassApps,
         blockedApps: settings.blockedApps,
         routingMode: settings.routingMode,
-        selectedApps: settings.selectedApps,
+        selectedApps: sandboxPrograms(settings.selectedApps),
       }
     : { bypassApps: [], blockedApps: [], routingMode: 'all', selectedApps: [] };
 
@@ -313,12 +335,50 @@ export class VpnManager {
     });
   }
 
-  private async editApps(change: (settings: VpnSettings) => VpnSettings): Promise<VpnResult> {
+  applySandbox(paths: unknown, accepts: (file: unknown) => boolean): Promise<VpnResult> {
+    return this.serial(async () => {
+      if (this.closed || this.phase !== 'on' || !this.session)
+        return fail('Состояние VPN изменилось. Обновите список программ.');
+      if (!Array.isArray(paths) || paths.length > MAX_VPN_APPS)
+        return fail('Можно выбрать до ' + MAX_VPN_APPS + ' программ.');
+      const current = await this.deps.readSettings();
+      const selected: string[] = [];
+      const keys = new Set<string>();
+      for (const file of paths) {
+        const path = normalizeAppPath(file);
+        if (!path.ok || (!accepts(file) && !current.selectedApps.includes(file)))
+          return fail('Обновите список установленных программ.');
+        const key = appKey(path.path);
+        if (!keys.has(key)) selected.push(path.path);
+        keys.add(key);
+      }
+      const notSelected = (file: string) => !keys.has(appKey(file));
+      return this.editApps(
+        (s) => ({
+          ...s,
+          selectedApps: selected,
+          killSwitch: true,
+          routingMode: selected.length ? 'selected' : 'all',
+          blockedApps: s.blockedApps.filter(notSelected),
+          bypassApps: s.bypassApps.filter(notSelected),
+        }),
+        true,
+      );
+    });
+  }
+
+  private async editApps(change: (settings: VpnSettings) => VpnSettings, reconnect = false): Promise<VpnResult> {
     const current = await this.deps.readSettings();
     const next = change(current);
+    if (next.selectedApps.length > MAX_VPN_APPS) return fail('Можно выбрать до ' + MAX_VPN_APPS + ' программ.');
+    const live = reconnect ? this.session : null;
+    const signal = this.abort?.signal;
+    if (reconnect && (!live || this.phase !== 'on' || this.closed || signal?.aborted))
+      return fail('Подключение VPN изменилось.');
     const before = protectedPrograms(current);
     const after = protectedPrograms(next);
     if (
+      !reconnect &&
       before.length === after.length &&
       before.every((path, i) => path === after[i]) &&
       (!after.length || this.killSwitchHeld)
@@ -327,7 +387,8 @@ export class VpnManager {
       this.noteRulesChanged();
       return this.result();
     }
-    if (!CAN_CHANGE.includes(this.phase)) return fail('Сначала отключите VPN, чтобы изменить список sandbox.');
+    if (!reconnect && !CAN_CHANGE.includes(this.phase))
+      return fail('Сначала отключите VPN, чтобы изменить список sandbox.');
     const firewall = this.deps.killSwitch;
     if (!this.deps.supported || !firewall) return fail('Для sandbox нужен брандмауэр Windows.');
     try {
@@ -337,7 +398,7 @@ export class VpnManager {
     } catch (error) {
       // Restore the last saved selection if Windows or the preferences write failed.
       try {
-        if (before.length) await firewall.apply(before, []);
+        if (before.length) await firewall.apply(before, live ? tunnelAddresses(live.profile) : []);
         else if (!this.killSwitchHeld) await firewall.clear();
       } catch {
         this.killSwitchHeld = await firewall.isActive().catch(() => this.killSwitchHeld);
@@ -350,6 +411,13 @@ export class VpnManager {
       return fail(error instanceof Error ? error.message : 'Не удалось обновить sandbox.');
     }
     this.killSwitchHeld = after.length > 0;
+    if (reconnect) {
+      // The new programs are blocked before stopping the old tunnel, including on a failed restart.
+      this.stopTimers();
+      await this.stopConnection(false);
+      if (this.closed || signal?.aborted) return this.result();
+      return this.startConnection();
+    }
     await this.emit(this.killSwitchHeld ? 'blocked' : 'off', this.killSwitchHeld ? BLOCKED_DETAIL : '');
     return this.result();
   }
@@ -388,56 +456,56 @@ export class VpnManager {
   }
 
   connect(): Promise<VpnResult> {
-    return this.serial(async () => {
-      if (this.phase !== 'off' && this.phase !== 'error' && this.phase !== 'blocked')
-        return fail('VPN уже подключён или меняет состояние.');
-      if (!this.deps.supported) return fail('VPN доступен только в Windows.');
-      const settings = await this.deps.readSettings();
-      if (!settings.experimental) return fail('Включите экспериментальный режим.');
-      const profile = settings.activeProfileId ? await this.deps.profiles.get(settings.activeProfileId) : null;
-      if (!profile) return fail('Выберите профиль.');
-      if (settings.routingMode === 'selected' && !settings.selectedApps.length)
-        return fail('Добавьте программы, которые должны работать через VPN.');
-      const backend = this.deps.backends[profile.kind];
-      if (!(await backend.isInstalled())) return fail('Движок VPN не установлен.');
+    return this.serial(() => this.startConnection());
+  }
 
-      // Rules of an earlier run stay in force while we try again: a failed retry leaves the programs blocked.
+  private async startConnection(): Promise<VpnResult> {
+    if (this.phase !== 'off' && this.phase !== 'error' && this.phase !== 'blocked')
+      return fail('VPN уже подключён или меняет состояние.');
+    if (!this.deps.supported) return fail('VPN доступен только в Windows.');
+    const settings = await this.deps.readSettings();
+    if (!settings.experimental) return fail('Включите экспериментальный режим.');
+    const profile = settings.activeProfileId ? await this.deps.profiles.get(settings.activeProfileId) : null;
+    if (!profile) return fail('Выберите профиль.');
+    if (settings.routingMode === 'selected' && !settings.selectedApps.length)
+      return fail('Добавьте программы, которые должны работать через VPN.');
+    const backend = this.deps.backends[profile.kind];
+    if (!(await backend.isInstalled())) return fail('Движок VPN не установлен.');
 
-      const controller = new AbortController();
-      this.abort = controller;
-      this.activeKind = profile.kind;
-      this.attempts = 0;
-      await this.emit('starting', 'Подключаем…');
-      const useFirewall = settings.blockWithFirewall && settings.blockedApps.length > 0;
-      try {
-        const programs = protectedPrograms(settings);
-        // Before the engine starts, so no program gets through while the tunnel is being set up.
-        if (programs.length) {
-          if (!this.deps.killSwitch) throw new Error('Kill switch недоступен.');
-          await this.deps.killSwitch.apply(programs, tunnelAddresses(profile));
-          this.killSwitchHeld = true;
-        } else if (this.killSwitchHeld) throw new Error('Сначала снимите прежнюю блокировку sandbox.');
-        if (useFirewall) await this.deps.firewall?.apply(settings.blockedApps);
-        await this.startBackend(backend, profile, settings, controller.signal);
-        this.session = { profile, settings };
-        this.watch();
-        await this.emit('on', this.connectedDetail(profile, settings));
-      } catch (error) {
-        const message = error instanceof Error ? error.message : 'Не удалось подключиться.';
-        this.lastLogLines = backend.getLog().slice(-50);
-        await backend.stop().catch(() => undefined);
-        await this.deps.firewall?.clear().catch(() => undefined);
-        this.activeKind = null;
-        this.abort = null;
-        this.session = null;
-        if (!this.killSwitchHeld && protectedPrograms(settings).length)
-          this.killSwitchHeld = (await this.deps.killSwitch?.isActive().catch(() => false)) ?? false;
-        await (this.killSwitchHeld
-          ? this.emit('blocked', `${message} ${BLOCKED_DETAIL}`)
-          : this.emit('error', message));
-      }
-      return this.result();
-    });
+    // Rules of an earlier run stay in force while we try again: a failed retry leaves the programs blocked.
+
+    const controller = new AbortController();
+    this.abort = controller;
+    this.activeKind = profile.kind;
+    this.attempts = 0;
+    await this.emit('starting', 'Подключаем…');
+    const useFirewall = settings.blockWithFirewall && settings.blockedApps.length > 0;
+    try {
+      const programs = protectedPrograms(settings);
+      // Before the engine starts, so no program gets through while the tunnel is being set up.
+      if (programs.length) {
+        if (!this.deps.killSwitch) throw new Error('Kill switch недоступен.');
+        await this.deps.killSwitch.apply(programs, tunnelAddresses(profile));
+        this.killSwitchHeld = true;
+      } else if (this.killSwitchHeld) throw new Error('Сначала снимите прежнюю блокировку sandbox.');
+      if (useFirewall) await this.deps.firewall?.apply(settings.blockedApps);
+      await this.startBackend(backend, profile, settings, controller.signal);
+      this.session = { profile, settings };
+      this.watch();
+      await this.emit('on', this.connectedDetail(profile, settings));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Не удалось подключиться.';
+      this.lastLogLines = backend.getLog().slice(-50);
+      await backend.stop().catch(() => undefined);
+      await this.deps.firewall?.clear().catch(() => undefined);
+      this.activeKind = null;
+      this.abort = null;
+      this.session = null;
+      if (!this.killSwitchHeld && protectedPrograms(settings).length)
+        this.killSwitchHeld = (await this.deps.killSwitch?.isActive().catch(() => false)) ?? false;
+      await (this.killSwitchHeld ? this.emit('blocked', `${message} ${BLOCKED_DETAIL}`) : this.emit('error', message));
+    }
+    return this.result();
   }
 
   private connectedDetail(profile: StoredProfile, settings: VpnSettings): string {
@@ -545,37 +613,39 @@ export class VpnManager {
     // Not queued behind connect(): aborting a connection in progress must work.
     this.abort?.abort();
     this.stopTimers();
-    return this.serial(async () => {
-      if (this.phase === 'off') return this.result();
-      this.stopTimers();
-      if (unblock && this.phase === 'blocked' && this.killSwitchHeld) {
-        const settings = await this.deps.readSettings();
-        if (protectedPrograms(settings).length) {
-          return this.editApps((s) => ({ ...s, selectedApps: [], routingMode: 'all' }));
-        }
-        // Rules can survive a lost preferences file. Keep a recovery path.
-        await this.releaseKillSwitch();
+    return this.serial(() => this.stopConnection(unblock));
+  }
+
+  private async stopConnection(unblock: boolean): Promise<VpnResult> {
+    if (this.phase === 'off') return this.result();
+    this.stopTimers();
+    if (unblock && this.phase === 'blocked' && this.killSwitchHeld) {
+      const settings = await this.deps.readSettings();
+      if (protectedPrograms(settings).length) {
+        return this.editApps((s) => ({ ...s, selectedApps: [], routingMode: 'all' }));
       }
-      const kind = this.activeKind;
-      await this.emit('stopping', 'Отключаем…');
-      this.offExit?.();
-      this.offExit = null;
-      if (kind) {
-        this.lastLogLines = this.deps.backends[kind].getLog().slice(-50);
-        await this.deps.backends[kind].stop().catch(() => undefined);
-      }
-      await this.deps.firewall?.clear().catch(() => undefined);
-      this.activeKind = null;
-      this.abort = null;
-      this.session = null;
-      // Disconnect keeps protection. Only the separate unblock command removes the selection.
-      if (this.killSwitchHeld) {
-        await this.emit('blocked', BLOCKED_DETAIL);
-        return this.result();
-      }
-      await this.emit('off', '');
+      // Rules can survive a lost preferences file. Keep a recovery path.
+      await this.releaseKillSwitch();
+    }
+    const kind = this.activeKind;
+    await this.emit('stopping', 'Отключаем…');
+    this.offExit?.();
+    this.offExit = null;
+    if (kind) {
+      this.lastLogLines = this.deps.backends[kind].getLog().slice(-50);
+      await this.deps.backends[kind].stop().catch(() => undefined);
+    }
+    await this.deps.firewall?.clear().catch(() => undefined);
+    this.activeKind = null;
+    this.abort = null;
+    this.session = null;
+    // Disconnect keeps protection. Only the separate unblock command removes the selection.
+    if (this.killSwitchHeld) {
+      await this.emit('blocked', BLOCKED_DETAIL);
       return this.result();
-    });
+    }
+    await this.emit('off', '');
+    return this.result();
   }
 
   /** Stops everything at application exit. The kill-switch rules stay: closing the app is not a disconnect. */

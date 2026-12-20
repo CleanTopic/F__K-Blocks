@@ -18,6 +18,20 @@ describe('installed programs', () => {
     expect(parseInstalledApps(JSON.stringify(rows))).toEqual([app]);
   });
 
+  it('keeps the Store display name and only the resolved executable, not the package ID or traversal', () => {
+    const root = 'C:/Program Files/WindowsApps/OpenAI.Codex_1.0.0.0_x64__example';
+    const path = root + '/app/ChatGPT.exe';
+    const rows = [
+      { name: 'ChatGPT', path },
+      { name: 'Other entry', path: path.toLowerCase() },
+      { name: 'Alias', path: 'OpenAI.Codex_example!App' },
+      { name: 'Outside', path: root + '/../other.exe' },
+    ];
+    expect(parseInstalledApps(JSON.stringify(rows))).toEqual([
+      { name: 'ChatGPT', path: path.replaceAll('/', '\\'), icon: null },
+    ]);
+  });
+
   it('caps the number of results and label lengths', () => {
     const rows = Array.from({ length: 2010 }, (_, i) => ({ name: 'a'.repeat(250), path: 'C:/Apps/' + i + '.exe' }));
     const apps = parseInstalledApps(JSON.stringify(rows));
