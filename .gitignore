@@ -12,3 +12,11 @@ coverage/
 resources/vpn/
 # VPN engine hashes derived on the build machine by `npm run pin:vpn` (embedded into the build)
 resources/vpn-pins.json
+
+# Local planning, session notes and generated UI previews
+/PLAN.md
+/PRODUCT.md
+/docs/HANDOFF-CHATGPT.md
+/docs/HISTORY.md
+/docs/ui/first-stage.md
+/docs/screenshots/
