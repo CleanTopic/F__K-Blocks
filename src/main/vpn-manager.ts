@@ -295,6 +295,8 @@ export class VpnManager {
   /** The profile and settings of the running connection, reused by reconnects. */
   private session: { profile: StoredProfile; settings: VpnSettings } | null = null;
   private killSwitchHeld = false;
+  /** The user asked to be connected (and has not disconnected): a returning network may bring the tunnel back. */
+  private wantConnected = false;
   private watchTimer: NodeJS.Timeout | undefined;
   private retryTimer: NodeJS.Timeout | undefined;
   private failures = 0;
@@ -661,6 +663,7 @@ export class VpnManager {
   }
 
   connect(): Promise<VpnResult> {
+    this.wantConnected = true;
     return this.serial(() => this.startConnection());
   }
 
@@ -800,6 +803,7 @@ export class VpnManager {
     const { backoffMs } = this.timing;
     const delay = backoffMs[Math.min(this.attempts, backoffMs.length - 1)];
     this.attempts++;
+    clearTimeout(this.retryTimer);
     this.retryTimer = setTimeout(() => void this.retry(), delay);
     this.retryTimer.unref();
   }
@@ -827,8 +831,50 @@ export class VpnManager {
     });
   }
 
+  /**
+   * Called after the computer woke up or the network changed. Waiting for the watchdog would take minutes: check the
+   * kill-switch rules and the tunnel now, and bring a broken connection back without sitting out the backoff.
+   */
+  recheck(reason: string): Promise<void> {
+    return this.serial(async () => {
+      if (this.closed || !this.deps.supported) return;
+      this.note(`Проверка после события «${reason}»: состояние ${this.phase}.`);
+      await this.restoreRules(reason).catch(() => undefined);
+      const session = this.session;
+      if (this.phase === 'on' && session) {
+        const backend = this.deps.backends[session.profile.kind];
+        const alive = backend.isRunning() && (await backend.probe().catch(() => false));
+        if (this.phase !== 'on' || session !== this.session) return;
+        if (alive) this.failures = 0;
+        else this.beginReconnect(`После события «${reason}» туннель не отвечает, переподключаем…`);
+      } else if (this.phase === 'reconnecting' && session) {
+        this.note('Повторяем подключение сразу, не дожидаясь паузы.');
+        this.stopTimers();
+        this.attempts = 0;
+        this.retryTimer = setTimeout(() => void this.retry(), 0);
+        this.retryTimer.unref();
+      } else if ((this.phase === 'blocked' || this.phase === 'error') && this.wantConnected) {
+        this.note('Подключение не удалось раньше, пробуем снова.');
+        await this.startConnection();
+      }
+    });
+  }
+
+  /** Rules of the kill switch can vanish while the app runs (a firewall reset, an antivirus): put them back. */
+  private async restoreRules(reason: string): Promise<void> {
+    const killSwitch = this.deps.killSwitch;
+    const settings = this.session?.settings ?? (await this.deps.readSettings());
+    const programs = protectedPrograms(settings);
+    if (!programs.length || !killSwitch || (await killSwitch.isActive().catch(() => false))) return;
+    this.note(`Правила kill switch пропали (после «${reason}»), создаём заново.`);
+    await killSwitch.apply(programs, this.session ? tunnelAddresses(this.session.profile) : []);
+    this.killSwitchHeld = true;
+    if (!this.session && this.phase === 'error') await this.emit('blocked', BLOCKED_DETAIL);
+  }
+
   disconnect(unblock = false): Promise<VpnResult> {
     // Not queued behind connect(): aborting a connection in progress must work.
+    this.wantConnected = false;
     this.abort?.abort();
     this.stopTimers();
     return this.serial(() => this.stopConnection(unblock));

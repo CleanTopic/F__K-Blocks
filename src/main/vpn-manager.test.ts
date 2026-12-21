@@ -74,6 +74,10 @@ function fakeBackend(installed = true) {
       running = false;
       for (const listener of exits) listener();
     },
+    /** The process dies without any exit event reaching the manager. */
+    vanish() {
+      running = false;
+    },
     getLog: () => ['WARN something'],
     async cleanup() {},
     async dispose() {},
@@ -644,6 +648,107 @@ describe('VpnManager kill switch and watchdog', () => {
     await h.manager.initialize();
     expect(await h.manager.getState()).toMatchObject({ phase: 'error', killSwitchActive: false });
     expect((await h.manager.getState()).detail).toContain('Брандмауэр Windows выключен');
+  });
+
+  describe('after sleep or a network change', () => {
+    it('does not wait for repeated failed probes when the tunnel is dead after waking up', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      h.vless.probeResult = false;
+      await h.manager.recheck('пробуждение');
+      await tick(0);
+      expect(phase(h)).toBe('reconnecting');
+      expect(h.killSwitch.requestClose).toHaveBeenCalledWith(selected.selectedApps);
+      expect(h.rulesInstalled.value).toBe(true);
+      h.vless.probeResult = true;
+      await tick(100);
+      expect(phase(h)).toBe('on');
+      await h.manager.disconnect();
+    });
+
+    it('leaves a healthy tunnel alone', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      await h.manager.recheck('смена сети');
+      expect(phase(h)).toBe('on');
+      expect(h.vless.calls).toHaveLength(1);
+      await h.manager.disconnect();
+    });
+
+    it('reconnects when the engine is gone but its exit was never reported', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      h.vless.vanish();
+      await h.manager.recheck('пробуждение');
+      await tick(0);
+      expect(phase(h)).toBe('reconnecting');
+      await h.manager.disconnect();
+    });
+
+    it('retries at once instead of sitting out a long backoff', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      h.vless.startError = new Error('нет сети');
+      h.vless.crash();
+      await tick(0);
+      await tick(100);
+      await tick(200); // the delay is now at its longest
+      expect(h.vless.calls).toHaveLength(3);
+      h.vless.startError = null;
+      await h.manager.recheck('сеть появилась');
+      await tick(0);
+      expect(h.vless.calls).toHaveLength(4);
+      expect(phase(h)).toBe('on');
+      await h.manager.disconnect();
+    });
+
+    it('does not run two reconnect timers when it asks for a retry', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      h.vless.startError = new Error('нет сети');
+      h.vless.crash();
+      await tick(0);
+      await h.manager.recheck('смена сети');
+      await h.manager.recheck('смена сети');
+      await tick(0);
+      const attempts = h.vless.calls.length;
+      await tick(150);
+      expect(h.vless.calls.length - attempts).toBeLessThanOrEqual(1);
+      await h.manager.disconnect();
+    });
+
+    it('puts missing kill-switch rules back and keeps the tunnel address allowed', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      h.rulesInstalled.value = false;
+      await h.manager.recheck('пробуждение');
+      expect(h.rulesInstalled.value).toBe(true);
+      expect(h.killSwitch.apply).toHaveBeenLastCalledWith(selected.selectedApps, ['172.19.0.1/30', expect.any(String)]);
+      expect(phase(h)).toBe('on');
+      await h.manager.disconnect();
+    });
+
+    it('reconnects after a failed first attempt once the network is back, but not after a disconnect', async () => {
+      const h = harness({ settings: selected });
+      h.vless.startError = new Error('нет сети');
+      await h.manager.connect();
+      expect(phase(h)).toBe('blocked');
+      h.vless.startError = null;
+      await h.manager.recheck('сеть появилась');
+      expect(phase(h)).toBe('on');
+      await h.manager.disconnect();
+      await h.manager.recheck('сеть появилась');
+      expect(phase(h)).toBe('blocked');
+      expect(h.vless.calls).toHaveLength(2);
+    });
+
+    it('does nothing for a program the user never connected', async () => {
+      const h = harness({ settings: selected, killSwitchActive: true });
+      await h.manager.initialize();
+      await h.manager.recheck('пробуждение');
+      expect(phase(h)).toBe('blocked');
+      expect(h.vless.calls).toHaveLength(0);
+    });
   });
 
   const store = (version: string) => `C:\\Program Files\\WindowsApps\\Acme.Chat_${version}_x64__abc123\\Chat.exe`;
