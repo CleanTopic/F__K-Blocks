@@ -9,6 +9,8 @@ let configured: Promise<Electron.Session> | undefined;
 async function configure() {
   const ses = session.fromPartition('mac-diagnostics', { cache: false });
   await ses.setProxy({ mode: 'fixed_servers', proxyRules: `socks5://127.0.0.1:${MAC_PROXY_PORT}` });
+  // Chromium can still resolve DIRECT immediately after setProxy on macOS.
+  await ses.forceReloadProxyConfig();
   return ses;
 }
 

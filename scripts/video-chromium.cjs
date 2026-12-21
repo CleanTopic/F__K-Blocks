@@ -26,8 +26,10 @@ async function run() {
     await ses.setProxy({ mode: 'fixed_servers', proxyRules: 'socks4://127.0.0.1:' + port });
   } else {
     await ses.setProxy({ mode: 'pac_script', pacScript });
+    await ses.forceReloadProxyConfig();
     const route = await ses.resolveProxy('https://www.youtube.com/');
-    if (!route.startsWith('SOCKS5 127.0.0.1:' + port)) throw Error('Unexpected proxy');
+    if (!route.startsWith('SOCKS5 127.0.0.1:' + port))
+      throw Error('Unexpected proxy: ' + (route === 'DIRECT' ? 'DIRECT' : 'other'));
   }
   ses.setPermissionRequestHandler((_w, _p, cb) => cb(false));
   ses.setPermissionCheckHandler(() => false);
@@ -66,7 +68,10 @@ async function run() {
   await win.loadURL(page);
 }
 setTimeout(() => app.exit(1), 100000);
-run().catch(() => {
-  console.error('Chromium test setup failed');
+run().catch((error) => {
+  console.error(
+    'Chromium test setup failed',
+    error.message.startsWith('Unexpected proxy:') ? error.message : error.code,
+  );
   app.exit(1);
 });
