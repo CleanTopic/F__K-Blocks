@@ -18,6 +18,7 @@ it('passes only gateway data to a fixed command and leaves authentication to Cis
     expect(connect[3]).toEqual({
       FKB_CISCO: path.join(root, 'Cisco', 'Cisco Secure Client', 'vpncli.exe'),
       FKB_CISCO_ACTION: 'connect',
+      FKB_CISCO_POLICY: 'no',
       FKB_CISCO_GATEWAY: 'vpn.example.org',
     });
     expect(disconnect[1]).toEqual(connect[1]);
@@ -58,6 +59,10 @@ describe('Cisco gateway', () => {
 
 describe('Cisco tunnel status', () => {
   const active = JSON.stringify({ adapter: 'Ethernet 2', addresses: ['10.0.0.4', 'fe80::123%7', 'fd00::1'] });
+  it('reports the gateway policy for each address family', () => {
+    const modes = { ipv4Mode: 'Split Include', ipv6Mode: 'Drop All Traffic' };
+    expect(ciscoResult(0, JSON.stringify({ ...JSON.parse(active), ...modes }))).toMatchObject(modes);
+  });
   it('only exposes usable tunnel addresses', () => {
     expect(ciscoResult(0, active)).toEqual({
       installed: true,

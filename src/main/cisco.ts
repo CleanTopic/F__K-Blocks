@@ -65,7 +65,15 @@ $states = @(& $cli state | Where-Object { $_ -match '^\s*(>>\s*)?state:' })
 if ($LASTEXITCODE -ne 0) { exit 12 }
 if (!$states.Count -or $states[-1] -notmatch 'state:\s*Connected\s*$') { exit 0 }
 $ips = @($adapters[0].GetIPProperties().UnicastAddresses | Where-Object { $_.DuplicateAddressDetectionState -eq 'Preferred' } | ForEach-Object { $_.Address.ToString() })
-@{adapter=$adapters[0].Name; addresses=$ips} | ConvertTo-Json -Compress
+$result=@{adapter=$adapters[0].Name; addresses=$ips}
+if ($env:FKB_CISCO_POLICY -eq 'yes') {
+  & $cli stats | ForEach-Object {
+    if ($_ -match '^\s*Tunnel Mode \(IPv([46])\):\s*([a-zA-Z ]{1,40})\s*$') {
+      $result['ipv'+$Matches[1]+'Mode']=$Matches[2].Trim()
+    }
+  }
+}
+$result | ConvertTo-Json -Compress
 `;
 
 const offline = (message: string, installed = true): CiscoStatus => ({
@@ -81,19 +89,23 @@ export function ciscoResult(code: number | null, output: string): CiscoStatus {
   if (code !== 0) return offline('Не удалось выполнить команду Cisco.');
   if (!output) return offline('Нет активного туннеля Cisco.');
   try {
-    const { adapter, addresses } = JSON.parse(output);
+    const { adapter, addresses, ipv4Mode, ipv6Mode } = JSON.parse(output);
     const usable = addresses.filter(
       (ip: string) => isIP(ip) && !/^(?:0\.|127\.|169\.254\.|::(?:1)?$|fe[89ab]|ff|::ffff:)/i.test(ip),
     );
     if (typeof adapter === 'string' && adapter && usable.length)
-      return { installed: true, connected: true, adapter, addresses: usable };
+      return { installed: true, connected: true, adapter, addresses: usable, ipv4Mode, ipv6Mode };
   } catch {
     return offline('Не удалось прочитать состояние Cisco.');
   }
   return offline('Адаптер Cisco не получил IP-адрес.');
 }
 
-async function runCisco(action: 'state' | 'connect' | 'disconnect', gateway = ''): Promise<CiscoStatus> {
+async function runCisco(
+  action: 'state' | 'connect' | 'disconnect',
+  gateway = '',
+  policy = false,
+): Promise<CiscoStatus> {
   const cli = await findCiscoFile(
     ['Cisco Secure Client/vpncli.exe', 'Cisco AnyConnect Secure Mobility Client/vpncli.exe'],
     process.env,
@@ -103,14 +115,15 @@ async function runCisco(action: 'state' | 'connect' | 'disconnect', gateway = ''
   const { code, output } = await runCommand(powershell, powerShellArgs(command), 15000, {
     FKB_CISCO: cli,
     FKB_CISCO_ACTION: action,
+    FKB_CISCO_POLICY: policy ? 'yes' : 'no',
     FKB_CISCO_GATEWAY: gateway,
   });
   if (action === 'connect' && code === 0) return offline('Завершите вход в окне Cisco.');
   return ciscoResult(code, output);
 }
 
-export async function ciscoStatus(): Promise<CiscoStatus> {
-  return runCisco('state');
+export async function ciscoStatus(policy = false): Promise<CiscoStatus> {
+  return runCisco('state', '', policy);
 }
 
 export async function ciscoAction(action: 'connect' | 'disconnect', host?: string): Promise<CiscoStatus> {

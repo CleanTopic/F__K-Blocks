@@ -1,7 +1,7 @@
 {
   "name": "f-k-blocks",
   "productName": "F__K Blocks",
-  "version": "0.7.6",
+  "version": "0.7.7",
   "private": true,
   "license": "GPL-3.0-or-later",
   "author": "CleanTopic",
@@ -30,7 +30,8 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "package:macos": "bash scripts/package-macos.sh"
+    "package:macos": "bash scripts/package-macos.sh",
+    "prepackage:windows": "vitest run src/main/cisco-isolation.test.ts"
   },
   "dependencies": {
     "lucide-react": "^1.94.0",

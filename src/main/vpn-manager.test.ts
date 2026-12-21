@@ -173,6 +173,13 @@ function harness(
 }
 
 describe('VpnManager', () => {
+  it('does not open isolation without an assignment or when the builtin VPN is running', async () => {
+    const h = harness({ cisco: true });
+    expect(await h.manager.ciscoIsolation(true)).toMatchObject({ enabled: false, active: false });
+    await h.manager.connect();
+    expect(await h.manager.ciscoIsolation(true)).toMatchObject({ enabled: false, active: false });
+    await h.manager.close();
+  });
   it('saves one route per program, reconnects the TUN and closes Cisco on a drop', async () => {
     const h = harness({ cisco: true });
     await h.manager.connect();
@@ -194,6 +201,26 @@ describe('VpnManager', () => {
     expect((await h.manager.addApp('selected', 'C:\\cisco.exe')).ok).toBe(false);
     await h.manager.applyRoutes([], () => false);
     expect(h.ciscoGuard.clear).toHaveBeenCalled();
+    expect(h.vless.isRunning()).toBe(false);
+    expect(h.settings()).toMatchObject({ routingMode: 'selected', selectedApps: [] });
+    await h.manager.close();
+  });
+  it('stops full-tunnel VLESS for Cisco-only routing and requires an explicit selection to restart', async () => {
+    const h = harness({ cisco: true });
+    await h.manager.connect();
+    const result = await h.manager.applyRoutes([{ path: 'C:\\work.exe', route: 'cisco' }], () => true);
+    expect(result).toMatchObject({ ok: true, state: { phase: 'off', settings: { routingMode: 'selected' } } });
+    expect(h.ciscoGuard.apply).toHaveBeenLastCalledWith(['C:\\work.exe'], ['10.1.2.3']);
+    expect((await h.manager.connect()).ok).toBe(false);
+    expect(h.vless.calls).toHaveLength(1);
+    expect(h.vless.isRunning()).toBe(false);
+    await h.manager.close();
+  });
+  it('preserves all mode when editing only a direct exception', async () => {
+    const h = harness();
+    await h.manager.connect();
+    await h.manager.applyRoutes([{ path: 'C:\\direct.exe', route: 'direct' }], () => true);
+    expect(h.vless.calls[1].rules).toMatchObject({ routingMode: 'all', bypassApps: ['C:\\direct.exe'] });
     await h.manager.close();
   });
   it('blocks offline Cisco, persists the assignment and restores the guard on failure', async () => {
@@ -399,13 +426,18 @@ describe('VpnManager kill switch and watchdog', () => {
     expect(h.rulesInstalled.value).toBe(true);
     await h.manager.close();
   });
-  it('switches back to all traffic after clearing the final live selection', async () => {
+  it('stops the VPN after clearing the final live selection until all mode is explicitly selected', async () => {
     const h = harness({ settings: selected });
     await h.manager.connect();
     expect(await h.manager.applySandbox([], () => false)).toMatchObject({
       ok: true,
-      state: { phase: 'on', killSwitchActive: false },
+      state: { phase: 'off', killSwitchActive: false },
     });
+    expect(h.vless.calls).toHaveLength(1);
+    expect(h.settings()).toMatchObject({ routingMode: 'selected', selectedApps: [] });
+    expect((await h.manager.connect()).ok).toBe(false);
+    await h.manager.setRoutingMode('all');
+    await h.manager.connect();
     expect(h.vless.calls[1].rules).toMatchObject({ routingMode: 'all', selectedApps: [] });
     await h.manager.close();
   });
@@ -574,6 +606,7 @@ describe('VpnManager kill switch and watchdog', () => {
     const unblocked = await other.manager.disconnect(true); // "Снять блокировку"
     expect(unblocked.ok && unblocked.state).toMatchObject({ phase: 'off', killSwitchActive: false });
     expect(other.rulesInstalled.value).toBe(false);
+    expect(other.settings()).toMatchObject({ routingMode: 'selected', selectedApps: [] });
   });
 
   it('keeps the experimental switch while blocked and prevents disabling the protection', async () => {

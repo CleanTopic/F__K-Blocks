@@ -1,3 +1,5 @@
+import { CiscoIsolation } from './cisco-isolation';
+import type { CiscoIsolationState } from '../shared/contracts';
 import { existsSync } from 'node:fs';
 import { win32 } from 'node:path';
 import type {
@@ -163,6 +165,22 @@ function appRules(settings: VpnSettings): AppRule[] {
 }
 
 export class VpnManager {
+  private isolation = new CiscoIsolation();
+  ciscoIsolation(enabled?: boolean): Promise<CiscoIsolationState> {
+    return this.serial(async () => {
+      if (enabled === undefined) return this.isolation.state();
+      if (enabled === false) return this.isolation.stop();
+      const unavailable = (message: string) => ({ ...this.isolation.state(), message });
+      if (!this.deps.supported || this.closed || !CAN_CHANGE.includes(this.phase))
+        return unavailable('Сначала отключите встроенный VPN.');
+      const paths = (await this.deps.readSettings()).ciscoApps;
+      if (!paths?.length) return unavailable('Назначьте приложениям маршрут Cisco и сохраните.');
+      const status = await this.deps.ciscoStatus?.();
+      if (!status?.connected) return unavailable('Сначала подключите Cisco.');
+      await this.guardCisco(paths, status, false);
+      return this.isolation.apply(status, sandboxPrograms(paths));
+    });
+  }
   private ciscoKey = '';
   private boundAdapter?: string;
   private tunnelGuard?: { paths: string[]; status: CiscoStatus };
@@ -188,6 +206,7 @@ export class VpnManager {
       if (this.closed) return;
       const paths = (await this.deps.readSettings()).ciscoApps;
       if (!paths?.length) return;
+      if (this.isolation.state().enabled) await this.isolation.apply(status, sandboxPrograms(paths));
       const tun = this.session?.profile.kind === 'vless';
       await this.guardCisco(paths, status, tun && this.boundAdapter === status.adapter);
       if (tun && this.phase === 'on' && status.connected && this.boundAdapter !== status.adapter)
@@ -231,7 +250,7 @@ export class VpnManager {
       const next: VpnSettings = {
         ...current,
         selectedApps: groups.vless,
-        routingMode: groups.vless.length ? 'selected' : 'all',
+        routingMode: groups.vless.length || groups.cisco.length ? 'selected' : current.routingMode,
         killSwitch: groups.vless.length ? true : current.killSwitch,
         bypassApps: groups.direct,
         zapretApps: groups.zapret,
@@ -248,6 +267,10 @@ export class VpnManager {
         }
       }
       const result = await this.editApps(() => next, this.phase === 'on');
+      if (result.ok && status && this.isolation.state().enabled) {
+        const filter = await this.isolation.apply(status, sandboxPrograms(groups.cisco));
+        if (filter.enabled && !filter.active) return fail('Маршруты сохранены. ' + filter.message);
+      }
       if (status && !result.ok)
         await this.guardCisco(current.ciscoApps ?? [], status, !!this.session && this.boundAdapter === status.adapter);
 
@@ -467,7 +490,7 @@ export class VpnManager {
           ...s,
           selectedApps: selected,
           killSwitch: true,
-          routingMode: selected.length ? 'selected' : 'all',
+          routingMode: selected.length ? 'selected' : s.routingMode,
           blockedApps: s.blockedApps.filter(notSelected),
           bypassApps: s.bypassApps.filter(notSelected),
         }),
@@ -526,7 +549,9 @@ export class VpnManager {
     if (reconnect) {
       // The new programs are blocked before stopping the old tunnel, including on a failed restart.
       this.stopTimers();
-      await this.stopConnection(false);
+      const stopped = await this.stopConnection(false);
+      // An empty selection means the tunnel stays off until the user picks an app or explicitly selects all.
+      if (next.routingMode === 'selected' && !next.selectedApps.length) return stopped;
       if (this.closed || signal?.aborted) return this.result();
       return this.startConnection();
     }
@@ -576,6 +601,7 @@ export class VpnManager {
       return fail('VPN уже подключён или меняет состояние.');
     if (!this.deps.supported) return fail('VPN доступен только в Windows.');
     const settings = await this.deps.readSettings();
+    if (this.isolation.state().enabled) return fail('Сначала выключите изоляцию Cisco в Sandbox.');
     if (!settings.experimental) return fail('Включите экспериментальный режим.');
     const profile = settings.activeProfileId ? await this.deps.profiles.get(settings.activeProfileId) : null;
     if (!profile) return fail('Выберите профиль.');
@@ -746,7 +772,7 @@ export class VpnManager {
     if (unblock && this.phase === 'blocked' && this.killSwitchHeld) {
       const settings = await this.deps.readSettings();
       if (protectedPrograms(settings).length) {
-        return this.editApps((s) => ({ ...s, selectedApps: [], routingMode: 'all' }));
+        return this.editApps((s) => ({ ...s, selectedApps: [] }));
       }
       // Rules can survive a lost preferences file. Keep a recovery path.
       await this.releaseKillSwitch();
@@ -780,6 +806,7 @@ export class VpnManager {
     this.stopTimers();
     await this.serial(async () => {
       this.offExit?.();
+      this.isolation.stop();
       await this.removeTunAllowance().catch(() => undefined);
       for (const backend of Object.values(this.deps.backends)) {
         await backend.stop().catch(() => undefined);

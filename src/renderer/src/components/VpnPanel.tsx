@@ -64,6 +64,12 @@ export function VpnPanel({ sandbox = false, onRoutesSaved }: { sandbox?: boolean
   const cisco = state.supported && (
     <CiscoPanel
       installed={!!state.ciscoInstalled}
+      assignments={
+        state.appRoutes
+          ?.filter((r) => r.route === 'cisco')
+          .map((r) => r.path)
+          .join('|') ?? ''
+      }
       busy={busy || switching}
       blocked={connected}
       open={() => void exec((api) => api.openCisco())}

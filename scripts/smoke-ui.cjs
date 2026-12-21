@@ -202,6 +202,7 @@ const flow = `(async () => {
   await waitFor(()=>!button('Подключить Cisco').disabled);
   button('Подключить Cisco').click();
   out.ciscoPolled = await waitFor(()=>!!button('Отключить Cisco') && text().includes('10.90.0.2'));
+  out.ciscoModes=text().includes('IPv4 — через VPN только сети')&&text().includes('IPv6 — трафик заблокирован');
   button('Отключить Cisco').click();
   out.ciscoDisconnected = await waitFor(()=>!!button('Подключить Cisco'));
   fill(document.getElementById('vpn-import-text'),'https://example.org/sub/mock');
@@ -224,9 +225,9 @@ const flow = `(async () => {
   out.sandboxIcons = await waitFor(()=>!!document.querySelector('.installed-tile img'));
   button('Развернуть список').click();
   out.sandboxExpanded = await waitFor(()=>!!document.querySelector('.installed-grid.expanded'));
-  fill(document.querySelector('.installed-search input'),'Test79.exe');
+  fill(document.querySelector('.installed-search input[type=search]'),'Test79.exe');
   out.sandboxSearch = await waitFor(()=>document.querySelectorAll('.installed-tile').length===1 && text().includes('Demo 79'));
-  fill(document.querySelector('.installed-search input'),'');
+  fill(document.querySelector('.installed-search input[type=search]'),'');
   button('Свернуть список').click();
   const addButtons = () => [...document.querySelectorAll('button')].filter((b) => b.innerText.trim() === 'Добавить программу');
   addButtons()[0].click();
@@ -275,6 +276,12 @@ const flow = `(async () => {
   out.sandboxPending=await waitFor(()=>document.querySelectorAll('.installed-tile[data-assigned=true]').length===5);
   button('Сохранить маршруты').click();
   out.sandboxApplied=await waitFor(()=>!button('Сохранить маршруты') && route('Demo 78')?.value==='cisco' && route('Demo 77')?.value==='zapret' && route('Demo 76')?.value==='direct');
+  button('Показать TCP на плитках').click();
+  out.tcpSample=await waitFor(()=>tile('Demo 78')?.innerText.includes('Ethernet 2 · 3 TCP'));
+  fill(document.querySelector('[aria-label="Домен для проверки маршрута"]'),'example.org');
+  await waitFor(()=>!button('Проверить сайт и IP').disabled);
+  button('Проверить сайт и IP').click();
+  out.routeResult=await waitFor(()=>text().includes('внешний IP 203.0.113.1')&&text().includes('example.org · 192.0.2.3 → Ethernet 2'));
   button('VPN').click();
   await waitFor(() => !!document.getElementById('vpn-status-title'));
   window.smokeProbe.vpnBlocked();
@@ -285,6 +292,17 @@ const flow = `(async () => {
   await waitFor(() => !!document.getElementById('sandbox-title'));
   killSwitchSwitch().click();
   out.vpnKillSwitchOff = await waitFor(() => killSwitchSwitch()?.getAttribute('aria-checked') === 'false');
+  const isolation=()=>document.querySelector('[aria-label="Разрешать Cisco только выбранным программам"]');
+  out.isolationNeedsCisco=isolation()?.disabled;
+  await waitFor(()=>!button('Открыть Cisco').disabled);
+  fill(document.querySelector('[aria-label="Сервер Cisco"]'),'vpn.example.org');
+  await waitFor(()=>!button('Подключить Cisco').disabled);
+  button('Подключить Cisco').click();
+  await waitFor(()=>!isolation()?.disabled);
+  isolation().click();
+  out.isolationActive=await waitFor(()=>text().includes('Изоляция Cisco активна.'));
+  isolation().click();
+  out.isolationOff=await waitFor(()=>isolation()?.getAttribute('aria-checked')==='false');
 
   out.payloads = window.smokeProbe.payloads();
   out.calls = window.smokeProbe.calls();
@@ -367,6 +385,7 @@ app
       'getSettings',
       'vpn:disconnect', // "Очистить sandbox и снять блокировку"
       'vpn:setKillSwitch:false',
+      'vpn:cisco:connect:vpn.example.org',
     ];
     const payloadsOk = (payloads) =>
       payloads.length === 11 &&

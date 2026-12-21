@@ -180,7 +180,30 @@ export interface AppRule {
   path: string;
   route: AppRoute;
 }
+export interface RouteSample {
+  path: string;
+  adapters: string[];
+  count: number;
+}
+export interface SiteRoute {
+  address: string;
+  adapter: string;
+  publicIp?: string;
+  host: string;
+}
+export interface RouteReport {
+  apps: RouteSample[];
+  sites: SiteRoute[];
+  message?: string;
+}
+export interface CiscoIsolationState {
+  enabled: boolean;
+  active: boolean;
+  message?: string;
+}
 export interface CiscoStatus {
+  ipv4Mode?: string;
+  ipv6Mode?: string;
   installed: boolean;
   connected: boolean;
   adapter?: string;
@@ -242,6 +265,8 @@ export interface InstalledApp {
 }
 
 export interface VpnApi {
+  ciscoIsolation(enabled?: boolean): Promise<CiscoIsolationState>;
+  routeCheck(host?: string): Promise<RouteReport>;
   applyRoutes(rules: AppRule[]): Promise<VpnResult>;
   ciscoStatus(): Promise<CiscoStatus>;
   ciscoAction(action: 'connect' | 'disconnect', host?: string): Promise<CiscoStatus>;

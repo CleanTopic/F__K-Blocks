@@ -5,7 +5,8 @@ import { defaultVpnSettings } from '../../../shared/vpn';
 import { useVpn } from '../hooks/useVpn';
 import { strings } from '../strings';
 import { VpnPanel } from './VpnPanel';
-import { assignRoute } from './AppRoutes';
+import { assignRoute, RouteResults } from './AppRoutes';
+import { ciscoMode } from './CiscoPanel';
 
 vi.mock('../hooks/useVpn', () => ({ useVpn: vi.fn() }));
 
@@ -27,6 +28,29 @@ function render(sandbox: boolean, selected = false, active = false, patch: Parti
 }
 
 describe('VpnPanel', () => {
+  it('distinguishes tunnel policy from process selection', () => {
+    expect(ciscoMode('Split Include')).toContain('только сети');
+    expect(ciscoMode('Split Exclude')).toContain('кроме исключений');
+    expect(ciscoMode('Drop All Traffic')).toContain('заблокирован');
+    expect(ciscoMode('Tunnel All Traffic')).toContain('весь трафик');
+    expect(ciscoMode()).toContain('неизвестен');
+  });
+  it('shows the system route and the external IP probes separately', () => {
+    const markup = renderToStaticMarkup(
+      <RouteResults
+        report={{
+          apps: [{ path: 'C:\\Test.exe', adapters: ['Ethernet 2'], count: 2 }],
+          sites: [
+            { host: 'example.org', adapter: 'Ethernet 2', address: '192.0.2.1' },
+            { host: 'api.ipify.org', adapter: 'Wi-Fi', address: '192.0.2.2', publicIp: '203.0.113.1' },
+          ],
+        }}
+      />,
+    );
+    expect(markup).toContain('192.0.2.1 → Ethernet 2</p>');
+    expect(markup).toContain('192.0.2.2 → Wi-Fi · внешний IP 203.0.113.1');
+    expect(markup).toContain('TUN');
+  });
   it('keeps profiles on the connection screen and points to sandbox', () => {
     const html = render(false);
     expect(html).toContain(t.importLabel);
@@ -57,6 +81,8 @@ describe('VpnPanel', () => {
       expect(html).toContain(t.ciscoOpen);
       expect(html).toContain('Подключить Cisco');
       expect(html).toContain('Сервер Cisco');
+      expect(html).toContain('Разрешать Cisco только выбранным программам');
+      expect(html).toContain('Сначала сохраните назначение Cisco');
       expect(render(sandbox, false, false, { supported: false })).not.toContain(t.ciscoTitle);
     }
   });
@@ -65,6 +91,8 @@ describe('VpnPanel', () => {
     const html = render(true, false, false, { appRoutes: [{ path: 'C:\\Apps\\Test.exe', route: 'direct' }] });
     expect(html.match(/type="search"/g)).toHaveLength(1);
     expect(html).toContain('Маршрут для Test.exe');
+    expect(html).toContain('Проверить сайт и IP');
+    expect(html).toContain('Показать TCP на плитках');
     expect(html).toContain('value="direct" selected=""');
     expect(html).toContain('value="vless" disabled=""');
     expect(html).toContain('По умолчанию');

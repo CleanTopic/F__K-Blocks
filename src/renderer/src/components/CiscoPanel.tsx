@@ -1,16 +1,35 @@
 import { useEffect, useState } from 'react';
-import type { CiscoStatus } from '../../../shared/contracts';
+import type { CiscoIsolationState, CiscoStatus } from '../../../shared/contracts';
 import { strings } from '../strings';
+import { Switch } from './Switch';
 
 const t = strings.vpn;
 
+export function ciscoMode(mode?: string) {
+  switch (mode?.toLowerCase()) {
+    case 'split include':
+      return 'через VPN только сети из списка Cisco';
+    case 'split exclude':
+      return 'через VPN всё, кроме исключений Cisco';
+    case 'tunnel all':
+    case 'tunnel all traffic':
+      return 'весь трафик через VPN';
+    case 'drop all traffic':
+      return 'трафик заблокирован';
+    default:
+      return mode || 'режим неизвестен';
+  }
+}
+
 export function CiscoPanel({
   installed,
+  assignments,
   busy,
   blocked,
   open,
 }: {
   installed: boolean;
+  assignments: string;
   busy: boolean;
   blocked: boolean;
   open: () => void;
@@ -89,11 +108,24 @@ export function CiscoPanel({
                 .join(' · ')
             : status?.message || (available ? 'Cisco не подключён' : t.ciscoMissing)}
       </p>
+      {connected && (
+        <p className="section-hint">
+          IPv4 — {ciscoMode(status?.ipv4Mode)}. IPv6 — {ciscoMode(status?.ipv6Mode)}. Политика шлюза действует и для
+          программ без назначения Cisco.
+        </p>
+      )}
       {error && (
         <p className="form-errors" role="alert">
           {error}
         </p>
       )}
+      <CiscoIsolation
+        key={assignments}
+        assigned={!!assignments}
+        connected={connected}
+        blocked={blocked}
+        busy={busy || pending}
+      />
       {(available || connected) && (
         <>
           <p className="section-hint">{t.ciscoHint}</p>
@@ -126,5 +158,91 @@ export function CiscoPanel({
         </>
       )}
     </section>
+  );
+}
+
+const isolationLabel = 'Разрешать Cisco только выбранным программам';
+
+function CiscoIsolation({
+  assigned,
+  connected,
+  blocked,
+  busy,
+}: {
+  assigned: boolean;
+  connected: boolean;
+  blocked: boolean;
+  busy: boolean;
+}) {
+  const [state, setState] = useState<CiscoIsolationState>();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (busy || saving || !window.zapret.vpn.ciscoIsolation) return;
+    let active = true;
+    const read = () =>
+      window.zapret.vpn
+        .ciscoIsolation()
+        .then((value) => {
+          if (active) setState(value);
+        })
+        .catch(() => {
+          if (active) setError('Не удалось проверить изоляцию Cisco.');
+        });
+    void read();
+    const timer = state?.enabled ? setInterval(() => void read(), 5000) : undefined;
+    return () => {
+      clearInterval(timer);
+      active = false;
+    };
+  }, [busy, connected, blocked, saving, state?.enabled]);
+  async function change(enabled: boolean) {
+    setSaving(true);
+    setError('');
+    try {
+      setState(await window.zapret.vpn.ciscoIsolation(enabled));
+    } catch {
+      setError('Не удалось изменить изоляцию Cisco. Проверьте состояние брандмауэра Windows.');
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <>
+      <Switch
+        label={isolationLabel}
+        ariaLabel={isolationLabel}
+        checked={!!state?.enabled}
+        disabled={!state || busy || saving || (!state.enabled && (blocked || !assigned || !connected))}
+        onChange={(enabled) => void change(enabled)}
+      />
+      <p className="section-hint">
+        Остальные программы вашей учётной записи Windows смогут выходить напрямую, где это разрешено. Сайты с
+        обязательным маршрутом Cisco, например myip.com, могут стать недоступны. DNS и системные службы работают
+        отдельно. Изоляция остальных программ завершится при выходе из F__K Blocks. Перед запуском VLESS выключите
+        изоляцию.
+      </p>
+      <p className="section-hint" role="status">
+        {saving
+          ? 'Применяем правила Cisco…'
+          : state?.message ||
+            (state?.enabled
+              ? state.active
+                ? 'Изоляция Cisco активна.'
+                : 'Изоляция Cisco пока не активна.'
+              : !assigned
+                ? 'Сначала сохраните назначение Cisco в Sandbox.'
+                : blocked
+                  ? 'Для включения отключите встроенный VPN.'
+                  : !connected
+                    ? 'Для включения подключите Cisco.'
+                    : '')}
+      </p>
+      {error && (
+        <p role="alert" className="form-errors">
+          {error}
+        </p>
+      )}
+    </>
   );
 }

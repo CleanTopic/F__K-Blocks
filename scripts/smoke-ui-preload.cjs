@@ -197,13 +197,29 @@ const vpnListKey = { bypass: 'bypassApps', blocked: 'blockedApps', selected: 'se
 const vpnOk = () => ({ ok: true, state: clone(vpnState) });
 const vpnSettings = (patch) => vpnEmit({ settings: { ...vpnState.settings, ...patch } });
 let ciscoConnected = false;
+let isolated = false;
 const ciscoStatus = () => ({
   installed: true,
   connected: ciscoConnected,
+  ipv4Mode: 'Split Include',
+  ipv6Mode: 'Drop All Traffic',
   addresses: ciscoConnected ? ['10.90.0.2'] : [],
 });
 const vpn = {
   ciscoStatus: async () => ciscoStatus(),
+  ciscoIsolation: async (enabled) => {
+    if (enabled !== undefined) isolated = enabled;
+    return { enabled: isolated, active: isolated && ciscoConnected };
+  },
+  routeCheck: async (host) => ({
+    apps: [{ path: 'C:/Apps/Test78.exe', count: 3, adapters: ['Ethernet 2'] }],
+    sites: host
+      ? [
+          { host, address: '192.0.2.3', adapter: 'Ethernet 2' },
+          { host: 'api.ipify.org', address: '192.0.2.1', adapter: 'Wi-Fi', publicIp: '203.0.113.1' },
+        ]
+      : [],
+  }),
   ciscoAction: async (action, host) => {
     calls.push('vpn:cisco:' + action + (host ? ':' + host : ''));
     ciscoConnected = action === 'connect';

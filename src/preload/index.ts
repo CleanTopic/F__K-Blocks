@@ -27,6 +27,8 @@ const Channel = {
 } as const;
 
 const VpnChannel = {
+  ciscoIsolation: 'vpn:cisco-isolation',
+  routeCheck: 'vpn:route-check',
   ciscoStatus: 'vpn:cisco-status',
   ciscoAction: 'vpn:cisco-action',
   applyRoutes: 'vpn:apply-routes',
@@ -53,6 +55,8 @@ const VpnChannel = {
 } as const;
 
 const vpn: VpnApi = {
+  ciscoIsolation: (enabled) => ipcRenderer.invoke(VpnChannel.ciscoIsolation, enabled),
+  routeCheck: (host) => ipcRenderer.invoke(VpnChannel.routeCheck, host),
   ciscoStatus: () => ipcRenderer.invoke(VpnChannel.ciscoStatus),
   ciscoAction: (action, host) => ipcRenderer.invoke(VpnChannel.ciscoAction, action, host),
   applyRoutes: (rules) => ipcRenderer.invoke(VpnChannel.applyRoutes, rules),

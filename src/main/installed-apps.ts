@@ -146,6 +146,7 @@ export function installedAppCatalog(scan: () => Promise<InstalledApp[]>) {
         });
       return pending;
     },
+    paths: () => [...allowed],
     accepts(value: unknown): value is string {
       return typeof value === 'string' && allowed.has(value);
     },

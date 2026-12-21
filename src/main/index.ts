@@ -1,3 +1,4 @@
+import { routeCheck } from './route-check';
 import { ciscoStatus, ciscoAction, findCiscoClient } from './cisco';
 import { isChatGptPackage, MAX_VPN_IMPORT_BYTES } from '../shared/vpn';
 import { DomainMemory } from './domain-memory';
@@ -87,6 +88,8 @@ const Channel = {
 } as const;
 
 const VpnChannel = {
+  ciscoIsolation: 'vpn:cisco-isolation',
+  routeCheck: 'vpn:route-check',
   ciscoStatus: 'vpn:cisco-status',
   ciscoAction: 'vpn:cisco-action',
   applyRoutes: 'vpn:apply-routes',
@@ -490,8 +493,19 @@ function registerVpnIpc(): void {
       return { ok: false, message: error instanceof Error ? error.message : 'Не удалось выполнить действие.' };
     }
   };
+  handle(VpnChannel.ciscoIsolation, (_e, enabled) => {
+    if (enabled !== undefined && typeof enabled !== 'boolean') throw new Error('Некорректное значение.');
+    return vpn!.ciscoIsolation(enabled);
+  });
+  handle(VpnChannel.routeCheck, async (_e, host) => {
+    const rules = (await vpn!.getState()).appRoutes ?? [];
+    return routeCheck(
+      [...new Set([...catalog.paths(), ...rules.map((r) => r.path)])],
+      host === undefined ? undefined : text(host),
+    );
+  });
   handle(VpnChannel.ciscoStatus, async () => {
-    const status = await ciscoStatus();
+    const status = await ciscoStatus(true);
     await vpn!.refreshCisco(status);
     return status;
   });
