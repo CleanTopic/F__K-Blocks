@@ -26,6 +26,7 @@ export const SYSTEM32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'Syst
 const POWERSHELL = path.join(SYSTEM32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 
 mkdirSync(ARTIFACTS, { recursive: true });
+mkdirSync(WORK, { recursive: true });
 // Named after the entry script (zapret.mjs -> zapret).
 const NAME = path.basename(process.argv[1] ?? 'e2e', '.mjs');
 const logFile = path.join(ARTIFACTS, `${NAME}.log`);
@@ -221,6 +222,8 @@ export function curl(exe, url, { maxTime = 10, extra = [] } = {}) {
 
 // ---- the application -----------------------------------------------------------------------------------------------
 
+// The runner has no GPU: Chromium's GPU process cannot start there, so it runs inside the browser process.
+const APP_ARGS = (process.env.FKB_E2E_APP_ARGS ?? '--disable-gpu --in-process-gpu').split(' ').filter(Boolean);
 export const E2E_TOKEN = randomBytes(16).toString('hex');
 export const E2E_PORT = Number(process.env.FKB_E2E_CONTROL_PORT || 17555);
 
@@ -277,7 +280,7 @@ export class App {
     appendFileSync(out, `\n=== start ${new Date().toISOString()} ===\n`);
     const fd = (await import('node:fs')).openSync(out, 'a');
     this.exited = null;
-    this.child = spawn(this.exe, [], {
+    this.child = spawn(this.exe, APP_ARGS, {
       cwd: path.dirname(this.exe),
       stdio: ['ignore', fd, fd],
       windowsHide: false,

@@ -50,6 +50,15 @@ jobs:
           path: node_modules
           key: e2e-modules-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
+      # The finished package is cached on everything it is built from, so a change to the scenario scripts alone
+      # does not rebuild it.
+      - name: Cache the package
+        id: package
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: release
+          key: e2e-package-${{ runner.os }}-${{ hashFiles('src/**', 'resources/zapret2/provenance.json', 'package-lock.json', 'electron.vite.config.ts', 'scripts/*.ps1', 'scripts/*.cjs', 'build/**') }}
+
       - name: Install dependencies
         if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci --ignore-scripts
@@ -61,17 +70,21 @@ jobs:
         shell: pwsh
 
       - name: Fetch VPN engines
+        if: steps.package.outputs.cache-hit != 'true'
         run: npm run fetch-engines
         shell: pwsh
 
       - name: Pin VPN engine hashes
+        if: steps.package.outputs.cache-hit != 'true'
         run: npm run pin:vpn
         shell: pwsh
 
       - name: Build (with the test entry point)
+        if: steps.package.outputs.cache-hit != 'true'
         run: npm run build
 
       - name: Package Windows portable build
+        if: steps.package.outputs.cache-hit != 'true'
         run: npm run package:windows
         shell: pwsh
 
