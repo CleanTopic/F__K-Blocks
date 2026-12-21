@@ -185,7 +185,7 @@ const PKTMON = path.join(SYSTEM32, 'pktmon.exe');
  */
 function lookupAndInspect(exe, label) {
   const name = `fkbleak${randomBytes(5).toString('hex')}.example.com`;
-  const labelBytes = Buffer.from(name.split('.')[0]);
+  const labelText = name.split('.')[0];
   const etl = path.join(ARTIFACTS, `dns-${label}.etl`);
   const txt = path.join(ARTIFACTS, `dns-${label}.txt`);
   const began = new Date(Date.now() - 1000).toISOString();
@@ -197,13 +197,25 @@ function lookupAndInspect(exe, label) {
   curl(exe, `http://${name}/`, { maxTime: 8 });
   exec(PKTMON, ['stop']);
   let capture = 'unknown';
+  let viaTunnel = 0;
+  const physical = [];
   let packets = 0;
   try {
-    const raw = readFileSync(etl);
-    capture = raw.includes(labelBytes) ? 'seen' : 'not-seen';
     const converted = exec(PKTMON, ['etl2txt', etl, '--out', txt]);
     log(`pktmon etl2txt ${converted.code}: ${(converted.out || converted.err).slice(0, 160)}`);
-    packets = Number(/Events formatted:\s*(\d+)/.exec(converted.out)?.[1] ?? 0);
+    // Queries only (the destination port is DNS), by the source address they were sent from. The tunnel's own address
+    // means the query went into the tunnel; any other source is a physical adapter: that is what leaves the machine.
+    const lines = readFileSync(txt).toString('utf16le').split(/\r?\n/);
+    for (const line of lines) {
+      // "ip: a.b.c.d.port > ..." on the tunnel adapter, "<macs>, ethertype IPv4 (0x0800), length N: a.b.c.d.port > ..." on Ethernet
+      const m = /(?:\bip6?: |, length \d+: )(\S+)\.(\d+) > (\S+)\.(\d+): (.*)$/.exec(line);
+      if (!m || !['53', '853'].includes(m[4])) continue;
+      packets++;
+      const tunnel = m[1] === '172.19.0.1' || m[1].toLowerCase().startsWith('fdfe:dcba:9876:');
+      if (m[5].includes(labelText) && tunnel) viaTunnel++;
+      if (!tunnel) physical.push(`${m[1]} > ${m[3]}: ${m[5].slice(0, 90)}`);
+    }
+    capture = physical.some((q) => q.includes(labelText)) ? 'seen' : 'not-seen';
   } catch (error) {
     log(`pktmon capture unreadable: ${error}`);
   }
@@ -221,7 +233,7 @@ function lookupAndInspect(exe, label) {
         .match(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g) ?? [],
     ),
   ];
-  return { name, capture, packets, events: events.length, asked: seen };
+  return { name, capture, viaTunnel, physical, packets, events: events.length, asked: seen };
 }
 
 /** A sing-box of the app's own folder, running on its own, and the pid file the app keeps for its engine. */
@@ -376,6 +388,10 @@ try {
   await step('DNS of a Sandbox program while the tunnel is up (measurement)', () => {
     const r = lookupAndInspect(SANDBOX_A, 'connected');
     note('DNS while connected', `capture ${r.capture}; DNS Client asked ${r.asked.join(', ') || '-'}`);
+    assert(
+      !r.physical.length,
+      `queries left from physical addresses while the tunnel is up: ${r.physical.slice(0, 3).join(' | ')}`,
+    );
   });
 
   // ---- the tunnel breaks ----------------------------------------------------------------------------------------------
@@ -424,7 +440,12 @@ try {
       const r = lookupAndInspect(SANDBOX_A, 'outage');
       note('DNS during the outage', `capture ${r.capture}; DNS Client asked ${r.asked.join(', ') || '-'}`);
       assert(r.capture === 'not-seen', `the name ${r.name} was seen on a physical adapter during the outage`);
-      return `capture ${r.capture}, ${r.packets} DNS packets of anyone on the adapters`;
+      // Not only this name: no query of any program may leave from a physical address while the tunnel is down.
+      assert(
+        !r.physical.length,
+        `queries left from physical addresses during the outage: ${r.physical.slice(0, 3).join(' | ')}`,
+      );
+      return `capture ${r.capture}; ${r.viaTunnel} queries for the name went to the tunnel adapter; ${r.packets} queries in all, none from a physical address`;
     },
   );
 
@@ -488,6 +509,10 @@ try {
   await step('strict DNS with no tunnel: the same lookup does not leak; switched off, it does (control)', async () => {
     const strict = lookupAndInspect(SANDBOX_A, 'blocked-strict');
     assert(strict.capture === 'not-seen', `the name ${strict.name} left the machine with no tunnel`);
+    assert(
+      !strict.physical.length,
+      `queries left from physical addresses with no tunnel: ${strict.physical.slice(0, 3).join(' | ')}`,
+    );
     const off = await rpc('vpn.setStrictDns', { args: [false] });
     assert(off.ok, 'setStrictDns(false): ' + (off.message ?? ''));
     assert(ksRules().length === PROGRAM_RULES, `rules without strict DNS: ${ksRules().length}`);
