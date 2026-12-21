@@ -17,6 +17,7 @@ lipo "$ENGINE/tpws" -verify_arch "$CPU"
 
 npm run build
 node scripts/build-mac-helper.cjs
+node scripts/build-mac-icon.cjs
 lipo out/macos/browser-proxy -verify_arch "$CPU"
 mkdir -p release
 STAGE="$(mktemp -d "$PWD/release/.mac-build.XXXXXX")"
@@ -28,6 +29,8 @@ mkdir -p "$RES/app/out"
 cp -R out/main out/preload out/renderer "$RES/app/out/"
 cp out/macos/browser-proxy "$RES/macos/browser-proxy"
 codesign --force --sign - "$RES/macos/browser-proxy"
+cp out/macos/icon.icns "$RES/icon.icns"
+rm "$RES/electron.icns"
 cp LICENSE THIRD_PARTY_NOTICES.md "$RES/"
 cp "$ENGINE/tpws" "$ENGINE/LICENSE.txt" "$ENGINE/provenance.json" "$RES/macos/"
 cat > "$RES/app/package.json" <<JSON
@@ -40,6 +43,7 @@ PLIST="$APP/Contents/Info.plist"
 plutil -replace CFBundleExecutable -string "F__K Blocks" "$PLIST"
 plutil -remove ElectronAsarIntegrity "$PLIST"
 mv "$RES/default_app.asar" "$STAGE/default_app.asar"
+plutil -replace CFBundleIconFile -string icon.icns "$PLIST"
 plutil -replace CFBundleName -string "F__K Blocks" "$PLIST"
 plutil -replace CFBundleDisplayName -string "F__K Blocks" "$PLIST"
 plutil -replace CFBundleIdentifier -string "com.cleantopic.fkblocks" "$PLIST"

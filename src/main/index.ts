@@ -766,6 +766,10 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(async () => {
     hardenSession();
+    // A packaged bundle carries icon.icns; the stock Electron bundle used in development needs it set explicitly.
+    if (process.platform === 'darwin' && !app.isPackaged) {
+      app.dock?.setIcon(path.join(app.getAppPath(), 'out', 'macos', 'icon.png'));
+    }
     store = new PreferencesStore(preferencesFile());
     if (process.platform === 'win32') {
       domainMemory = new DomainMemory(app.getPath('userData'));

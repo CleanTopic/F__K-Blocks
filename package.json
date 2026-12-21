@@ -8,7 +8,7 @@
   "type": "module",
   "main": "./out/main/index.js",
   "scripts": {
-    "predev": "node scripts/gen-integrity.cjs && node scripts/build-mac-helper.cjs",
+    "predev": "node scripts/gen-integrity.cjs && node scripts/build-mac-helper.cjs && node scripts/build-mac-icon.cjs",
     "dev": "electron-vite dev",
     "gen:integrity": "node scripts/gen-integrity.cjs",
     "verify:integrity": "node scripts/gen-integrity.cjs --check",
