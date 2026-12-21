@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appFileName, normalizeAppPath, parseVpnSettings, withApp, withoutApp } from './vpn';
+import { appFileName, movedStorePath, normalizeAppPath, parseVpnSettings, withApp, withoutApp } from './vpn';
 
 describe('normalizeAppPath', () => {
   it('accepts a local .exe path, normalises slashes and the drive letter', () => {
@@ -72,5 +72,19 @@ describe('parseVpnSettings routing fields', () => {
     const parsed = parseVpnSettings({ selectedApps: ['C:\\a.exe', 'C:\\b.exe'], blockedApps: ['c:\\A.EXE'] });
     expect(parsed.selectedApps).toEqual(['C:\\b.exe']);
     expect(parsed.blockedApps).toEqual(['C:\\A.EXE']);
+  });
+});
+
+describe('movedStorePath', () => {
+  const pkg = (version: string, exe = 'app\\ChatGPT.exe') =>
+    `C:\\Program Files\\WindowsApps\\OpenAI.Codex_${version}_x64__2p2nqsd0c76g0\\${exe}`;
+  it('finds the same file of the updated package, preferring the highest version', () => {
+    const known = [pkg('1.2.3.0'), pkg('1.10.0.0'), pkg('1.9.0.0'), pkg('1.10.0.0', 'app\\Other.exe')];
+    expect(movedStorePath(pkg('1.0.0.0'), known)).toBe(pkg('1.10.0.0'));
+  });
+  it('ignores other packages, other publishers and ordinary paths', () => {
+    expect(movedStorePath(pkg('1.0.0.0'), [pkg('1.0.0.0'), 'C:\\Apps\\ChatGPT.exe'])).toBeNull();
+    expect(movedStorePath(pkg('1.0.0.0').replace('2p2nqsd0c76g0', 'other'), [pkg('2.0.0.0')])).toBeNull();
+    expect(movedStorePath('C:\\Apps\\a.exe', [pkg('2.0.0.0')])).toBeNull();
   });
 });

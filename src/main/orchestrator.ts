@@ -133,6 +133,10 @@ export class ZapretOrchestrator {
   /** The strategy of the automatic search; part of the persisted preferences. */
   private generated: GeneratedStrategy | null = null;
   private readonly removeExitListener: () => void;
+  /** The plan of the last selection, so a changed network can be checked without rewriting the hostlists. */
+  private lastPlan: ServicePlan | null = null;
+  /** The last failure was an engine that died or a missing internet: waking up may fix it, unlike a failed search. */
+  private retryOnWake = false;
   constructor(private readonly deps: OrchestratorDependencies) {
     this.removeExitListener = deps.engine.onExit((code) => {
       if (this.shuttingDown || this.state.phase === 'stopping') return;
@@ -141,6 +145,7 @@ export class ZapretOrchestrator {
       // While a selection is running it notices the exit itself (start() rejects or isRunning() is false).
       // Without a running selection nobody else would leave the transient or running phase.
       if (phase === 'on' || ((phase === 'checking' || phase === 'testing') && !this.action)) {
+        this.retryOnWake = true;
         this.publish({
           ...this.state,
           phase: 'error',
@@ -167,6 +172,8 @@ export class ZapretOrchestrator {
     return structuredClone(this.state);
   }
   private publish(state: ZapretState): void {
+    if (state.phase !== this.state.phase)
+      this.log(`Состояние zapret: ${this.state.phase} → ${state.phase}${state.detail ? `. ${state.detail}` : ''}`);
     this.state = state;
     this.deps.onState?.(this.getState());
   }
@@ -203,6 +210,62 @@ export class ZapretOrchestrator {
       detail: 'Автоматический запуск отключён в прошлой сессии.',
     });
     return this.getState();
+  }
+  /**
+   * The computer woke up or the network changed. An engine that died or a selection that failed without internet is
+   * started again; after a network change a running strategy is checked once more, because another provider may block
+   * differently. A failed full search is repeated only when the network really changed.
+   */
+  async recheck(reason: string, networkChanged: boolean): Promise<void> {
+    if (this.closed || this.shuttingDown || this.stopping || this.action) return;
+    if (!this.wantEnabled || !this.preferences.enabled) return;
+    const { phase } = this.state;
+    if (phase === 'error') {
+      if (!networkChanged && !this.retryOnWake) return;
+      this.log(`После события «${reason}» повторяем запуск защиты.`);
+      await this.enable();
+      return;
+    }
+    if (phase !== 'on') return;
+    if (!this.deps.engine.isRunning()) {
+      this.log(`После события «${reason}» процесс движка не найден, запускаем заново.`);
+      return this.startOver();
+    }
+    if (!networkChanged || !this.lastPlan) return;
+    if (await this.stillWorks(this.lastPlan)) {
+      this.log(`После события «${reason}» стратегия «${this.state.strategy}» работает.`);
+      return;
+    }
+    this.log(`После события «${reason}» стратегия «${this.state.strategy}» не подтверждена, подбираем заново.`);
+    return this.startOver();
+  }
+  private async startOver(): Promise<void> {
+    await this.finishDisable(false);
+    if (this.wantEnabled && !this.closed) await this.enable();
+  }
+  /** Two checks of the decisive pages: one failure may be a hiccup of the new network; offline proves nothing. */
+  private async stillWorks(plan: ServicePlan): Promise<boolean> {
+    const controller = new AbortController();
+    this.controller = controller;
+    let works = true;
+    const action = (async () => {
+      try {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const result = await this.deps.probe(controller.signal, plan, 'web', { failFast: true });
+          works = controller.signal.aborted || result.ok || result.offline;
+          if (works) return;
+        }
+      } catch {
+        works = true;
+      } finally {
+        if (this.controller === controller) this.controller = null;
+      }
+    })().then(() => this.getState());
+    this.action = action;
+    await action.finally(() => {
+      if (this.action === action) this.action = null;
+    });
+    return works;
   }
   setEnabled(enabled: boolean): Promise<ZapretState> {
     this.wantEnabled = enabled;
@@ -245,6 +308,8 @@ export class ZapretOrchestrator {
     let active = false;
     let autoChecked = 0;
     let autoTotal = 0;
+    let sawOffline = false;
+    this.retryOnWake = false;
     try {
       const report = checked ?? (await this.deps.inspect());
       if (
@@ -261,6 +326,7 @@ export class ZapretOrchestrator {
         detail: 'Проверяем готовность встроенного комплекта.',
       });
       const plan = await this.deps.loadPlan();
+      this.lastPlan = plan;
       const exclude = !plan.zapretApps?.length;
       const files = exclude ? plan.zapretExcludedApps : plan.zapretApps;
       if (files?.length) {
@@ -396,6 +462,7 @@ export class ZapretOrchestrator {
             retryDomains = domains.update(lastReport);
           }
           probeMs = Date.now() - probeStarted;
+          if (lastReport.offline) sawOffline = true;
           this.publish({ ...this.state, results: lastReport.results });
           if (controller.signal.aborted) throw abortError();
           const works = lastReport.ok && this.deps.engine.isRunning();
@@ -574,6 +641,7 @@ export class ZapretOrchestrator {
       );
     } catch (error) {
       if (active || this.deps.engine.isRunning()) await this.deps.engine.stop().catch(() => undefined);
+      this.retryOnWake = sawOffline;
       const timedOut = timedOutAfterMs !== null;
       const cancelled = !timedOut && (controller.signal.aborted || (error as Error)?.name === 'AbortError');
       if (timedOut) this.log(`Подбор стратегии прерван по таймауту (${timedOutAfterMs} мс).`);
@@ -732,7 +800,17 @@ export class ZapretOrchestrator {
         await this.persistDisabled();
       }
       this.shuttingDown = false;
-      this.publish({ ...this.state, phase: 'off', enabled: false, progress: null, detail: 'Защита выключена.' });
+      // A process that survived the kill must not be reported as stopped.
+      const stuck = this.deps.engine.isRunning();
+      this.publish({
+        ...this.state,
+        phase: stuck ? 'error' : 'off',
+        enabled: false,
+        progress: null,
+        detail: stuck
+          ? 'Не удалось остановить процесс движка. Завершите winws2.exe в диспетчере задач.'
+          : 'Защита выключена.',
+      });
     }
     return this.getState();
   }

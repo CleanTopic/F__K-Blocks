@@ -4,12 +4,14 @@ import { isChatGptPackage, MAX_VPN_IMPORT_BYTES } from '../shared/vpn';
 import { DomainMemory } from './domain-memory';
 import { DomainSearch } from './domain-search';
 import { openDonate } from './donate';
+import { watchNetwork } from './network-watch';
 import {
   app,
   BrowserWindow,
   clipboard,
   dialog,
   ipcMain,
+  powerMonitor,
   safeStorage,
   session,
   shell,
@@ -148,8 +150,12 @@ async function loadPlan(): Promise<ServicePlan> {
   const { settings, vpn } = await store!.read();
   const plan = buildServicePlan(settings);
   const excluded = [...vpn.bypassApps, ...(vpn.ciscoApps ?? [])];
-  if (process.platform === 'win32' && !plan.zapretApps && excluded.length)
+  if (process.platform === 'win32' && !plan.zapretApps && excluded.length) {
     plan.zapretExcludedApps = sandboxPrograms([...excluded, path.join(vpnEngineRoot('sing-box'), 'sing-box.exe')]);
+    appLog?.write(
+      `[zapret] исключены из обработки (маршруты Sandbox «мимо VPN»/Cisco): ${plan.zapretExcludedApps.map((file) => path.win32.basename(file)).join(', ')}`,
+    );
+  }
   if (plan.zapretApps) {
     if (process.platform !== 'win32') throw new Error('Выбор приложений zapret доступен только в Windows.');
     plan.zapretApps = sandboxPrograms(plan.zapretApps);
@@ -420,6 +426,8 @@ function createVpnManager(): VpnManager {
         }
       : undefined,
     killSwitch: new VpnKillSwitch(runFirewall),
+    log: (message) => appLog?.write(`[vpn] ${message}`),
+    installedPaths: async () => (await catalog.list()).map((item) => item.path),
     readSettings: async () => {
       const { vpn, settings } = await store!.read();
       return { ...vpn, zapretApps: settings.zapretApps ?? [] };
@@ -734,6 +742,33 @@ function shutdownOnce(): Promise<unknown> {
   return shutdown.run();
 }
 
+/** Sleep, wake-up and a changed network: engines and the tunnel are checked at once instead of after minutes. */
+function watchSystemEvents(): void {
+  const names = (fingerprint: string) =>
+    fingerprint
+      .split(';')
+      .map((row) => row.split('=')[0])
+      .filter(Boolean)
+      .join(', ') || 'нет';
+  const recheck = (reason: string, networkChanged: boolean) => {
+    if (shutdown) return;
+    void vpn?.recheck(reason).catch(() => undefined);
+    void orchestrator?.recheck(reason, networkChanged).catch(() => undefined);
+  };
+  powerMonitor.on('suspend', () => appLog?.write('[система] компьютер уходит в сон'));
+  powerMonitor.on('resume', () => {
+    appLog?.write('[система] компьютер проснулся, через 5 с проверяем движки и туннель');
+    // Wi-Fi and the adapters need a moment to come back.
+    setTimeout(() => recheck('пробуждение', false), 5000).unref();
+  });
+  watchNetwork({
+    onChange: (from, to) => {
+      appLog?.write(`[система] сеть изменилась: ${names(from)} → ${names(to)}`);
+      recheck('смена сети', true);
+    },
+  });
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -794,6 +829,7 @@ if (!app.requestSingleInstanceLock()) {
       void checkCisco();
       setInterval(() => void checkCisco(), 30000).unref();
     }
+    watchSystemEvents();
     updates = createUpdateChecker();
     registerIpc();
     mainWindow = createWindow();

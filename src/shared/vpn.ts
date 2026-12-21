@@ -7,6 +7,34 @@ import type { VpnRoutingMode, VpnSettings } from './contracts';
 export const isChatGptPackage = (file: string): boolean =>
   /[\\/]WindowsApps[\\/]OpenAI\.Codex_[^\\/]+[\\/]app[\\/]ChatGPT\.exe$/i.test(file);
 
+// Store packages live in WindowsApps\<Name>_<Version>_<Arch>_<ResourceId>_<PublisherId>; an update changes the version.
+const STORE_PATH = /^(.+\\WindowsApps\\)([^\\_]+)_([\d.]+)_([^\\_]+)_([^\\_]*)_([^\\_]+)\\(.+)$/i;
+
+export const isStorePath = (file: string): boolean => STORE_PATH.test(file);
+
+/**
+ * Where the program of an updated Store package went: the same package (name, architecture, publisher) and the same
+ * file inside it, under another version. Null when the path is not a Store path or nothing newer is known.
+ */
+export function movedStorePath(saved: string, known: readonly string[]): string | null {
+  const old = STORE_PATH.exec(saved);
+  if (!old) return null;
+  let best: { path: string; version: number[] } | null = null;
+  const newer = (a: number[], b: number[]) => {
+    for (let i = 0; i < Math.max(a.length, b.length); i++)
+      if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+    return false;
+  };
+  for (const candidate of known) {
+    const now = STORE_PATH.exec(candidate);
+    if (!now || now[3] === old[3]) continue;
+    if (![1, 2, 4, 5, 6, 7].every((i) => now[i].toLowerCase() === old[i].toLowerCase())) continue;
+    const version = now[3].split('.').map(Number);
+    if (!best || newer(version, best.version)) best = { path: candidate, version };
+  }
+  return best?.path ?? null;
+}
+
 export const MAX_VPN_APPS = 100;
 export const MAX_VPN_PROFILES = 256;
 export const MAX_VPN_IMPORT_BYTES = 1024 * 1024;

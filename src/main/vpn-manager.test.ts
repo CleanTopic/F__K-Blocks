@@ -74,6 +74,10 @@ function fakeBackend(installed = true) {
       running = false;
       for (const listener of exits) listener();
     },
+    /** The process dies without any exit event reaching the manager. */
+    vanish() {
+      running = false;
+    },
     getLog: () => ['WARN something'],
     async cleanup() {},
     async dispose() {},
@@ -90,6 +94,9 @@ function harness(
     /** Kill-switch rules left behind by an earlier run of the app. */
     killSwitchActive?: boolean;
     cisco?: boolean;
+    /** What the scan of installed programs finds, and the saved paths that are gone from the disk. */
+    scan?: string[];
+    missing?: string[];
   } = {},
 ) {
   let settings: VpnSettings = {
@@ -113,6 +120,7 @@ function harness(
     isActive: vi.fn(async () => rulesInstalled.value),
   };
   const states: VpnState[] = [];
+  const journal: string[] = [];
   const picks = [...(overrides.picks ?? [])];
   const profiles = {
     list: async () => Object.values(stored).map((profile) => profile.info),
@@ -152,6 +160,9 @@ function harness(
     backends: { vless, awg },
     firewall,
     killSwitch,
+    log: (message: string) => journal.push(message),
+    installedPaths: async () => overrides.scan ?? [],
+    fileExists: (file) => !(overrides.missing ?? []).includes(file),
     timing: { probeIntervalMs: 1000, probeFailures: 2, backoffMs: [100, 200] },
     pickProgram: async () => picks.shift() ?? null,
     pickConfigFile: async () => null,
@@ -168,6 +179,7 @@ function harness(
     killSwitch,
     rulesInstalled,
     states,
+    journal,
     settings: () => settings,
   };
 }
@@ -615,6 +627,257 @@ describe('VpnManager kill switch and watchdog', () => {
     expect(unblocked.ok && unblocked.state).toMatchObject({ phase: 'off', killSwitchActive: false });
     expect(other.rulesInstalled.value).toBe(false);
     expect(other.settings()).toMatchObject({ routingMode: 'selected', selectedApps: [] });
+  });
+
+  it('restores missing kill-switch rules at start instead of leaving the selected programs online', async () => {
+    const h = harness({ settings: selected, killSwitchActive: false });
+    await h.manager.initialize();
+    expect(h.killSwitch.apply).toHaveBeenCalledWith(selected.selectedApps, []);
+    expect(h.rulesInstalled.value).toBe(true);
+    expect(await h.manager.getState()).toMatchObject({ phase: 'blocked', killSwitchActive: true });
+  });
+
+  it('treats a failed rule query like missing rules and keeps the programs blocked', async () => {
+    const h = harness({ settings: selected, killSwitchActive: true });
+    h.killSwitch.isActive.mockRejectedValue(new Error('powershell timeout'));
+    await h.manager.initialize();
+    expect(h.killSwitch.apply).toHaveBeenCalledWith(selected.selectedApps, []);
+    expect(await h.manager.getState()).toMatchObject({ phase: 'blocked', killSwitchActive: true });
+  });
+
+  it('reports an error when the rules cannot be restored at start', async () => {
+    const h = harness({ settings: selected, killSwitchActive: false });
+    h.killSwitch.apply.mockRejectedValueOnce(new Error('Брандмауэр Windows выключен'));
+    await h.manager.initialize();
+    expect(await h.manager.getState()).toMatchObject({ phase: 'error', killSwitchActive: false });
+    expect((await h.manager.getState()).detail).toContain('Брандмауэр Windows выключен');
+  });
+
+  describe('confirming the tunnel before saying "connected"', () => {
+    it('does not report a tunnel that carries no traffic as connected', async () => {
+      const h = harness({ settings: selected });
+      h.vless.probeResult = false;
+      const pending = h.manager.connect();
+      await tick(20_000);
+      const result = await pending;
+      expect(result.ok && result.state).toMatchObject({ phase: 'blocked', killSwitchActive: true });
+      expect(result.ok && result.state.detail).toContain('трафик');
+      expect(h.vless.isRunning()).toBe(false);
+      expect(h.rulesInstalled.value).toBe(true);
+    });
+
+    it('waits for a tunnel that needs a few seconds to start passing traffic', async () => {
+      const h = harness({ settings: selected });
+      h.vless.probeResult = false;
+      const pending = h.manager.connect();
+      await tick(2500);
+      expect(phase(h)).toBe('starting');
+      h.vless.probeResult = true;
+      await tick(1000);
+      const result = await pending;
+      expect(result.ok && result.state.phase).toBe('on');
+      await h.manager.disconnect();
+    });
+
+    it('keeps backing off while a reconnect brings up a dead tunnel', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      h.vless.probeResult = false;
+      h.vless.crash();
+      await tick(0);
+      await tick(40_000);
+      expect(phase(h)).toBe('reconnecting');
+      h.vless.probeResult = true;
+      await tick(5000);
+      expect(phase(h)).toBe('on');
+      await h.manager.disconnect();
+    });
+
+    it('stops waiting when the user disconnects', async () => {
+      const h = harness({ settings: selected });
+      h.vless.probeResult = false;
+      const pending = h.manager.connect();
+      await tick(1500);
+      const off = h.manager.disconnect();
+      await tick(100);
+      await Promise.all([pending, off]);
+      expect(phase(h)).toBe('blocked');
+      expect(h.vless.isRunning()).toBe(false);
+    });
+  });
+
+  describe('journal', () => {
+    it('explains state changes, the reason for a reconnect and every rule change', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      h.vless.startError = new Error('нет сети');
+      h.vless.crash();
+      await tick(0);
+      h.vless.startError = null;
+      await tick(100);
+      await h.manager.disconnect();
+      await h.manager.disconnect(true);
+      const text = h.journal.join('\n');
+      expect(text).toContain('Состояние VPN: off → starting');
+      expect(text).toContain('Правила kill switch применены: 1 программ (Chat.exe)');
+      expect(text).toContain('starting → on');
+      expect(text).toContain('on → reconnecting. VPN остановился сам');
+      expect(text).toContain('Просим закрыть окна программ: Chat.exe');
+      expect(text).toContain('reconnecting → on');
+      expect(text).toContain('on → stopping');
+      expect(text).toContain('Правила kill switch сняты');
+      expect(text).not.toContain('vpn.example.com');
+    });
+
+    it('names the program lists that conflict with Cisco', async () => {
+      const h = harness({ settings: { ...selected, ciscoApps: ['C:\\Apps\\Chat.exe'] }, cisco: true });
+      const result = await h.manager.connect();
+      expect(result.ok).toBe(true);
+      await h.manager.addApp('selected', 'C:\\Apps\\Chat.exe');
+      expect(h.journal.join('\n')).toMatch(/Chat\.exe.*Cisco/);
+      await h.manager.disconnect();
+    });
+  });
+
+  describe('after sleep or a network change', () => {
+    it('does not wait for repeated failed probes when the tunnel is dead after waking up', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      h.vless.probeResult = false;
+      await h.manager.recheck('пробуждение');
+      await tick(0);
+      expect(phase(h)).toBe('reconnecting');
+      expect(h.killSwitch.requestClose).toHaveBeenCalledWith(selected.selectedApps);
+      expect(h.rulesInstalled.value).toBe(true);
+      h.vless.probeResult = true;
+      await tick(100);
+      expect(phase(h)).toBe('on');
+      await h.manager.disconnect();
+    });
+
+    it('leaves a healthy tunnel alone', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      await h.manager.recheck('смена сети');
+      expect(phase(h)).toBe('on');
+      expect(h.vless.calls).toHaveLength(1);
+      await h.manager.disconnect();
+    });
+
+    it('reconnects when the engine is gone but its exit was never reported', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      h.vless.vanish();
+      await h.manager.recheck('пробуждение');
+      await tick(0);
+      expect(phase(h)).toBe('reconnecting');
+      await h.manager.disconnect();
+    });
+
+    it('retries at once instead of sitting out a long backoff', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      h.vless.startError = new Error('нет сети');
+      h.vless.crash();
+      await tick(0);
+      await tick(100);
+      await tick(200); // the delay is now at its longest
+      expect(h.vless.calls).toHaveLength(3);
+      h.vless.startError = null;
+      await h.manager.recheck('сеть появилась');
+      await tick(0);
+      expect(h.vless.calls).toHaveLength(4);
+      expect(phase(h)).toBe('on');
+      await h.manager.disconnect();
+    });
+
+    it('does not run two reconnect timers when it asks for a retry', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      h.vless.startError = new Error('нет сети');
+      h.vless.crash();
+      await tick(0);
+      await h.manager.recheck('смена сети');
+      await h.manager.recheck('смена сети');
+      await tick(0);
+      const attempts = h.vless.calls.length;
+      await tick(150);
+      expect(h.vless.calls.length - attempts).toBeLessThanOrEqual(1);
+      await h.manager.disconnect();
+    });
+
+    it('puts missing kill-switch rules back and keeps the tunnel address allowed', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      h.rulesInstalled.value = false;
+      await h.manager.recheck('пробуждение');
+      expect(h.rulesInstalled.value).toBe(true);
+      expect(h.killSwitch.apply).toHaveBeenLastCalledWith(selected.selectedApps, ['172.19.0.1/30', expect.any(String)]);
+      expect(phase(h)).toBe('on');
+      await h.manager.disconnect();
+    });
+
+    it('reconnects after a failed first attempt once the network is back, but not after a disconnect', async () => {
+      const h = harness({ settings: selected });
+      h.vless.startError = new Error('нет сети');
+      await h.manager.connect();
+      expect(phase(h)).toBe('blocked');
+      h.vless.startError = null;
+      await h.manager.recheck('сеть появилась');
+      expect(phase(h)).toBe('on');
+      await h.manager.disconnect();
+      await h.manager.recheck('сеть появилась');
+      expect(phase(h)).toBe('blocked');
+      expect(h.vless.calls).toHaveLength(2);
+    });
+
+    it('does nothing for a program the user never connected', async () => {
+      const h = harness({ settings: selected, killSwitchActive: true });
+      await h.manager.initialize();
+      await h.manager.recheck('пробуждение');
+      expect(phase(h)).toBe('blocked');
+      expect(h.vless.calls).toHaveLength(0);
+    });
+  });
+
+  const store = (version: string) => `C:\\Program Files\\WindowsApps\\Acme.Chat_${version}_x64__abc123\\Chat.exe`;
+
+  it('follows a Store package to its new folder at start and protects the new path', async () => {
+    const h = harness({
+      settings: {
+        ...selected,
+        selectedApps: [store('1.0.0.0')],
+        bypassApps: [store('1.0.0.0').replace('Chat', 'Tool')],
+      },
+      scan: [store('2.0.0.0'), store('2.0.0.0').replace('Chat', 'Tool')],
+      missing: [store('1.0.0.0'), store('1.0.0.0').replace('Chat', 'Tool')],
+    });
+    await h.manager.initialize();
+    expect(h.settings().selectedApps).toEqual([store('2.0.0.0')]);
+    expect(h.settings().bypassApps).toEqual([store('2.0.0.0').replace('Chat', 'Tool')]);
+    expect(h.killSwitch.apply).toHaveBeenCalledWith([store('2.0.0.0')], []);
+  });
+
+  it('follows a Store update that happened while the app was running before it connects', async () => {
+    const h = harness({
+      settings: { ...selected, selectedApps: [store('1.0.0.0')] },
+      scan: [store('1.1.0.0')],
+      missing: [store('1.0.0.0')],
+    });
+    await h.manager.connect();
+    expect(h.killSwitch.apply).toHaveBeenCalledWith([store('1.1.0.0')], expect.any(Array));
+    expect(h.vless.calls[0].rules.selectedApps).toEqual([store('1.1.0.0')]);
+    await h.manager.disconnect();
+  });
+
+  it('keeps a missing Store path when the scan does not know a newer package', async () => {
+    const h = harness({
+      settings: { ...selected, selectedApps: [store('1.0.0.0')] },
+      scan: [],
+      missing: [store('1.0.0.0')],
+    });
+    await h.manager.initialize();
+    expect(h.settings().selectedApps).toEqual([store('1.0.0.0')]);
   });
 
   it('keeps the experimental switch while blocked and prevents disabling the protection', async () => {
