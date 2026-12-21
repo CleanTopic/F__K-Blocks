@@ -172,6 +172,22 @@ export const pidAlive = (pid) =>
   psJson(
     `$r = @(Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue | Select-Object Id); ConvertTo-Json -InputObject $r -Compress`,
   ).length > 0;
+/**
+ * Starts a program that this script holds no handle to. A child started with spawn() stays in the process table
+ * (and in Get-Process) after it is killed for as long as this process keeps its handle, which made every hand-made
+ * orphan look alive.
+ */
+export function spawnUnattached(file, args, cwd) {
+  const quote = (a) => (/[\s"]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a);
+  const line = args.map(quote).join(' ');
+  const pid = psJson(
+    '$p = Start-Process -FilePath $env:FKB_FILE -ArgumentList $env:FKB_ARGS -WorkingDirectory $env:FKB_CWD -WindowStyle Hidden -PassThru; ' +
+      'ConvertTo-Json -InputObject @{ pid = [int]$p.Id } -Compress',
+    { env: { FKB_FILE: file, FKB_ARGS: line, FKB_CWD: cwd } },
+  ).pid;
+  log(`started ${path.basename(file)} unattached, pid ${pid}`);
+  return pid;
+}
 export function killPid(pid, { tree = false } = {}) {
   exec(path.join(SYSTEM32, 'taskkill.exe'), ['/PID', String(pid), '/F', ...(tree ? ['/T'] : [])]);
 }

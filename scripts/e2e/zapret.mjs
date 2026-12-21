@@ -1,5 +1,4 @@
 // Windows end-to-end scenarios of zapret (winws2 + WinDivert). Run by .github/workflows/windows-e2e.yml.
-import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -24,6 +23,7 @@ import {
   step,
   usage,
   waitFor,
+  spawnUnattached,
 } from './lib.mjs';
 
 const CURL = path.join(SYSTEM32, 'curl.exe');
@@ -272,14 +272,7 @@ try {
       // The engine did not outlive the app. The reaper still has to work for the cases where it does (a stuck pipe,
       // a hard kill of a busy engine), so make an orphan by hand: the same executable on its own, named by the pid
       // file the way the app writes it.
-      const child = spawn(path.join(engineRoot, 'winws2.exe'), sampleArgs, {
-        cwd: engineRoot,
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-      child.unref();
-      orphan = child.pid;
+      orphan = spawnUnattached(path.join(engineRoot, 'winws2.exe'), sampleArgs, engineRoot);
       await sleep(2000);
       assert(pidAlive(orphan), 'the hand-made orphan did not stay up');
       writeFileSync(path.join(userData, 'winws2.pid'), `${orphan}\n`);

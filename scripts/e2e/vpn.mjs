@@ -28,6 +28,7 @@ import {
   ps,
   psJson,
   removeAppFirewallRules,
+  spawnUnattached,
   rpc,
   sleep,
   step,
@@ -46,6 +47,10 @@ const MARKER = 'FKB-E2E-' + randomBytes(6).toString('hex');
 const URL4 = 'http://203.0.113.10:8080/e2e';
 const URL6 = 'http://[2001:db8::10]:8080/e2e';
 const INTERNET = 'https://example.com/';
+// Checking a certificate's revocation needs a DNS lookup, which fails during an outage whatever the firewall says.
+const NO_REVOKE = ['--ssl-no-revoke'];
+const LITERAL4 = 'https://1.1.1.1/';
+const LITERAL6 = 'https://[2606:4700:4700::1111]/';
 
 // ---- stand-ins ----------------------------------------------------------------------------------------------------
 const HITS_FILE = path.join(WORK, 'target-hits.txt');
@@ -218,17 +223,11 @@ function makeSingBoxOrphan() {
     }),
   );
   const exe = path.join(APP_HOME, 'resources', 'vpn', 'sing-box', 'sing-box.exe');
-  const child = spawn(exe, ['run', '-c', file], {
-    cwd: path.dirname(exe),
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-  });
-  child.unref();
+  const pid = spawnUnattached(exe, ['run', '-c', file], path.dirname(exe));
   const runDir = path.join(userData, 'vpn', 'run');
   mkdirSync(runDir, { recursive: true });
-  writeFileSync(path.join(runDir, 'sing-box.pid'), `${child.pid}\n`);
-  return child.pid;
+  writeFileSync(path.join(runDir, 'sing-box.pid'), `${pid}\n`);
+  return pid;
 }
 
 let app;
@@ -321,14 +320,14 @@ try {
     'IPv4: Sandbox programs reach the server through the tunnel; a program outside Sandbox does not',
     async () => {
       for (const exe of [SANDBOX_A, SANDBOX_B]) {
-        const before = targetHits;
+        const before = targetHits();
         assert(through(exe, URL4), `${exe} did not get the page through the tunnel`);
-        assert(targetHits > before, 'the server did not see the connection');
+        assert(targetHits() > before, 'the server did not see the connection');
       }
-      const hits = targetHits;
+      const hits = targetHits();
       const direct = curl(DIRECT, URL4, { maxTime: 8 });
       assert(!direct.ok && !direct.body.includes(MARKER), 'a program outside Sandbox got the tunnel-only page');
-      assert(targetHits === hits, 'the server saw a connection from the program outside Sandbox');
+      assert(targetHits() === hits, 'the server saw a connection from the program outside Sandbox');
       assert(
         curl(DIRECT, INTERNET, { maxTime: 15 }).ok,
         'the program outside Sandbox has no internet while the tunnel is up',
@@ -339,9 +338,9 @@ try {
   );
 
   await step('IPv6: the same through the tunnel', async () => {
-    const before = targetHits;
+    const before = targetHits();
     assert(through(SANDBOX_A, URL6), 'the Sandbox program did not get the IPv6 page through the tunnel');
-    assert(targetHits > before, 'the server did not see the IPv6 connection');
+    assert(targetHits() > before, 'the server did not see the IPv6 connection');
     const direct = curl(DIRECT, URL6, { maxTime: 8 });
     assert(!direct.ok && !direct.body.includes(MARKER), 'a program outside Sandbox got the IPv6 page');
   });
@@ -368,18 +367,16 @@ try {
       await sleep(1500);
       for (const exe of [SANDBOX_A, SANDBOX_B]) {
         assert(!sandboxed(exe, INTERNET).ok, `${exe}: internet during the outage (IPv4 name)`);
-        assert(!sandboxed(exe, 'https://1.1.1.1/').ok, `${exe}: internet during the outage (IPv4 literal)`);
-        assert(
-          !sandboxed(exe, 'https://[2606:4700:4700::1111]/').ok,
-          `${exe}: internet during the outage (IPv6 literal)`,
-        );
+        assert(!sandboxed(exe, LITERAL4, { extra: NO_REVOKE }).ok, `${exe}: internet during the outage (IPv4 literal)`);
+        assert(!sandboxed(exe, LITERAL6, { extra: NO_REVOKE }).ok, `${exe}: internet during the outage (IPv6 literal)`);
         assert(!through(exe, URL4) && !through(exe, URL6), `${exe}: got the tunnel page without a server`);
       }
       // Names of every program are resolved through the tunnel (see singbox-config.ts), so with the server gone a name
       // does not resolve for anyone; an address does, and that is what shows the other programs are not cut off.
+      const literal = curl(DIRECT, LITERAL4, { maxTime: 20, extra: NO_REVOKE });
       assert(
-        curl(DIRECT, 'https://1.1.1.1/', { maxTime: 20 }).ok,
-        'a program outside Sandbox lost the internet (by address) during the outage',
+        literal.ok,
+        `a program outside Sandbox lost the internet (by address) during the outage: curl ${literal.code} ${literal.err.slice(0, 120)}`,
       );
       const byName = curl(DIRECT, INTERNET, { maxTime: 20 });
       note(
@@ -432,7 +429,7 @@ try {
     for (const exe of [SANDBOX_A, SANDBOX_B])
       assert(!sandboxed(exe, INTERNET).ok, `${exe} reaches the internet with no app and no tunnel`);
     assert(
-      !sandboxed(SANDBOX_A, 'https://1.1.1.1/').ok,
+      !sandboxed(SANDBOX_A, LITERAL4, { extra: NO_REVOKE }).ok,
       'a Sandbox program reaches an address with no app and no tunnel',
     );
     assert(curl(DIRECT, INTERNET, { maxTime: 15 }).ok, 'a program outside Sandbox lost the internet');
