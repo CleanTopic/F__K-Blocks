@@ -109,6 +109,8 @@ for (const event of ['uncaughtException', 'unhandledRejection'])
     process.exit(1);
   });
 
+process.on('exit', (code) => appendFileSync(logFile, `[exit] code ${code}\n`));
+
 // ---- PowerShell and processes ---------------------------------------------------------------------------------
 
 function cleanEnv(extra) {

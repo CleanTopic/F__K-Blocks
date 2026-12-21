@@ -20,6 +20,7 @@ const context = (): E2eContext => ({
   },
   appLog: () => 'log text',
   startup: () => 'done',
+  updateSettings: async () => ({ ok: false, issues: [] }),
   quit: vi.fn(),
 });
 

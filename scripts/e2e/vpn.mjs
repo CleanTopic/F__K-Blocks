@@ -60,7 +60,9 @@ let serverLog;
 function startServer(singBoxDir) {
   const dir = path.join(WORK, 'server');
   mkdirSync(dir, { recursive: true });
+  log(`copying ${singBoxDir} -> ${dir}`);
   cpSync(singBoxDir, dir, { recursive: true });
+  log('copied');
   serverLog = path.join(ARTIFACTS, 'vless-server-singbox.log');
   const config = {
     log: { level: 'debug', timestamp: true, output: serverLog },

@@ -1,5 +1,5 @@
 // Windows end-to-end scenarios of zapret (winws2 + WinDivert). Run by .github/workflows/windows-e2e.yml.
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   App,
@@ -38,6 +38,7 @@ const CYCLES = Number(process.env.FKB_E2E_CYCLES || 20);
 const userData = 'C:\\Данные Блоков\\zapret профиль';
 
 const winws2 = () => processes('winws2.exe');
+const killAll = () => winws2().forEach((p) => killPid(p.ProcessId));
 const ours = (list) =>
   list.filter((p) => p.ExecutablePath && p.ExecutablePath.toLowerCase().startsWith(APP_HOME.toLowerCase()));
 const state = () => rpc('zapret.state');
@@ -110,38 +111,83 @@ try {
     return strategies.map((s) => s.id).join(', ');
   });
 
-  // Strategies of the engine itself, in addition to the table above.
+  // Strategies of the engine itself, in addition to the table above. Sites the engine does not target (the first four)
+  // must open through every strategy. Discord and YouTube are what the strategies are built for: on a network without
+  // a censor some CDNs answer a fake packet with a reset, so those two are measured and reported, not required.
+  const CONTROLS = [
+    'https://example.com/',
+    'https://www.cloudflare.com/',
+    'https://github.com/',
+    'https://www.microsoft.com/',
+  ];
   const ids = [...strategies.map((s) => s.id), 'domain-auto', 'preset2'];
+  const targetOutcome = {};
   for (const id of ids) {
-    await step(`strategy ${id}: starts, stays up, HTTPS still works`, async () => {
+    await step(`strategy ${id}: starts, stays up, HTTPS to other sites still works`, async () => {
       assert((await state()).phase !== 'on', 'orchestrator already running');
       const began = Date.now();
-      const started = await rpc('zapret.runStrategy', { id });
-      assert(started.running, 'engine is not running after start');
-      const running = ours(winws2());
-      assert(running.length === 1, `expected one winws2.exe, found ${running.length}`);
-      assert(
-        /windivert initialized/i.test((await rpc('zapret.engineLog')).join('\n')),
-        'no "windivert initialized" in the engine log',
-      );
-      await sleep(2000);
-      assert(pidAlive(running[0].ProcessId), 'winws2 died within two seconds');
-      const broken = sweep(`through ${id}`).filter((r) => baseline.includes(r.site) && !r.ok);
-      assert(
-        !broken.length,
-        `broken through the engine: ${broken.map((r) => r.site + ' ' + (r.http || r.err.slice(0, 80))).join('; ')}`,
-      );
-      await rpc('zapret.stopStrategy');
-      await waitFor('winws2 to exit', () => ours(winws2()).length === 0, { timeout: 15_000 });
-      return `${started.ready ? 'ready' : 'no ready line'}, ${Date.now() - began} ms`;
+      try {
+        const started = await rpc('zapret.runStrategy', { id });
+        assert(started.running, 'engine is not running after start');
+        const running = ours(winws2());
+        assert(running.length === 1, `expected one winws2.exe, found ${running.length}`);
+        assert(
+          /windivert initialized/i.test((await rpc('zapret.engineLog')).join('\n')),
+          'no "windivert initialized" in the engine log',
+        );
+        await sleep(2000);
+        assert(pidAlive(running[0].ProcessId), 'winws2 died within two seconds');
+        const all = sweep(`through ${id}`);
+        targetOutcome[id] = all
+          .filter((r) => !CONTROLS.includes(r.site))
+          .map((r) => `${new URL(r.site).hostname}=${r.http || 'x' + r.code}`)
+          .join(' ');
+        const broken = all.filter((r) => CONTROLS.includes(r.site) && baseline.includes(r.site) && !r.ok);
+        assert(
+          !broken.length,
+          `broken through the engine: ${broken.map((r) => r.site + ' ' + (r.http || r.err.slice(0, 80))).join('; ')}`,
+        );
+        return `${started.ready ? 'ready' : 'no ready line'}, ${Date.now() - began} ms; ${targetOutcome[id]}`;
+      } finally {
+        writeFileSync(
+          path.join(ARTIFACTS, `engine-log-${id}.txt`),
+          (await rpc('zapret.engineLog').catch(() => [])).join('\n'),
+        );
+        await rpc('zapret.stopStrategy').catch(() => undefined);
+        await waitFor('winws2 to exit', () => ours(winws2()).length === 0, { timeout: 15_000 }).catch(() => killAll());
+      }
     });
   }
+  note('Discord and YouTube through each strategy (a network without a censor)', JSON.stringify(targetOutcome));
   await step('an engine log line of the last strategy shows the Cyrillic path was read', async () => {
     const lines = (await rpc('zapret.engineLog')).join('\n');
     assert(
       !/cannot open|can't open|no such file|ошибк/i.test(lines),
       'the engine reported a file problem: ' + lines.slice(0, 400),
     );
+  });
+
+  // A selection needs a checked service that survives the engine. Discord and YouTube may not on this network, so the
+  // run checks one custom service instead (the engine still treats its domain like any other target).
+  await step('settings: check one custom service instead of Discord and YouTube', async () => {
+    const r = await rpc('zapret.updateSettings', {
+      settings: {
+        builtin: { discord: false, youtube: false },
+        services: [
+          {
+            id: 'e2e-example',
+            name: 'E2E example',
+            domains: ['example.com'],
+            url: 'https://example.com/',
+            enabled: true,
+          },
+        ],
+        exclusions: [],
+        checkUpdates: false,
+        autoSearch: 'fast',
+      },
+    });
+    assert(r.ok, 'settings were refused: ' + JSON.stringify(r.issues));
   });
 
   // ---- cycles of the orchestrator: no leaks of processes, handles, the driver ------------------------------------

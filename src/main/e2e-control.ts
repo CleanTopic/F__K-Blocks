@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
-import type { InspectionReport, VpnState, ZapretState } from '../shared/contracts';
+import type { InspectionReport, SettingsUpdateResult, VpnState, ZapretState } from '../shared/contracts';
 import type { ServicePlan } from '../shared/service-plan';
 import type { EngineProcess } from './engine-process';
 import type { VpnManager } from './vpn-manager';
@@ -21,6 +21,7 @@ export interface E2eContext {
   appLog(): string;
   /** 'pending' until the window is ready, 'window' until the launch update check is done, then 'done'. */
   startup(): string;
+  updateSettings(input: unknown): Promise<SettingsUpdateResult>;
   quit(): void;
 }
 
@@ -94,6 +95,8 @@ export function createE2eHandler(context: E2eContext) {
       }
       case 'zapret.setEnabled':
         return need(context.orchestrator(), 'orchestrator').setEnabled(params.enabled === true);
+      case 'zapret.updateSettings':
+        return context.updateSettings(params.settings);
       case 'zapret.restart':
         return need(context.orchestrator(), 'orchestrator').restart();
       case 'zapret.strategies': {

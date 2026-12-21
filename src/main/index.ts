@@ -817,6 +817,7 @@ if (!app.requestSingleInstanceLock()) {
         hostlists: currentHostlists,
         appLog: () => appLog?.text() ?? '',
         startup: () => startupState,
+        updateSettings,
         quit: () => app.quit(),
       });
     }
