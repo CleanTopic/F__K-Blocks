@@ -3,6 +3,7 @@ import path from 'node:path';
 import { writeFileAtomic } from '../engine/safe-write';
 import { normalizeDomain } from '../shared/domains';
 
+// shortcut: 128 remembered hosts, the unconfirmed ones evicted first; raise it or persist by use count if users report forgotten sites.
 const MAX_HOSTS = 128;
 // Leave space for the engine's other arguments under Windows' command line limit.
 const MAX_SEED_LENGTH = 8192;
@@ -108,9 +109,10 @@ export class DomainMemory {
     this.hosts.delete(host);
     let changed = confirmed || previous?.confirmed;
     if (this.hosts.size >= MAX_HOSTS) {
-      const [oldest, entry] = this.hosts.entries().next().value!;
-      this.hosts.delete(oldest);
-      changed ||= entry.confirmed;
+      // Unconfirmed guesses go first; a confirmed strategy is dropped only when every entry is confirmed.
+      const evicted = [...this.hosts].find(([, entry]) => !entry.confirmed) ?? [...this.hosts][0];
+      this.hosts.delete(evicted[0]);
+      changed ||= evicted[1].confirmed;
     }
     this.hosts.set(host, { n, confirmed });
     if (changed) this.schedule();

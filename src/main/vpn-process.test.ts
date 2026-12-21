@@ -196,6 +196,21 @@ describe('createVpnEngineProcess', () => {
     expect(engine.isRunning()).toBe(false);
   });
 
+  it('killNow kills the child and its tree at once, without waiting for an orderly stop', async () => {
+    const root = await fixture();
+    const forceKill = vi.fn(async () => undefined);
+    const { engine, children } = harness(root, { forceKill });
+    expect(() => engine.killNow?.()).not.toThrow();
+    const started = engine.start({ executable: 'sing-box.exe', args: [] }, new AbortController().signal);
+    await spawned(children);
+    Object.assign(children[0], { pid: 4321 });
+    children[0].spawn();
+    await started;
+    engine.killNow?.();
+    expect(children[0].killed).toBe(true);
+    expect(forceKill).toHaveBeenCalledWith(4321);
+  });
+
   it('cancels a start in progress through the abort signal and refuses a second child', async () => {
     const root = await fixture();
     const { engine, children } = harness(root);

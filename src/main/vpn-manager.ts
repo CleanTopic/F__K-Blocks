@@ -51,6 +51,8 @@ export interface VpnBackend {
   start(profile: StoredProfile, rules: VpnRules, signal: AbortSignal): Promise<void>;
   stop(): Promise<void>;
   isRunning(): boolean;
+  /** Synchronous last resort for a hung shutdown; the engine process is killed without waiting. */
+  killNow?(): void;
   /** Whether traffic really passes through the tunnel (the watchdog asks this periodically). */
   probe(): Promise<boolean>;
   /** Called when the tunnel goes down by itself. */
@@ -1096,6 +1098,11 @@ export class VpnManager {
     }
     await this.emit('off', '');
     return this.result();
+  }
+
+  /** Hung shutdown: kills the engine processes at once. The kill-switch rules stay, as in an orderly exit. */
+  killNow(): void {
+    for (const backend of Object.values(this.deps.backends)) backend.killNow?.();
   }
 
   /** Stops everything at application exit. The kill-switch rules stay: closing the app is not a disconnect. */

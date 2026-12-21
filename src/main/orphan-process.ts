@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { powerShellArgs } from './vpn-killswitch';
+import { powerShellExe, taskkill } from './windows-paths';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 /** Command line of a running process, or null when there is no such process. */
@@ -81,10 +83,9 @@ export const IMAGE_OF_SCRIPT =
  */
 export function windowsImageOf(pid: number): Promise<string | null> {
   return new Promise((resolve) => {
-    const root = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
     execFile(
-      path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-      ['-NoProfile', '-NonInteractive', '-Command', IMAGE_OF_SCRIPT],
+      powerShellExe(),
+      powerShellArgs(IMAGE_OF_SCRIPT),
       {
         timeout: 10_000,
         windowsHide: true,
@@ -100,17 +101,7 @@ export function windowsImageOf(pid: number): Promise<string | null> {
 }
 
 /** `taskkill /PID <pid> /F` with fixed arguments and no shell. */
-export function windowsKill(pid: number): Promise<void> {
-  return new Promise((resolve) => {
-    const root = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
-    execFile(
-      path.join(root, 'System32', 'taskkill.exe'),
-      ['/PID', String(pid), '/F'],
-      { windowsHide: true, timeout: 10_000 },
-      () => resolve(),
-    );
-  });
-}
+export const windowsKill = (pid: number): Promise<void> => taskkill(pid);
 
 const sameImage = (a: string, b: string): boolean =>
   path.win32.normalize(a).toLowerCase() === path.win32.normalize(b).toLowerCase();

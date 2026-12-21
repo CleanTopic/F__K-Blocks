@@ -1,5 +1,5 @@
 import { execFile as defaultExecFile } from 'node:child_process';
-import path from 'node:path';
+import { system32 } from './windows-paths';
 
 type ExecFile = typeof defaultExecFile;
 
@@ -24,9 +24,8 @@ export function isProcessElevated(
   const result = new Promise<boolean>((resolve) => {
     try {
       // Fixed built-in command, no shell and no user-controlled arguments.
-      const root = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
       execFile(
-        path.win32.join(root, 'System32', 'whoami.exe'),
+        system32('whoami.exe'),
         ['/groups', '/fo', 'csv', '/nh'],
         { windowsHide: true, encoding: 'utf8', timeout: 10_000 },
         (error, stdout) => {
@@ -37,6 +36,12 @@ export function isProcessElevated(
       resolve(false);
     }
   });
-  if (execFile === defaultExecFile) cached = result;
+  if (execFile === defaultExecFile) {
+    // Only `true` is kept: a `false` may come from a timed-out `whoami` and would otherwise stick for the whole run.
+    cached = result;
+    void result.then((elevated) => {
+      if (!elevated && cached === result) cached = undefined;
+    });
+  }
   return result;
 }

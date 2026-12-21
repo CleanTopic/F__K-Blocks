@@ -4,6 +4,7 @@ import path from 'node:path';
 import { redactSecrets } from '../vpn/redact';
 import { LogBuffer } from './log-buffer';
 import { forgetPid, reapOrphanImage, recordPid } from './orphan-process';
+import { taskkill } from './windows-paths';
 
 /** What to run: the file name inside the engine directory, its arguments and how to see that it is up. */
 export interface VpnEngineSpec {
@@ -29,6 +30,8 @@ export interface VpnEngineProcess {
   stop(): Promise<void>;
   dispose(): Promise<void>;
   isRunning(): boolean;
+  /** Synchronous last resort for a hung shutdown: kills the child (and its tree on Windows) without waiting. */
+  killNow?(): void;
   onExit(listener: (code: number | null) => void): () => void;
   getLog(): string[];
   onLog(listener: (line: string) => void): () => void;
@@ -53,6 +56,8 @@ export interface VpnEngineOptions {
    */
   pidFile?: string;
   reapOrphan?: (pidFile: string, image: string) => Promise<boolean>;
+  /** Force-kills a pid and its children; injectable for tests (default: taskkill on Windows). */
+  forceKill?: (pid: number) => Promise<void>;
   readyTimeoutMs?: number;
   stopTimeoutMs?: number;
   logLines?: number;
@@ -62,6 +67,8 @@ export const VPN_NOT_ELEVATED_MESSAGE =
   'Для VPN нужны права администратора. Запустите F__K Blocks от имени администратора.';
 
 type SpawnFn = typeof defaultSpawn;
+
+const forceKillTree = (pid: number): Promise<void> => taskkill(pid, { tree: true, timeout: 5000 });
 
 const stopped = (): Error => new Error('Запуск VPN отменён.');
 
@@ -271,6 +278,17 @@ export function createVpnEngineProcess(
       disposed = true;
       await stop();
       exits.clear();
+    },
+    killNow() {
+      const current = child;
+      if (!current || current.exitCode !== null || current.signalCode !== null) return;
+      try {
+        current.kill('SIGKILL');
+      } catch {
+        /* already gone */
+      }
+      const force = options.forceKill ?? (process.platform === 'win32' ? forceKillTree : undefined);
+      if (current.pid && force) void force(current.pid).catch(() => undefined);
     },
     isRunning() {
       return child !== null && child.exitCode === null && child.signalCode === null;

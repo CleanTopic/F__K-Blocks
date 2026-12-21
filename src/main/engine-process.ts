@@ -3,10 +3,11 @@ import { buildAppAuto } from '../engine/app-profile';
 import { createFlowOwner } from './flow-owner';
 import type { AppScope } from './orchestrator';
 import type { DomainSearch } from './domain-search';
-import { execFile, spawn as defaultSpawn, type ChildProcess } from 'node:child_process';
+import { spawn as defaultSpawn, type ChildProcess } from 'node:child_process';
 import { access, realpath, lstat } from 'node:fs/promises';
 import { createConnection, createServer } from 'node:net';
 import path from 'node:path';
+import { taskkill } from './windows-paths';
 import type { HostlistFiles } from '../engine/hostlists';
 import { buildGeneratedStrategy, buildStrategies } from '../engine/strategies';
 import { isProcessElevated } from './elevation';
@@ -462,10 +463,7 @@ export function createEngineProcessWith(
 /** `taskkill /PID <pid> /T /F` with fixed arguments (no shell); other systems are covered by SIGKILL already. */
 function defaultForceKill(pid: number | undefined): Promise<void> {
   if (!pid || process.platform !== 'win32') return Promise.resolve();
-  const taskkill = path.join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32', 'taskkill.exe');
-  return new Promise((resolve) => {
-    execFile(taskkill, ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 5000 }, () => resolve());
-  });
+  return taskkill(pid, { tree: true, timeout: 5000 });
 }
 
 function assertPortFree(port: number): Promise<void> {

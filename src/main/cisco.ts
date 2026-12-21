@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { CiscoStatus } from '../shared/contracts';
 import { runCommand } from './vpn-backends';
 import { powerShellArgs } from './vpn-killswitch';
+import { powerShellExe } from './windows-paths';
 
 // Never take an executable path or command line from the renderer or the subscription.
 export async function findCiscoClient(env = process.env): Promise<string | undefined> {
@@ -111,7 +112,7 @@ async function runCisco(
     process.env,
   );
   if (!cli || !process.env.SystemRoot) return offline('Установите Cisco Secure Client с модулем VPN.', false);
-  const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const powershell = powerShellExe();
   const { code, output } = await runCommand(powershell, powerShellArgs(command), 15000, {
     FKB_CISCO: cli,
     FKB_CISCO_ACTION: action,

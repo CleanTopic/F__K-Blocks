@@ -5,6 +5,8 @@ import { access, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
+import { powerShellArgs } from './vpn-killswitch';
+import { powerShellExe } from './windows-paths';
 import { isNewerVersion, parseLatestRelease, RELEASES_API_URL, UPDATE_MAX_RESPONSE_CHARS } from '../shared/updates';
 
 const assetPrefix = RELEASES_API_URL.replace(/latest$/, 'assets/');
@@ -96,6 +98,29 @@ export async function downloadVerified(response: Response, archive: string, asse
 }
 
 // Portable releases are independent folders. Never replace or delete the running installation.
+/** Throws unless `folder` holds exactly the announced version of this application. */
+async function checkPackage(folder: string, announced: string): Promise<void> {
+  const pkg = JSON.parse((await readFile(path.join(folder, 'resources', 'app', 'package.json'), 'utf8')).trim());
+  if (pkg.version !== announced || pkg.name !== 'f-k-blocks') throw Error('Unexpected package');
+  await access(path.join(folder, 'F__K Blocks.exe'));
+}
+
+/**
+ * Moves the verified package to its final folder. A folder left there by an interrupted update is reused when it
+ * holds the announced version and replaced otherwise; `rename` alone would fail on it every time.
+ */
+export async function placePackage(extracted: string, destination: string, announced: string): Promise<void> {
+  try {
+    await rename(extracted, destination);
+    return;
+  } catch (error) {
+    if (!(await access(destination).then(() => true, () => false))) throw error;
+  }
+  if (await checkPackage(destination, announced).then(() => true, () => false)) return;
+  await rm(destination, { recursive: true, force: true });
+  await rename(extracted, destination);
+}
+
 export async function prepareUpdate(executable: string, announced: string, current: string, useLogin: boolean) {
   const metadata = await fetchGitHub(
     RELEASES_API_URL,
@@ -116,15 +141,11 @@ export async function prepareUpdate(executable: string, announced: string, curre
       useLogin,
     );
     await downloadVerified(zip, archive, asset);
-    const ps = path.join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     await promisify(execFile)(
-      ps,
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
+      powerShellExe(),
+      powerShellArgs(
         '$ErrorActionPreference="Stop"; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory($env:FKB_ARCHIVE,$env:FKB_DEST)',
-      ],
+      ),
       {
         env: { ...process.env, FKB_ARCHIVE: archive, FKB_DEST: temp },
         windowsHide: true,
@@ -132,11 +153,9 @@ export async function prepareUpdate(executable: string, announced: string, curre
       },
     );
     const extracted = path.join(temp, asset.folder);
-    const pkg = JSON.parse((await readFile(path.join(extracted, 'resources', 'app', 'package.json'), 'utf8')).trim());
-    if (pkg.version !== announced || pkg.name !== 'f-k-blocks') throw Error('Unexpected package');
-    await access(path.join(extracted, 'F__K Blocks.exe'));
+    await checkPackage(extracted, announced);
     const destination = path.join(parent, asset.folder);
-    await rename(extracted, destination);
+    await placePackage(extracted, destination, announced);
     return path.join(destination, 'F__K Blocks.exe');
   } finally {
     await rm(temp, { recursive: true, force: true }).catch(() => undefined);

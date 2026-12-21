@@ -5,6 +5,7 @@ import type { RouteReport, RouteSample, SiteRoute } from '../shared/contracts';
 import { appKey, isChatGptPackage } from '../shared/vpn';
 import { runCommand } from './vpn-backends';
 import { powerShellArgs } from './vpn-killswitch';
+import { powerShellExe } from './windows-paths';
 
 // Read established connections only. No remote endpoints or command lines leave PowerShell.
 const snapshot = String.raw`
@@ -106,7 +107,7 @@ export async function routeCheck(paths: string[], host?: string): Promise<RouteR
       name.split('.').some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)))
   )
     return fail('Укажите домен без пути и данных входа, например www.myip.com.');
-  const shell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const shell = powerShellExe();
   const [result, ips] = await Promise.all([
     runCommand(shell, powerShellArgs(snapshot), 15000, { FKB_CHECK_SITE: name }),
     name ? Promise.all(probes.map(externalIp)) : [],

@@ -48,6 +48,7 @@ function fakeBackend(installed = true) {
   const backend = {
     startError: null as Error | null,
     stopped: 0,
+    killed: 0,
     calls,
     async isInstalled() {
       return installed;
@@ -62,6 +63,9 @@ function fakeBackend(installed = true) {
       running = false;
     },
     isRunning: () => running,
+    killNow() {
+      backend.killed++;
+    },
     probeResult: true,
     async probe() {
       return backend.probeResult;
@@ -419,6 +423,16 @@ describe('VpnManager', () => {
     await h.manager.disconnect();
     expect((await h.manager.selectProfile('vpn-awg00000001')).ok).toBe(true);
     expect(h.settings().activeProfileId).toBe('vpn-awg00000001');
+  });
+
+  it('killNow() kills every engine without waiting and leaves the kill-switch rules alone', async () => {
+    const h = harness();
+    await h.manager.connect();
+    h.manager.killNow();
+    expect(h.vless.killed).toBe(1);
+    expect(h.awg.killed).toBe(1);
+    expect(h.killSwitch.clear).not.toHaveBeenCalled();
+    await h.manager.close();
   });
 
   it('close() stops engines, cleans up and removes firewall rules', async () => {

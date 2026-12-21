@@ -133,6 +133,7 @@ export function createSingBoxBackend(options: SingBoxBackendOptions): VpnBackend
       await files.remove(configFile).catch(() => undefined);
     },
     isRunning: () => engine.isRunning(),
+    killNow: () => engine.killNow?.(),
     probe: () => (proxy ? (options.probe ?? probeTunnel)(proxy) : Promise.resolve(false)),
     onExit: (listener) => engine.onExit(() => listener()),
     getLog: () => engine.getLog(),

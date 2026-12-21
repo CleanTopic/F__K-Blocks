@@ -36,4 +36,22 @@ describe('elevation detection', () => {
     });
     await expect(isProcessElevated('win32', thrown as never)).resolves.toBe(false);
   });
+  it('caches a positive answer but asks again after a negative one (a timeout must not stick)', async () => {
+    vi.resetModules();
+    const answers = [new Error('timeout'), null];
+    const execFile = vi.fn((_f: string, _a: string[], _o: object, cb: (e: Error | null, out: string) => void) =>
+      cb(answers.shift() ?? null, high),
+    );
+    vi.doMock('node:child_process', () => ({ execFile }));
+    try {
+      const fresh = await import('./elevation');
+      await expect(fresh.isProcessElevated('win32')).resolves.toBe(false);
+      await expect(fresh.isProcessElevated('win32')).resolves.toBe(true);
+      await expect(fresh.isProcessElevated('win32')).resolves.toBe(true);
+      expect(execFile).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.doUnmock('node:child_process');
+      vi.resetModules();
+    }
+  });
 });

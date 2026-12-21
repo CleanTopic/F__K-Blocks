@@ -1,9 +1,9 @@
 import { it, expect, vi, afterEach } from 'vitest';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { RELEASES_API_URL } from '../shared/updates';
-import { downloadVerified, fetchGitHub, prepareUpdate, windowsAsset } from './windows-update';
+import { downloadVerified, fetchGitHub, placePackage, prepareUpdate, windowsAsset } from './windows-update';
 
 const asset = {
   name: 'F__K-Blocks-v0.7.0-win-x64.zip',
@@ -76,3 +76,49 @@ it.skipIf(process.env.FKB_TEST_RELEASE !== '1')(
   },
   600000,
 );
+
+async function packageFolder(root: string, name: string, version: string, marker: string): Promise<string> {
+  const folder = path.join(root, name);
+  await mkdir(path.join(folder, 'resources', 'app'), { recursive: true });
+  await writeFile(
+    path.join(folder, 'resources', 'app', 'package.json'),
+    JSON.stringify({ name: 'f-k-blocks', version }),
+  );
+  await writeFile(path.join(folder, 'F__K Blocks.exe'), marker);
+  return folder;
+}
+
+it('reuses a folder left by an interrupted update when it holds the announced version', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'fkb-place-'));
+  try {
+    const extracted = await packageFolder(root, 'new', '0.7.0', 'fresh');
+    const destination = await packageFolder(root, 'dest', '0.7.0', 'left');
+    await placePackage(extracted, destination, '0.7.0');
+    expect(await readFile(path.join(destination, 'F__K Blocks.exe'), 'utf8')).toBe('left');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('replaces a leftover folder of another version or a broken one, and moves into a free place', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'fkb-place-'));
+  try {
+    const extracted = await packageFolder(root, 'new', '0.7.0', 'fresh');
+    const stale = await packageFolder(root, 'stale', '0.6.0', 'old');
+    await placePackage(extracted, stale, '0.7.0');
+    expect(await readFile(path.join(stale, 'F__K Blocks.exe'), 'utf8')).toBe('fresh');
+
+    const again = await packageFolder(root, 'new2', '0.7.0', 'fresh2');
+    const broken = path.join(root, 'broken');
+    await mkdir(broken);
+    await placePackage(again, broken, '0.7.0');
+    expect(await readFile(path.join(broken, 'F__K Blocks.exe'), 'utf8')).toBe('fresh2');
+
+    const last = await packageFolder(root, 'new3', '0.7.0', 'fresh3');
+    const free = path.join(root, 'free');
+    await placePackage(last, free, '0.7.0');
+    expect(await readFile(path.join(free, 'F__K Blocks.exe'), 'utf8')).toBe('fresh3');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

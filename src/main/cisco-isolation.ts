@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
-import path from 'node:path';
 import type { CiscoIsolationState, CiscoStatus } from '../shared/contracts';
 import { powerShellArgs } from './vpn-killswitch';
+import { powerShellExe } from './windows-paths';
 import { filterSource } from './cisco-filter';
 
 export const helperScript = String.raw`
@@ -20,8 +20,7 @@ interface Session {
 }
 function launch(adapter: string, files: readonly string[]): Promise<Session> {
   return new Promise((resolve, reject) => {
-    const exe = path.join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const child = spawn(exe, powerShellArgs(helperScript), { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    const child = spawn(powerShellExe(), powerShellArgs(helperScript), { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
     let alive = true;
     const stop = () => {
       alive = false;

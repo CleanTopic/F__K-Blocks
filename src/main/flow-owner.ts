@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import path from 'node:path';
+import { powerShellArgs } from './vpn-killswitch';
+import { powerShellExe, system32 } from './windows-paths';
 import { createInterface } from 'node:readline';
 import { normalizeAppPath } from '../shared/vpn';
 
@@ -100,9 +101,9 @@ export async function createFlowOwner(files: readonly string[], signal: AbortSig
     return Buffer.from(app.path).toString('base64');
   });
   const child = spawn(
-    path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-    ['-NoProfile', '-NonInteractive', '-Command', script],
-    { windowsHide: true, cwd: path.join(root, 'System32'), stdio: ['pipe', 'pipe', 'ignore'] },
+    powerShellExe(),
+    powerShellArgs(script),
+    { windowsHide: true, cwd: system32(), stdio: ['pipe', 'pipe', 'ignore'] },
   );
   const reader = createInterface({ input: child.stdout });
   const pending: Array<(line: string) => void> = [];

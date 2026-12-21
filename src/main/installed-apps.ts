@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
-import path from 'node:path';
 import { promisify } from 'node:util';
 import type { InstalledApp } from '../shared/contracts';
 import { appKey, normalizeAppPath } from '../shared/vpn';
+import { powerShellArgs } from './vpn-killswitch';
+import { powerShellExe } from './windows-paths';
 
 const MAX_APPS = 2000;
 const execute = promisify(execFile);
@@ -119,8 +120,7 @@ export function parseInstalledApps(output: string): InstalledApp[] {
 
 export async function scanInstalledApps(): Promise<InstalledApp[]> {
   if (process.platform !== 'win32' || !process.env.SystemRoot) return [];
-  const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const { stdout } = await execute(powershell, ['-NoProfile', '-NonInteractive', '-Command', discover], {
+  const { stdout } = await execute(powerShellExe(), powerShellArgs(discover), {
     windowsHide: true,
     // shortcut: one 60 s scan budget for a cold machine with a slow disk or antivirus; show progress or stream results if it is still too short.
     timeout: 60000,

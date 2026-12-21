@@ -108,4 +108,20 @@ describe('DomainMemory', () => {
     await memory.flush();
     expect(Object.keys(JSON.parse(await readFile(file, 'utf8')))).toHaveLength(128);
   });
+
+  it('evicts unconfirmed guesses before confirmed strategies, then the oldest', async () => {
+    await memory.load();
+    const host = (i: number) => `h${i}.example`;
+    memory.confirm(host(0), 2);
+    memory.observe(`FKB_NEXT ${host(1)} 3`);
+    for (let i = 2; i < 128; i++) memory.confirm(host(i), 2);
+    memory.confirm('new.example', 4);
+    expect(memory.current(host(1))).toBeUndefined();
+    expect(memory.current(host(0))).toBe(2);
+    expect(memory.current('new.example')).toBe(4);
+    // Everything confirmed now: the oldest goes.
+    memory.confirm('newer.example', 4);
+    expect(memory.current(host(0))).toBeUndefined();
+    expect(memory.current(host(2))).toBe(2);
+  });
 });

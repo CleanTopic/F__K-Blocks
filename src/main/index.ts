@@ -55,6 +55,7 @@ import { createAwgBackend, createSingBoxBackend, runCommand, SINGBOX_EXECUTABLE 
 import { createMacTunEngine } from './vpn-mac-engine';
 import { installedAppCatalog, scanInstalledApps } from './installed-apps';
 import { VpnFirewall } from './vpn-firewall';
+import { powerShellExe, system32 } from './windows-paths';
 import { powerShellArgs, VpnKillSwitch, type ScriptRunner } from './vpn-killswitch';
 import { sandboxPrograms, VpnManager } from './vpn-manager';
 import { createVpnEngineProcess } from './vpn-process';
@@ -362,7 +363,7 @@ function createVpnManager(): VpnManager {
   const windows = process.platform === 'win32';
   const mac = process.platform === 'darwin';
   const runDirectory = path.join(vpnDirectory(), 'run');
-  const system32 = path.join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32');
+  const system32Dir = system32();
   const elevated = () => isProcessElevated();
   const engineFor = (name: string) => {
     const unprivileged = createVpnEngineProcess(vpnEngineRoot(name), {
@@ -387,7 +388,7 @@ function createVpnManager(): VpnManager {
   const journalFile = path.join(vpnDirectory(), 'firewall-journal.json');
   const firewall = new VpnFirewall(
     (args) =>
-      runCommand(path.join(system32, 'netsh.exe'), args, 15_000).then(({ code }) => {
+      runCommand(path.join(system32Dir, 'netsh.exe'), args, 15_000).then(({ code }) => {
         if (code !== 0) throw new Error('netsh завершился с ошибкой');
       }),
     {
@@ -407,7 +408,7 @@ function createVpnManager(): VpnManager {
       },
     },
   );
-  const powershell = path.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const powershell = powerShellExe();
   const runFirewall: ScriptRunner = (script, data) =>
     runCommand(
       powershell,
@@ -469,7 +470,7 @@ function createVpnManager(): VpnManager {
       awg: createAwgBackend({
         engineRoot: vpnEngineRoot('amneziawg'),
         runDirectory,
-        scPath: path.join(system32, 'sc.exe'),
+        scPath: path.join(system32Dir, 'sc.exe'),
         engine: engineFor('amneziawg'),
       }),
     },
@@ -749,8 +750,9 @@ function shutdownOnce(): Promise<unknown> {
   shutdown ??= createShutdown(
     orderlyShutdown,
     () => {
-      console.warn('[shutdown] orderly shutdown timed out; killing the engine');
+      console.warn('[shutdown] orderly shutdown timed out; killing the engines');
       engine?.killNow?.();
+      vpn?.killNow();
     },
     browsers ? SHUTDOWN_DEADLINE_WITH_BROWSERS_MS : SHUTDOWN_DEADLINE_MS,
   );
