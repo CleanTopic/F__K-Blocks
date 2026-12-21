@@ -136,9 +136,14 @@ jobs:
           path: release/
           retention-days: 14
 
+  package-macos:
+    needs: check
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/package-macos.yml
+
   release:
     name: release
-    needs: package-windows
+    needs: [package-windows, package-macos]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -180,6 +185,25 @@ jobs:
             echo "ZIP_SHA256=${sha}"
           } >> "$GITHUB_ENV"
 
+      - name: Download macOS build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: fk-blocks-macos-ARM64
+          path: mac
+
+      - name: Verify macOS archive and prepare public filenames
+        run: |
+          set -euo pipefail
+          original="F__K Blocks-${GITHUB_REF_NAME#v}-macos-arm64.zip"
+          mac_zip="F__K-Blocks-${GITHUB_REF_NAME}-macos-arm64.zip"
+          sha="$(sha256sum "mac/$original" | cut -d' ' -f1)"
+          test "$sha" = "$(cut -d' ' -f1 "mac/$original.sha256")"
+          unzip -tq "mac/$original"
+          mv "mac/$original" "$mac_zip"
+          printf '%s  %s\n' "$sha" "$mac_zip" > "$mac_zip.sha256"
+          echo "MAC_ZIP=$mac_zip" >> "$GITHUB_ENV"
+          echo "MAC_SHA256=$sha" >> "$GITHUB_ENV"
+
       - name: Prepare release notes
         env:
           PRERELEASE: ${{ steps.tag.outputs.prerelease }}
@@ -187,6 +211,8 @@ jobs:
           set -e
           sed -e "s|{{ASSET}}|${ZIP_NAME}|g" \
               -e "s|{{SHA256}}|${ZIP_SHA256}|g" \
+              -e "s|{{MAC_ASSET}}|${MAC_ZIP}|g" \
+              -e "s|{{MAC_SHA256}}|${MAC_SHA256}|g" \
               -e "s|{{REPO}}|${GITHUB_REPOSITORY}|g" \
               .github/release-notes.md > release-notes.md
           if [ "${PRERELEASE}" = "true" ]; then
@@ -203,6 +229,7 @@ jobs:
           flags=""
           if [ "${PRERELEASE}" = "true" ]; then flags="--prerelease"; fi
           gh release create "${GITHUB_REF_NAME}" "${ZIP_NAME}" "${ZIP_NAME}.sha256" \
+            "${MAC_ZIP}" "${MAC_ZIP}.sha256" \
             --repo "${GITHUB_REPOSITORY}" \
             --title "F__K Blocks ${GITHUB_REF_NAME#v}" \
             --notes-file release-notes.md \
