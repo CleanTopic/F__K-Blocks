@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { PROBE_MAX_BODY_BYTES, PROBE_TARGETS } from '../shared/config';
+import { PROBE_MAX_BODY_BYTES, PROBE_TARGETS, PROBE_TIMEOUT_MS } from '../shared/config';
 import { serviceVerdict } from '../shared/availability';
 import { macWebProbe, probeMacServices } from './mac-probes';
 import { DEFAULT_PROBE_PLAN } from './probes';
@@ -7,6 +7,35 @@ const youtube = PROBE_TARGETS.find((t) => t.hostname === 'www.youtube.com')!;
 const response = (body: string, status = 200, mime = 'text/html') =>
   new Response(body, { status, headers: { 'Content-Type': mime } });
 describe('macOS web probes', () => {
+  it('uses the screen budget only for that wave and skips control requests', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const request = vi.fn(async () => response('<title>Discord</title><title>YouTube</title>'));
+    const signal = new AbortController().signal;
+    try {
+      await probeMacServices(signal, DEFAULT_PROBE_PLAN, request, { timeoutMs: 1200, includeControls: true });
+      await probeMacServices(signal, DEFAULT_PROBE_PLAN, request, { confirmOnly: true });
+      expect(request).toHaveBeenCalledTimes(4);
+      expect(timeout.mock.calls.map(([ms]) => ms)).toEqual([1200, 1200, PROBE_TIMEOUT_MS, PROBE_TIMEOUT_MS]);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+  it('confirms a split title without waiting for the transport to finish cancelling', async () => {
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const body = new ReadableStream({
+      start(controller) {
+        for (const part of ['<tit', 'le>You', 'Tube</title>']) controller.enqueue(new TextEncoder().encode(part));
+      },
+      cancel,
+    });
+    const result = await macWebProbe(
+      youtube,
+      new AbortController().signal,
+      async () => new Response(body, { headers: { 'Content-Type': 'text/html' } }),
+    );
+    expect(result.ok).toBe(true);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
   it('runs only enabled decisive web requests on the supplied transport', async () => {
     const request = vi.fn(async (url: string) =>
       response(url.includes('discord') ? '<title>Discord</title>' : '<title>YouTube</title>'),

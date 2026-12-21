@@ -46,7 +46,20 @@ describe('YouTube PAC', () => {
 
   it('normalises exclusions written with capitals or a trailing dot instead of failing', () => {
     const source = buildYoutubePac(['Example.COM', 'example.com.', 'private.youtube.com.']);
-    expect(source).toContain('["example.com","private.youtube.com"]');
+    expect(source).toBe(buildYoutubePac(['example.com', 'private.youtube.com']));
+  });
+
+  it('respects parent, exact and nested exclusions with the maximum list size', () => {
+    const source = buildYoutubePac([
+      ...Array.from({ length: 997 }, (_, i) => `host${i}.test`),
+      'googleapis.com',
+      'youtu.be',
+      'private.youtube.com',
+    ]);
+    const find = vm.runInNewContext(`${source}; FindProxyForURL`) as (url: string, host: string) => string;
+    for (const host of ['youtubei.googleapis.com', 'youtu.be', 'x.PRIVATE.youtube.com', 'youtube.com.other.test'])
+      expect(find(`https://${host}/`, host)).toBe('DIRECT');
+    expect(find('https://m.youtube.com/', 'M.YouTube.com')).toContain('SOCKS5');
   });
 
   it('rejects invalid exclusions instead of interpolating them into PAC source', () => {

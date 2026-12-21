@@ -29,24 +29,24 @@ function normalizedExclusions(exclusions: readonly string[]): string[] {
 
 export function buildYoutubePac(exclusions: readonly string[], port: number = MAC_PROXY_PORT): string {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new TypeError('Invalid proxy port.');
-  const excluded = normalizedExclusions(exclusions);
-  const domains = JSON.stringify(YOUTUBE_DOMAINS);
-  const exclusionsJson = JSON.stringify(excluded);
-  return `function FindProxyForURL(url, host) {
+  // Match suffixes by label, so even the longest exclusion list never gets scanned per request.
+  const rules: Record<string, boolean> = {};
+  for (const domain of YOUTUBE_DOMAINS) rules[domain] = true;
+  for (const domain of normalizedExclusions(exclusions)) rules[domain] = false;
+  return `var fkbRules = ${JSON.stringify(rules)};
+function FindProxyForURL(url, host) {
   var scheme = url.substring(0, url.indexOf(':')).toLowerCase();
   if (scheme !== 'http' && scheme !== 'https') return 'DIRECT';
   host = host.toLowerCase();
-  var excluded = ${exclusionsJson};
-  var youtube = ${domains};
-  var i;
-  for (i = 0; i < excluded.length; i++) {
-    if (host === excluded[i] || dnsDomainIs(host, '.' + excluded[i])) return 'DIRECT';
+  var youtube = false;
+  var dot;
+  while ((dot = host.indexOf('.')) !== -1) {
+    var rule = fkbRules[host];
+    if (rule === false) return 'DIRECT';
+    if (rule === true) youtube = true;
+    host = host.substring(dot + 1);
   }
-  for (i = 0; i < youtube.length; i++) {
-    if (host === youtube[i] || dnsDomainIs(host, '.' + youtube[i]))
-      return 'SOCKS5 127.0.0.1:${port}; SOCKS 127.0.0.1:${port}; DIRECT';
-  }
-  return 'DIRECT';
+  return youtube ? 'SOCKS5 127.0.0.1:${port}; SOCKS 127.0.0.1:${port}; DIRECT' : 'DIRECT';
 }
 `;
 }

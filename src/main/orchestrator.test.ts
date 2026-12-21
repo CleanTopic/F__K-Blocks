@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Strategy } from '../engine/strategies';
 import { PROBE_CONCURRENCY, PROBE_TIMEOUT_MS } from '../shared/config';
 import type { InspectionReport, ProbeReport, ProbeResult } from '../shared/contracts';
@@ -76,6 +76,35 @@ function setup(settingsPatch: unknown, availability: Record<string, string[]>) {
   });
   return { orchestrator, started, writes, plan };
 }
+
+describe('macOS strategy selection', () => {
+  it.each(['fast', 'full'] as const)(
+    'checks the bundle once at launch and uses the %s request budget',
+    async (autoSearch) => {
+      const { engine, started } = fakeEngine();
+      const inspect = vi.fn(async () => ({ ...report, installation: { ...report.installation, macProxyPort: 19876 } }));
+      const plan = buildServicePlan({ ...defaultSettings(), autoSearch });
+      const requests = vi.fn(async () => ({ ok: true, detail: '' }));
+      const orchestrator = new ZapretOrchestrator({
+        inspect,
+        loadPlan: async () => plan,
+        strategies: () => strategies,
+        engine,
+        probe: (signal, usedPlan) => runServiceProbes(signal, requests, () => true, usedPlan, 'web'),
+        readPreferences: async () => ({ enabled: true, lastStrategy: 's2' }),
+        writePreferences: async () => {},
+        log: () => {},
+      });
+      expect((await orchestrator.initialize()).phase).toBe('on');
+      expect(started).toEqual(['s2']);
+      expect(inspect).toHaveBeenCalledOnce();
+      expect(requests).toHaveBeenCalledTimes(autoSearch === 'fast' ? 2 : 4);
+      await orchestrator.restart();
+      expect(inspect).toHaveBeenCalledTimes(2);
+      await orchestrator.setEnabled(false);
+    },
+  );
+});
 
 describe('strategy selection with user services', () => {
   it('keeps global services behind the app guard when direct routes are present', async () => {

@@ -802,6 +802,7 @@ export class VpnManager {
   /** Stops everything at application exit. The kill-switch rules stay: closing the app is not a disconnect. */
   async close(): Promise<void> {
     this.closed = true;
+    if (!this.deps.supported) return;
     this.abort?.abort();
     this.stopTimers();
     await this.serial(async () => {

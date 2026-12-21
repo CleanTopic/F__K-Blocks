@@ -17,8 +17,8 @@ export function psCommand(pid: number): Promise<string | null> {
 
 /** True only for the exact helper this app starts: tpws in SOCKS mode bound to our port. */
 export function isOurTpws(command: string, port: number): boolean {
-  const [executable = ''] = command.split(/\s+--/, 1);
-  return /(^|\/)tpws(\s|$)/.test(executable) && command.includes(' --socks') && command.includes(` --port=${port}`);
+  const [executable, ...args] = command.split(/\s+--/);
+  return path.posix.basename(executable) === 'tpws' && args.includes('socks') && args.includes(`port=${port}`);
 }
 
 export async function recordPid(pidFile: string, pid: number | undefined): Promise<void> {
@@ -52,9 +52,10 @@ export async function reapOrphan(
   if (!command || !isOurTpws(command, port)) return false;
   try {
     kill(pid, 'SIGTERM');
-    for (let i = 0; i < 20; i++) {
-      await sleep(100);
-      if (!(await commandOf(pid))) return true;
+    // Keep the two-second grace period, but spawn fewer ps processes and never escalate on a changed command.
+    for (const delay of [50, 100, 150, 300, 400, 500, 500]) {
+      await sleep(delay);
+      if ((await commandOf(pid)) !== command) return true;
     }
     kill(pid, 'SIGKILL');
     await sleep(200);

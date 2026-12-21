@@ -195,7 +195,7 @@ export class ZapretOrchestrator {
       report,
       generatedStrategy: this.generated,
     });
-    if (this.preferences.enabled) return this.enable();
+    if (this.preferences.enabled) return this.enable(report.installation.macProxyPort ? report : undefined);
     this.publish({
       ...this.state,
       phase: 'off',
@@ -216,20 +216,20 @@ export class ZapretOrchestrator {
     // The user may have switched protection off while the restart was stopping the engine.
     return this.wantEnabled ? this.enable() : this.getState();
   }
-  private enable(): Promise<ZapretState> {
+  private enable(checked?: InspectionReport): Promise<ZapretState> {
     if (this.action) return this.action;
     // Stop in progress: start after it completes, unless the user changed their mind meanwhile.
     if (this.stopping)
       return this.stopping.then(() => (this.wantEnabled && !this.closed ? this.enable() : this.getState()));
     if (this.state.phase === 'on' && this.deps.engine.isRunning()) return Promise.resolve(this.getState());
     if (this.shuttingDown || this.closed) return Promise.resolve(this.getState());
-    const action = this.runSelection().finally(() => {
+    const action = this.runSelection(checked).finally(() => {
       if (this.action === action) this.action = null;
     });
     this.action = action;
     return action;
   }
-  private async runSelection(): Promise<ZapretState> {
+  private async runSelection(checked?: InspectionReport): Promise<ZapretState> {
     const controller = new AbortController();
     this.controller = controller;
     this.tailBudget = 3;
@@ -246,7 +246,7 @@ export class ZapretOrchestrator {
     let autoChecked = 0;
     let autoTotal = 0;
     try {
-      const report = await this.deps.inspect();
+      const report = checked ?? (await this.deps.inspect());
       if (
         report.status === 'failed' ||
         report.status === 'not-found' ||
@@ -322,6 +322,8 @@ export class ZapretOrchestrator {
         baseTimeout + rounds * PROBE_TIMEOUT_MS + customProbeBudgetMs(plan, strategies.length + rounds),
       );
       const entries = this.orderEntries(strategies);
+      // tpws already verifies the decisive pages over SOCKS5. Only full mode repeats that same check.
+      const singlePass = !!report.installation.macProxyPort && plan.autoSearch === 'fast';
       this.log(
         `Подбор стратегии: сервисы — ${checkedNames}; готовых стратегий ${entries.length} (${entries.map((entry) => entry.strategy.name).join('; ')}); автоподбор: ${plan.autoSearch === 'full' ? 'полный' : 'быстрый'}.`,
       );
@@ -378,7 +380,7 @@ export class ZapretOrchestrator {
             screened ? 'web' : undefined,
             screened
               ? {
-                  failFast: discovered !== null,
+                  failFast: discovered !== null || (singlePass && strategy !== entries.at(-1)?.strategy),
                   timeoutMs: screenTimeout,
                   ...(measureNetwork ? { includeControls: true } : {}),
                 }
@@ -388,7 +390,7 @@ export class ZapretOrchestrator {
             screenTimeout = screenTimeoutMs(lastReport.results);
             measureNetwork = false;
           }
-          if (screened && lastReport.ok && this.deps.engine.isRunning() && !controller.signal.aborted)
+          if (screened && !singlePass && lastReport.ok && this.deps.engine.isRunning() && !controller.signal.aborted)
             lastReport = thisReport = await this.deps.probe(controller.signal, plan, undefined, confirmation);
           if (domains && strategy.id === 'domain-auto' && !controller.signal.aborted && this.deps.engine.isRunning()) {
             retryDomains = domains.update(lastReport);

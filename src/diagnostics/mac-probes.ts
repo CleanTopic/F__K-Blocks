@@ -1,20 +1,22 @@
 import { PROBE_MAX_BODY_BYTES, PROBE_TIMEOUT_MS, type ProbeTarget } from '../shared/config';
 import { normalizeDomain } from '../shared/domains';
-import { networkAdapterPresent, runServiceProbes, type ProbePlan } from './probes';
+import { networkAdapterPresent, runServiceProbes, type ProbeOptions, type ProbePlan } from './probes';
 
 /** Transport is supplied by the isolated Electron session with a fixed local SOCKS5 proxy. */
 export async function macWebProbe(
   target: ProbeTarget,
   signal: AbortSignal,
   request: (url: string, init: RequestInit) => Promise<Response>,
+  timeoutMs = PROBE_TIMEOUT_MS,
 ) {
+  signal.throwIfAborted();
   const fail = (detail: string) => ({ ok: false, detail });
   const host = normalizeDomain(target.hostname);
   const path = target.path ?? '/';
   if (!host.ok || host.domain !== target.hostname || !/^\/[\x21-\x7e]*$/.test(path))
     return fail('Недопустимый адрес проверки.');
   const url = new URL(`${target.scheme === 'http' ? 'http' : 'https'}://${host.domain}${path}`);
-  const abort = AbortSignal.any([signal, AbortSignal.timeout(PROBE_TIMEOUT_MS)]);
+  const abort = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
     const response = await request(url.href, {
@@ -48,7 +50,8 @@ export async function macWebProbe(
     signal.throwIfAborted();
     return fail(abort.aborted ? 'Сервис не ответил вовремя.' : 'Не удалось открыть страницу через SOCKS5.');
   } finally {
-    await reader?.cancel().catch(() => undefined);
+    // Electron may finish cancelling the response after the next probe is ready to start.
+    void reader?.cancel().catch(() => undefined);
   }
 }
 
@@ -56,12 +59,14 @@ export function probeMacServices(
   signal: AbortSignal,
   plan: ProbePlan,
   request: (url: string, init: RequestInit) => Promise<Response>,
+  options: ProbeOptions = {},
 ) {
   return runServiceProbes(
     signal,
-    ({ target }, abort) => macWebProbe(target, abort, request),
+    ({ target }, abort, timeoutMs) => macWebProbe(target, abort, request, timeoutMs),
     networkAdapterPresent,
     plan,
     'web',
+    { timeoutMs: options.timeoutMs, failFast: options.failFast },
   );
 }

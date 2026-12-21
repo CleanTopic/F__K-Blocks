@@ -18,6 +18,12 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Install Electron binary
         run: node node_modules/electron/install.js
+      - name: Test macOS engine and browser proxy
+        run: >-
+          npm test -- src/engine/macos.test.ts src/main/engine-process.test.ts
+          src/diagnostics/mac-probes.test.ts src/main/mac-session.test.ts
+          src/main/orchestrator.test.ts src/main/orphan-process.test.ts
+          src/main/browser-proxy.test.ts src/main/youtube-pac.test.ts
       - name: Package app
         run: npm run package:macos
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

@@ -15,10 +15,7 @@ enum Problem: String, Error {
   case unavailable, denied, busy, existing, changed, failed, restore, invalid, scoped
 }
 
-func primary() throws -> String {
-  guard let store = SCDynamicStoreCreate(nil, "F__K Blocks" as CFString, nil, nil) else {
-    throw Problem.unavailable
-  }
+func primary(_ store: SCDynamicStore) throws -> String {
   for family in ["IPv4", "IPv6"] {
     let state =
       SCDynamicStoreCopyValue(store, "State:/Network/Global/\(family)" as CFString) as? Config
@@ -42,10 +39,10 @@ func serviceProxy(_ prefs: SCPreferences, _ id: String) throws -> SCNetworkProto
   return proxies
 }
 
-func validate(_ config: Config) throws {
+func validate(_ config: Config, in store: SCDynamicStore) throws {
   guard !hasProxy(config), (config[urlKey] as? String ?? "").isEmpty,
     config["ProxyAutoConfigJavaScript"] == nil,
-    let current = SCDynamicStoreCopyProxies(nil) as? Config, !hasProxy(current)
+    let current = SCDynamicStoreCopyProxies(store) as? Config, !hasProxy(current)
   else { throw Problem.existing }
 }
 
@@ -104,7 +101,8 @@ func restore(_ auth: AuthorizationRef, lease: Lease, file: URL) throws {
     throw Problem.invalid
   }
   var last: Error = Problem.restore
-  for _ in 0..<3 {
+  for attempt in 0..<3 {
+    if attempt > 0 { Thread.sleep(forTimeInterval: 0.3) }
     do {
       try update(auth, id: lease.service) { config in
         guard config[urlKey] as? String == lease.url else { return }
@@ -115,7 +113,6 @@ func restore(_ auth: AuthorizationRef, lease: Lease, file: URL) throws {
       return
     } catch {
       last = error
-      Thread.sleep(forTimeInterval: 0.3)
     }
   }
   throw last
@@ -167,18 +164,22 @@ func run() throws {
   } else {
     guard args.count == 2, args[1] == "--check" else { throw Problem.invalid }
   }
-  let id = try primary()
+  // Keep the configd session open, but always read fresh network and proxy settings.
+  guard let store = SCDynamicStoreCreate(nil, "F__K Blocks" as CFString, nil, nil) else {
+    throw Problem.unavailable
+  }
+  let id = try primary(store)
   if args.count == 2 {
     let prefs = try preferences(nil)
     let proxy = try serviceProxy(prefs, id)
-    try validate(SCNetworkProtocolGetConfiguration(proxy) as? Config ?? [:])
+    try validate(SCNetworkProtocolGetConfiguration(proxy) as? Config ?? [:], in: store)
     print("AVAILABLE")
     return
   }
 
   if !FileManager.default.fileExists(atPath: file.path) {
     let proxy = try serviceProxy(preferences(nil), id)
-    try validate(SCNetworkProtocolGetConfiguration(proxy) as? Config ?? [:])
+    try validate(SCNetworkProtocolGetConfiguration(proxy) as? Config ?? [:], in: store)
   }
   // During the authorization dialog we own no settings yet. Quit if the parent
   // disappears. Serialize cancellation with the transition to the restore path.
@@ -200,8 +201,8 @@ func run() throws {
   var result: Error?
   do {
     try update(auth, id: id) { config in
-      guard try primary() == id else { throw Problem.changed }
-      try validate(config)
+      guard try primary(store) == id else { throw Problem.changed }
+      try validate(config, in: store)
       let saved = Lease(
         service: id, url: pacUrl, oldEnable: config[enableKey] as? Int,
         oldURL: config[urlKey] as? String)
@@ -212,7 +213,7 @@ func run() throws {
     }
     var active = false
     for _ in 0..<100 {
-      if let state = SCDynamicStoreCopyProxies(nil) as? Config, state[urlKey] as? String == pacUrl,
+      if let state = SCDynamicStoreCopyProxies(store) as? Config, state[urlKey] as? String == pacUrl,
         (state[enableKey] as? NSNumber)?.boolValue == true
       {
         active = true
@@ -221,8 +222,7 @@ func run() throws {
       if poll(&fd, 1, 100) != 0 { break }
     }
     guard active else {
-      if let store = SCDynamicStoreCreate(nil, "F__K Blocks" as CFString, nil, nil),
-        let setup = SCDynamicStoreCopyValue(
+      if let setup = SCDynamicStoreCopyValue(
           store, "Setup:/Network/Service/\(id)/Proxies" as CFString) as? Config,
         setup[urlKey] as? String == pacUrl
       {
@@ -234,8 +234,8 @@ func run() throws {
     fflush(stdout)
     // The parent closes stdin on stop. EOF also works when Electron exits unexpectedly.
     while poll(&fd, 1, 1500) == 0 {
-      guard try primary() == id,
-        let state = SCDynamicStoreCopyProxies(nil) as? Config, state[urlKey] as? String == pacUrl,
+      guard try primary(store) == id,
+        let state = SCDynamicStoreCopyProxies(store) as? Config, state[urlKey] as? String == pacUrl,
         (state[enableKey] as? NSNumber)?.boolValue == true
       else { throw Problem.changed }
     }

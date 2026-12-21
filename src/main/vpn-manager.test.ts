@@ -173,6 +173,14 @@ function harness(
 }
 
 describe('VpnManager', () => {
+  it('does not start Windows cleanup commands on macOS', async () => {
+    const h = harness({ supported: false });
+    await h.manager.initialize();
+    await h.manager.close();
+    expect(h.vless.stopped).toBe(0);
+    expect(h.awg.stopped).toBe(0);
+    expect(h.firewall.clear).not.toHaveBeenCalled();
+  });
   it('does not open isolation without an assignment or when the builtin VPN is running', async () => {
     const h = harness({ cisco: true });
     expect(await h.manager.ciscoIsolation(true)).toMatchObject({ enabled: false, active: false });

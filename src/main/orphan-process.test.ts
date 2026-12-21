@@ -27,6 +27,8 @@ describe('orphaned tpws', () => {
   it('recognises only tpws in SOCKS mode on our port', () => {
     expect(isOurTpws(ours, 19876)).toBe(true);
     expect(isOurTpws(ours, 19877)).toBe(false);
+    expect(isOurTpws(ours, 1987)).toBe(false);
+    expect(isOurTpws(ours.replace('--socks', '--socks-extra'), 19876)).toBe(false);
     expect(isOurTpws(ours.replace('--socks', ''), 19876)).toBe(false);
     expect(isOurTpws('/usr/bin/python3 tpws.py --socks --port=19876', 19876)).toBe(false);
     expect(isOurTpws('/bin/sh -c tpws-wrapper --socks --port=19876', 19876)).toBe(false);
@@ -48,9 +50,19 @@ describe('orphaned tpws', () => {
   it('uses SIGKILL when the leftover ignores SIGTERM', async () => {
     const file = await pidFile('4242');
     const kill = vi.fn();
-    expect(await reapOrphan(file, 19876, async () => ours, kill)).toBe(true);
+    const commandOf = vi.fn(async () => ours);
+    expect(await reapOrphan(file, 19876, commandOf, kill)).toBe(true);
+    expect(commandOf.mock.calls.length).toBeLessThanOrEqual(8);
     expect(kill).toHaveBeenLastCalledWith(4242, 'SIGKILL');
   }, 10000);
+
+  it('does not send SIGKILL if the pid was reused while waiting for tpws to exit', async () => {
+    const file = await pidFile('4242');
+    const kill = vi.fn();
+    const commandOf = vi.fn(async () => ours.replace('midsld', 'host+1')).mockResolvedValueOnce(ours);
+    expect(await reapOrphan(file, 19876, commandOf, kill)).toBe(true);
+    expect(kill.mock.calls).toEqual([[4242, 'SIGTERM']]);
+  });
 
   it('never touches a recycled pid that now belongs to another program', async () => {
     const file = await pidFile('4242');
