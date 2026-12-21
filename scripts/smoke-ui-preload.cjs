@@ -93,10 +93,9 @@ let settings = demo
         },
       ],
       exclusions: ['gosuslugi.ru', 'sberbank.ru'],
-      checkUpdates: true,
       autoSearch: 'fast',
     }
-  : { builtin: { discord: true, youtube: true }, services: [], exclusions: [], checkUpdates: true, autoSearch: 'fast' };
+  : { builtin: { discord: true, youtube: true }, services: [], exclusions: [], autoSearch: 'fast' };
 
 // Update check mock: the smoke scenario starts with a newer release announced, the demo with none.
 const release = {
@@ -129,7 +128,6 @@ function validate(input) {
     ...(input.zapretApps?.length ? { zapretApps: [...input.zapretApps] } : {}),
     services: [],
     exclusions: [],
-    checkUpdates: input.checkUpdates !== false,
     useGitHubLogin: input.useGitHubLogin === true,
     autoSearch: input.autoSearch === 'full' ? 'full' : 'fast',
   };

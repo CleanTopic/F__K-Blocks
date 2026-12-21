@@ -23,12 +23,10 @@ const NOW = 1_800_000_000_000;
 
 function setup(options: {
   current?: string;
-  checkUpdates?: boolean;
   updates?: Partial<UpdatePreferences>;
   fetch?: UpdateCheckerDeps['fetch'];
 }) {
   let stored: UpdatePreferences = { ...defaultUpdatePreferences(), ...options.updates };
-  const switchOn = { value: options.checkUpdates ?? true };
   const states: UpdateState[] = [];
   const fetch = vi.fn(options.fetch ?? (async () => reply(200, release('1.1.0'))));
   const openExternal = vi.fn(async () => undefined);
@@ -37,7 +35,7 @@ function setup(options: {
   const checker = new UpdateChecker({
     currentVersion: options.current ?? '1.0.0',
     fetch,
-    read: async () => ({ checkUpdates: switchOn.value, updates: structuredClone(stored) }),
+    read: async () => ({ updates: structuredClone(stored) }),
     write: async (next) => {
       stored = structuredClone(next);
     },
@@ -46,7 +44,7 @@ function setup(options: {
     log,
     onState: (state) => states.push(state),
   });
-  return { checker, fetch, openExternal, log, states, clock, switchOn, stored: () => stored };
+  return { checker, fetch, openExternal, log, states, clock, stored: () => stored };
 }
 
 describe('UpdateChecker: request', () => {
@@ -122,12 +120,6 @@ describe('UpdateChecker: launch screen', () => {
     }
   });
 
-  it('skips the network and delay when automatic checks are disabled', async () => {
-    const t = setup({ checkUpdates: false });
-    await t.checker.checkBeforeLaunch();
-    expect(t.fetch).not.toHaveBeenCalled();
-  });
-
   it('releases startup if the network never settles', async () => {
     vi.useFakeTimers();
     try {
@@ -165,15 +157,6 @@ describe('UpdateChecker: throttle and switch', () => {
     expect(t.fetch).toHaveBeenCalledTimes(1);
   });
 
-  it('does not touch the network when the switch is off, and shows nothing', async () => {
-    const t = setup({
-      checkUpdates: false,
-      updates: { latest: { version: '1.1.0', url: releaseUrl('1.1.0') } },
-    });
-    expect(await t.checker.checkIfDue()).toEqual({ status: 'none' });
-    expect(t.fetch).not.toHaveBeenCalled();
-  });
-
   it('keeps announcing a stored release during the throttle period (survives a restart)', async () => {
     const t = setup({
       updates: { lastCheckedAt: NOW - 1000, latest: { version: '1.1.0', url: releaseUrl('1.1.0') } },
@@ -190,16 +173,14 @@ describe('UpdateChecker: throttle and switch', () => {
     expect(await t.checker.checkIfDue()).toEqual({ status: 'none' });
   });
 
-  it('refresh() follows the switch', async () => {
+  it('refresh() announces the stored release without touching the network', async () => {
     const t = setup({ updates: { latest: { version: '1.1.0', url: releaseUrl('1.1.0') } } });
     expect(await t.checker.refresh()).toMatchObject({ status: 'available' });
-    t.switchOn.value = false;
-    expect(await t.checker.refresh()).toEqual({ status: 'none' });
-    expect(t.states.map((state) => state.status)).toEqual(['available', 'none']);
+    expect(t.fetch).not.toHaveBeenCalled();
   });
 
-  it('a manual check works even when the switch is off and the last check was just now', async () => {
-    const t = setup({ checkUpdates: false, updates: { lastCheckedAt: NOW - 1000 } });
+  it('a manual check works even when the last check was just now', async () => {
+    const t = setup({ updates: { lastCheckedAt: NOW - 1000 } });
     expect(await t.checker.checkNow()).toMatchObject({ status: 'available', version: '1.1.0' });
     expect(t.fetch).toHaveBeenCalledTimes(1);
   });

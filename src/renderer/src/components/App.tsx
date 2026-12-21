@@ -210,138 +210,140 @@ export function App() {
                 onHide={() => void hideUpdate()}
               />
             )}
-            {view === 'status' ? (
-              <>
-                {checking ? (
-                  <SearchPanel
-                    state={state}
-                    error={commandError}
-                    cancelling={pendingCommand === 'stop'}
-                    onCancel={() => void togglePower()}
-                  />
-                ) : (
-                  <section className={`control-panel ${state.phase}`} aria-labelledby="status-title">
-                    <PhaseStatus state={state} commandError={commandError} />
-                    <PowerButton
-                      action={action}
-                      pending={pending}
-                      disabled={pending || stopping}
-                      onClick={() => void togglePower()}
+            <div key={view} className="screen">
+              {view === 'status' ? (
+                <>
+                  {checking ? (
+                    <SearchPanel
+                      state={state}
+                      error={commandError}
+                      cancelling={pendingCommand === 'stop'}
+                      onCancel={() => void togglePower()}
                     />
-                  </section>
-                )}
-                {macPort && (
-                  <section className="mac-proxy" aria-label={strings.mac.ariaLabel}>
-                    <div>
-                      <strong>{strings.mac.title}</strong>
-                      <p>{needsYoutubeCheck ? strings.mac.needsCheck : strings.mac.hint}</p>
-                      <p>
-                        {strings.mac.manualHint} <strong>SOCKS5 · 127.0.0.1:{macPort}</strong>
-                      </p>
-                      {browserProxy?.detail && (
-                        <p className="mac-proxy-detail" role="status">
-                          {browserProxy.detail}
+                  ) : (
+                    <section className={`control-panel ${state.phase}`} aria-labelledby="status-title">
+                      <PhaseStatus state={state} commandError={commandError} />
+                      <PowerButton
+                        action={action}
+                        pending={pending}
+                        disabled={pending || stopping}
+                        onClick={() => void togglePower()}
+                      />
+                    </section>
+                  )}
+                  {macPort && (
+                    <section className="mac-proxy" aria-label={strings.mac.ariaLabel}>
+                      <div>
+                        <strong>{strings.mac.title}</strong>
+                        <p>{needsYoutubeCheck ? strings.mac.needsCheck : strings.mac.hint}</p>
+                        <p>
+                          {strings.mac.manualHint} <strong>SOCKS5 · 127.0.0.1:{macPort}</strong>
                         </p>
-                      )}
-                      {browserProxy?.pacUrl && (
-                        <input
-                          className="mac-pac-url"
-                          aria-label="Адрес PAC"
-                          readOnly
-                          value={browserProxy.pacUrl}
-                          onFocus={(event) => event.currentTarget.select()}
-                        />
-                      )}
-                    </div>
-                    <aside className="mac-proxy-actions">
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={
-                          state.phase !== 'on' ||
-                          browserProxyBusy ||
-                          pending ||
-                          restartBusy ||
-                          (needsYoutubeCheck && browserProxy?.phase !== 'on')
-                        }
-                        onClick={() => void toggleBrowserProxy()}
-                      >
-                        {browserProxyBusy
-                          ? browserProxy?.phase === 'starting'
-                            ? strings.mac.connecting
-                            : strings.mac.disconnecting
-                          : browserProxy?.phase === 'on'
-                            ? browserProxy.pacUrl
-                              ? 'Закрыть адрес PAC'
-                              : strings.mac.disconnect
-                            : strings.mac.connect}
-                      </button>
-                      {browserProxy?.phase !== 'on' && !browserProxyBusy && (
+                        {browserProxy?.detail && (
+                          <p className="mac-proxy-detail" role="status">
+                            {browserProxy.detail}
+                          </p>
+                        )}
+                        {browserProxy?.pacUrl && (
+                          <input
+                            className="mac-pac-url"
+                            aria-label="Адрес PAC"
+                            readOnly
+                            value={browserProxy.pacUrl}
+                            onFocus={(event) => event.currentTarget.select()}
+                          />
+                        )}
+                      </div>
+                      <aside className="mac-proxy-actions">
                         <button
                           type="button"
-                          className="btn btn-small"
-                          disabled={state.phase !== 'on' || needsYoutubeCheck || pending || restartBusy}
-                          onClick={() => void toggleBrowserProxy('manual')}
+                          className="btn"
+                          disabled={
+                            state.phase !== 'on' ||
+                            browserProxyBusy ||
+                            pending ||
+                            restartBusy ||
+                            (needsYoutubeCheck && browserProxy?.phase !== 'on')
+                          }
+                          onClick={() => void toggleBrowserProxy()}
                         >
-                          Адрес PAC для браузера
+                          {browserProxyBusy
+                            ? browserProxy?.phase === 'starting'
+                              ? strings.mac.connecting
+                              : strings.mac.disconnecting
+                            : browserProxy?.phase === 'on'
+                              ? browserProxy.pacUrl
+                                ? 'Закрыть адрес PAC'
+                                : strings.mac.disconnect
+                              : strings.mac.connect}
                         </button>
-                      )}
-                    </aside>
-                  </section>
-                )}
-                {canSelectApps && settings && <ZapretApps saved={settings.zapretApps ?? []} save={saveSettings} />}
-                {byApp ? (
-                  <p className="section-hint">
-                    {state.phase === 'on'
-                      ? 'Откройте выбранную программу и начните работу. zapret подбирает стратегию на новых соединениях. Если сайт уже открыт, обновите страницу.'
-                      : 'Выбран режим по приложениям. Для возврата к сервисам снимите все отметки и примените изменения.'}
-                  </p>
-                ) : (
-                  <>
-                    <ServiceList results={state.results} settings={settingsHandle.settings ?? DEFAULT_SETTINGS} />
-                    <ProbeDetails state={state} />
-                  </>
-                )}
-              </>
-            ) : view === 'vpn' || view === 'sandbox' ? (
-              <VpnPanel sandbox={view === 'sandbox'} onRoutesSaved={settingsHandle.reload} />
-            ) : settingsHandle.loading ? (
-              <p className="loading-note" role="status">
-                {strings.services.loading}
-              </p>
-            ) : !settings ? (
-              <div className="notice notice-error" role="alert">
-                <p>{settingsHandle.error}</p>
-                <button type="button" className="btn" onClick={settingsHandle.reload}>
-                  {strings.services.retry}
-                </button>
-              </div>
-            ) : view === 'services' ? (
-              <ServicesPanel settings={settings} save={saveSettings} />
-            ) : (
-              <div className="services-screen">
-                <UpdatesSection
-                  settings={settings}
-                  checking={updates.checking}
-                  outcome={updates.outcome}
-                  checkError={updates.checkError}
-                  announced={updates.update.status === 'available' ? updates.update.version : null}
-                  onCheck={() => void updates.checkNow()}
-                  save={save}
-                />
-                {!macPort && (
-                  <GeneratedStrategySection
-                    strategy={state.generatedStrategy}
+                        {browserProxy?.phase !== 'on' && !browserProxyBusy && (
+                          <button
+                            type="button"
+                            className="btn btn-small"
+                            disabled={state.phase !== 'on' || needsYoutubeCheck || pending || restartBusy}
+                            onClick={() => void toggleBrowserProxy('manual')}
+                          >
+                            Адрес PAC для браузера
+                          </button>
+                        )}
+                      </aside>
+                    </section>
+                  )}
+                  {canSelectApps && settings && <ZapretApps saved={settings.zapretApps ?? []} save={saveSettings} />}
+                  {byApp ? (
+                    <p className="section-hint">
+                      {state.phase === 'on'
+                        ? 'Откройте выбранную программу и начните работу. zapret подбирает стратегию на новых соединениях. Если сайт уже открыт, обновите страницу.'
+                        : 'Выбран режим по приложениям. Для возврата к сервисам снимите все отметки и примените изменения.'}
+                    </p>
+                  ) : (
+                    <>
+                      <ServiceList results={state.results} settings={settingsHandle.settings ?? DEFAULT_SETTINGS} />
+                      <ProbeDetails state={state} />
+                    </>
+                  )}
+                </>
+              ) : view === 'vpn' || view === 'sandbox' ? (
+                <VpnPanel sandbox={view === 'sandbox'} onRoutesSaved={settingsHandle.reload} />
+              ) : settingsHandle.loading ? (
+                <p className="loading-note" role="status">
+                  {strings.services.loading}
+                </p>
+              ) : !settings ? (
+                <div className="notice notice-error" role="alert">
+                  <p>{settingsHandle.error}</p>
+                  <button type="button" className="btn" onClick={settingsHandle.reload}>
+                    {strings.services.retry}
+                  </button>
+                </div>
+              ) : view === 'services' ? (
+                <ServicesPanel settings={settings} save={saveSettings} />
+              ) : (
+                <div className="services-screen">
+                  <UpdatesSection
                     settings={settings}
-                    busy={resetBusy}
-                    error={resetError}
-                    onReset={() => void resetGenerated()}
+                    checking={updates.checking}
+                    outcome={updates.outcome}
+                    checkError={updates.checkError}
+                    announced={updates.update.status === 'available' ? updates.update.version : null}
+                    onCheck={() => void updates.checkNow()}
                     save={save}
                   />
-                )}
-                <LogSection />
-              </div>
-            )}
+                  {!macPort && (
+                    <GeneratedStrategySection
+                      strategy={state.generatedStrategy}
+                      settings={settings}
+                      busy={resetBusy}
+                      error={resetError}
+                      onReset={() => void resetGenerated()}
+                      save={save}
+                    />
+                  )}
+                  <LogSection />
+                </div>
+              )}
+            </div>
           </div>
         </main>
       </div>

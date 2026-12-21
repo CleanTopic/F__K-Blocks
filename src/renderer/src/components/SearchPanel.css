@@ -1,5 +1,6 @@
 .search-panel {
-  background: color-mix(in srgb, var(--accent-ink) 70%, var(--surface));
+  background: color-mix(in srgb, var(--navy-deep) 70%, var(--surface));
+  animation: pop-in var(--dur-enter) var(--ease-out-quint) backwards;
   border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--bg));
   border-radius: var(--r-lg);
   padding: var(--s-6);

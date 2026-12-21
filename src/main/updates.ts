@@ -22,8 +22,8 @@ export interface UpdateCheckerDeps {
   /** Version of the running app (`app.getVersion()`). */
   currentVersion: string;
   fetch(url: string, init: { headers: Record<string, string>; signal: AbortSignal }): Promise<UpdateResponse>;
-  /** Current "check on start" switch and the stored bookkeeping. */
-  read(): Promise<{ checkUpdates: boolean; updates: UpdatePreferences }>;
+  /** The stored bookkeeping. */
+  read(): Promise<{ updates: UpdatePreferences }>;
   write(updates: UpdatePreferences): Promise<void>;
   now(): number;
   openExternal(url: string): Promise<void>;
@@ -42,7 +42,7 @@ type FetchOutcome =
  * Checks GitHub for a newer release and keeps the resulting state.
  *
  * Automatic checks (`checkIfDue`) are silent: errors are only logged, the UI state stays as it was.
- * A manual check (`checkNow`) ignores the throttle and the switch and reports errors.
+ * A manual check (`checkNow`) ignores the throttle and reports errors.
  * Downloading and installing a release requires a separate user action.
  */
 export class UpdateChecker {
@@ -57,16 +57,15 @@ export class UpdateChecker {
     return this.state;
   }
 
-  /** Derives the state from the stored data (no network): call at start and after the switch changed. */
+  /** Derives the state from the stored data (no network): call at start and after the settings changed. */
   async refresh(): Promise<UpdateState> {
-    const { checkUpdates, updates } = await this.deps.read();
-    return this.setState(checkUpdates ? this.visibleRelease(updates) : NONE);
+    const { updates } = await this.deps.read();
+    return this.setState(this.visibleRelease(updates));
   }
 
   /** A real check on every launch. The display time overlaps the request, even when GitHub is offline. */
   async checkBeforeLaunch(): Promise<void> {
-    const { checkUpdates, updates } = await this.deps.read();
-    if (!checkUpdates) return;
+    const { updates } = await this.deps.read();
     this.setState(this.visibleRelease(updates));
     const minimum = new Promise<void>((resolve) => setTimeout(resolve, UPDATE_SPLASH_MS));
     let timer: ReturnType<typeof setTimeout>;
@@ -82,9 +81,8 @@ export class UpdateChecker {
 
   /** Periodic check while running, only when the last answer is older than 24 h. */
   async checkIfDue(): Promise<UpdateState> {
-    const { checkUpdates, updates } = await this.deps.read();
-    this.setState(checkUpdates ? this.visibleRelease(updates) : NONE);
-    if (!checkUpdates) return this.state;
+    const { updates } = await this.deps.read();
+    this.setState(this.visibleRelease(updates));
     const age = this.deps.now() - (updates.lastCheckedAt ?? -Infinity);
     // A last check "in the future" (clock changed) counts as expired.
     if (updates.lastCheckedAt !== null && age >= 0 && age < UPDATE_CHECK_INTERVAL_MS) return this.state;

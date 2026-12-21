@@ -72,7 +72,6 @@ const settings = {
     },
   ],
   exclusions: ['sberbank.ru', 'gosuslugi.ru', 'nalog.gov.ru'],
-  checkUpdates: true,
   autoSearch: 'fast',
 };
 // A made-up newer release for the update banner picture.

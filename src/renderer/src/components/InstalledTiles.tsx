@@ -1,5 +1,6 @@
 import { AppWindow, Check, Plus, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import type { InstalledApp } from '../../../shared/contracts';
 import { appFileName, appKey, isChatGptPackage, withApp, withoutApp } from '../../../shared/vpn';
 import type { VpnHandle } from '../hooks/useVpn';
@@ -234,7 +235,7 @@ export function ProgramPicker({ apps, busy, titleId, onToggle, routeControl, chi
           aria-labelledby={titleId}
           aria-describedby="program-protection"
         >
-          {tiles.map(({ name, path, icon, selected }) => {
+          {tiles.map(({ name, path, icon, selected }, index) => {
             const content = (
               <>
                 {icon ? <img src={icon} width={32} height={32} alt="" /> : <AppWindow size={32} aria-hidden="true" />}
@@ -246,6 +247,7 @@ export function ProgramPicker({ apps, busy, titleId, onToggle, routeControl, chi
               <label
                 key={appKey(path)}
                 className="installed-tile"
+                style={{ '--i': index } as CSSProperties}
                 data-assigned={selected}
                 title={path}
                 data-icon-missing={!icon || undefined}
@@ -258,6 +260,7 @@ export function ProgramPicker({ apps, busy, titleId, onToggle, routeControl, chi
                 type="button"
                 key={appKey(path)}
                 className="installed-tile"
+                style={{ '--i': index } as CSSProperties}
                 aria-pressed={selected}
                 disabled={busy || (loading && !selected)}
                 data-icon-missing={!icon || undefined}

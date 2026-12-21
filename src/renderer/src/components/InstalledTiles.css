@@ -49,9 +49,20 @@
   border-radius: var(--r-sm);
   color: var(--ink);
   cursor: pointer;
+  animation: tile-in var(--dur-enter) var(--ease-out-quint) backwards;
+  animation-delay: calc(min(var(--i, 0), 10) * 25ms);
+  transition:
+    background-color var(--dur-hover) var(--ease-control),
+    border-color var(--dur-hover) var(--ease-control),
+    color var(--dur-hover) var(--ease-control),
+    transform var(--dur-hover) var(--ease-out-quint);
 }
 .installed-tile:hover:not(:disabled) {
   background: var(--raised);
+  transform: translateY(-2px);
+}
+.installed-tile:active:not(:disabled) {
+  transform: scale(0.97);
 }
 .installed-tile select {
   width: 100%;
@@ -87,6 +98,7 @@
   position: absolute;
   top: var(--s-2);
   right: var(--s-2);
+  animation: pop-in var(--dur-enter) var(--ease-out-quint);
 }
 .installed-note {
   margin-top: var(--s-3);

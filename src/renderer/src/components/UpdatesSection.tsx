@@ -17,7 +17,7 @@ interface UpdatesSectionProps {
   save: (next: SettingsInput) => Promise<SettingsUpdateResult>;
 }
 
-/** Settings block "Updates": the on/off switch for the check at start and "Check now". */
+/** Settings block "Updates": "Check now" and the GitHub sign-in option. Automatic checks cannot be turned off. */
 export function UpdatesSection({
   settings,
   checking,
@@ -51,12 +51,6 @@ export function UpdatesSection({
       </div>
       <p className="section-hint">{t.hint}</p>
       <div className="updates-controls">
-        <Switch
-          checked={settings.checkUpdates}
-          onChange={(checked) => void change({ checkUpdates: checked })}
-          label={t.switchLabel}
-          ariaLabel={t.switchAria}
-        />
         <button type="button" className="btn" aria-disabled={checking} onClick={() => !checking && onCheck()}>
           {checking ? t.checking : t.checkNow}
         </button>

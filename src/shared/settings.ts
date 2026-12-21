@@ -58,7 +58,6 @@ export const defaultSettings = (): UserSettings => ({
   builtin: { discord: true, youtube: true },
   services: [],
   exclusions: [],
-  checkUpdates: true,
   autoSearch: 'fast',
 });
 
@@ -203,10 +202,8 @@ export function validateSettings(
     if (apps.length) settings.zapretApps = apps;
   }
 
-  // Update check switch.
+  // Update checks cannot be switched off; an old `checkUpdates` key in a stored file is simply ignored.
   if (input.useGitHubLogin === true) settings.useGitHubLogin = true;
-  if (typeof input.checkUpdates === 'boolean') settings.checkUpdates = input.checkUpdates;
-  else if (input.checkUpdates !== undefined) issue('checkUpdates', 'Значение должно быть «включено» или «выключено».');
 
   // Automatic search mode.
   if (input.autoSearch === 'fast' || input.autoSearch === 'full') settings.autoSearch = input.autoSearch;

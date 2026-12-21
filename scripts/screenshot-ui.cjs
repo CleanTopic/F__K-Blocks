@@ -70,15 +70,30 @@ app
     );
     await capture(win, 'services-edit');
 
+    // The remaining screens: Settings, VPN (connected) and Sandbox.
+    await run(win, `button('Настройки').click(); await sleep(300);`);
+    await capture(win, 'settings');
+    await run(
+      win,
+      `button('VPN').click(); await sleep(400);
+       document.querySelector('[role=switch][aria-label="Включить экспериментальный режим VPN"]')?.click(); await sleep(400);
+       button('Подключить')?.click(); await sleep(700);`,
+    );
+    await capture(win, 'vpn');
+    await run(win, `button('sandbox').click(); await sleep(600);`);
+    await capture(win, 'sandbox');
+
     // A saved change while protection is on offers a restart.
     await run(
       win,
-      `button('Отмена').click(); await sleep(200);
+      `button('Сервисы и исключения').click(); await sleep(300);
+       button('Отмена')?.click(); await sleep(200);
        fill(input('Домен'), 'tinkoff.ru');
        button('Добавить').click(); await sleep(400);
        window.scrollTo(0, 0);`,
     );
     await capture(win, 'restart-banner');
+
     app.exit(0);
   })
   .catch((error) => {

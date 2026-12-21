@@ -55,6 +55,12 @@ next to the binaries (`resources/zapret2/`, `resources/macos/`, `resources/vpn/*
 
 - Copyright The Onest Project Authors. Text: `src/renderer/src/fonts/OFL.txt`.
 
+## Silkscreen font — SIL Open Font License 1.1
+
+- Copyright 2001 The Silkscreen Project Authors (https://github.com/googlefonts/silkscreen). Text: `src/renderer/src/fonts/OFL-Silkscreen.txt`.
+- Used only for the "beta" badge in the title bar. `src/renderer/src/fonts/Silkscreen-Bold.woff2` is the Bold face from
+  Google Fonts, cut to Basic Latin (U+0020–007E) with fonttools; the outlines are unchanged.
+
 ## Flowseal/zapret-discord-youtube — MIT
 
 - Copyright (c) 2024-2026 Flowseal (the repository's LICENSE.txt also carries Copyright (c) 2016-2026 bol-van).
