@@ -1,8 +1,27 @@
 name: Package macOS app
 
+# Apple signing is optional. When all six secrets below are set, the app is signed with Developer ID, notarized and
+# stapled; otherwise the build stays ad-hoc signed (see "Установка на macOS" in README.md).
 on:
   workflow_dispatch:
   workflow_call:
+    secrets:
+      MACOS_CERT_P12_BASE64:
+        required: false
+      MACOS_CERT_PASSWORD:
+        required: false
+      APPLE_API_KEY_P8_BASE64:
+        required: false
+      APPLE_API_KEY_ID:
+        required: false
+      APPLE_API_ISSUER_ID:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+    outputs:
+      signed:
+        description: 'true when the archive is Developer ID signed and notarized'
+        value: ${{ jobs.package-macos.outputs.signed }}
 
 permissions:
   contents: read
@@ -10,6 +29,8 @@ permissions:
 jobs:
   package-macos:
     runs-on: macos-latest
+    outputs:
+      signed: ${{ steps.apple.outputs.signed }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -25,7 +46,74 @@ jobs:
           src/diagnostics/mac-probes.test.ts src/main/mac-session.test.ts
           src/main/orchestrator.test.ts src/main/orphan-process.test.ts
           src/main/browser-proxy.test.ts src/main/youtube-pac.test.ts
+      # Secrets are only read into the environment of this one step; none of them is printed.
+      - name: Prepare Apple signing
+        id: apple
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          echo "signed=false" >> "$GITHUB_OUTPUT"
+          missing=""
+          set_count=0
+          for name in MACOS_CERT_P12_BASE64 MACOS_CERT_PASSWORD APPLE_API_KEY_P8_BASE64 APPLE_API_KEY_ID APPLE_API_ISSUER_ID APPLE_TEAM_ID; do
+            if [ -n "${!name}" ]; then set_count=$((set_count + 1)); else missing="$missing $name"; fi
+          done
+          if [ "$set_count" -eq 0 ]; then
+            echo "Подпись Apple не настроена: сборка будет подписана ad-hoc."
+            exit 0
+          fi
+          if [ -n "$missing" ]; then
+            echo "::warning::Секреты подписи Apple заданы не полностью (нет:${missing}). Сборка будет подписана ad-hoc."
+            exit 0
+          fi
+
+          keychain="$RUNNER_TEMP/fkb-signing.keychain-db"
+          key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
+          keychain_password="$(openssl rand -base64 32)"
+          echo "::add-mask::${keychain_password}"
+          # Cleanup (the "Remove Apple signing material" step) must find these even if this step fails half way.
+          {
+            echo "FKB_KEYCHAIN=${keychain}"
+            echo "FKB_API_KEY_PATH=${key_path}"
+            echo "FKB_P12_PATH=${RUNNER_TEMP}/fkb-signing.p12"
+            echo "FKB_PREVIOUS_KEYCHAINS=$(security list-keychains -d user | tr -d '"' | xargs)"
+          } >> "$GITHUB_ENV"
+
+          printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/fkb-signing.p12"
+          printf '%s' "$APPLE_API_KEY_P8_BASE64" | base64 --decode > "$key_path"
+          chmod 600 "$key_path" "$RUNNER_TEMP/fkb-signing.p12"
+
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/fkb-signing.p12" -P "$MACOS_CERT_PASSWORD" -f pkcs12 -k "$keychain" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+
+          # The hash of the "Developer ID Application" certificate of the expected team.
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk -v team="($APPLE_TEAM_ID)" '/Developer ID Application/ && index($0, team) { print $2; exit }')"
+          if [ -z "$identity" ]; then
+            echo "::error::В .p12 нет сертификата Developer ID Application для команды из APPLE_TEAM_ID."
+            exit 1
+          fi
+          {
+            echo "MACOS_SIGN_IDENTITY=${identity}"
+            echo "MACOS_KEYCHAIN=${keychain}"
+            echo "APPLE_API_KEY_PATH=${key_path}"
+          } >> "$GITHUB_ENV"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+          echo "Подпись Apple настроена: Developer ID Application, нотаризация включена."
+
       - name: Package app
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
         run: npm run package:macos
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -34,3 +122,15 @@ jobs:
             release/*.zip
             release/*.zip.sha256
           retention-days: 14
+
+      # Always: the keychain, the certificate and the API key never stay on the runner.
+      - name: Remove Apple signing material
+        if: always()
+        run: |
+          if [ -n "${FKB_KEYCHAIN:-}" ]; then
+            if [ -n "${FKB_PREVIOUS_KEYCHAINS:-}" ]; then
+              security list-keychains -d user -s $FKB_PREVIOUS_KEYCHAINS || true
+            fi
+            security delete-keychain "$FKB_KEYCHAIN" || true
+          fi
+          rm -f "${FKB_API_KEY_PATH:-}" "${FKB_P12_PATH:-}"

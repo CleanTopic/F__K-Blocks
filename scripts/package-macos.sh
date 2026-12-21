@@ -28,6 +28,7 @@ mkdir -p "$RES/app" "$RES/macos"
 mkdir -p "$RES/app/out"
 cp -R out/main out/preload out/renderer "$RES/app/out/"
 cp out/macos/browser-proxy "$RES/macos/browser-proxy"
+# Ad-hoc for now; with MACOS_SIGN_IDENTITY set, scripts/sign-macos.sh re-signs it with Developer ID below.
 codesign --force --sign - "$RES/macos/browser-proxy"
 cp out/macos/icon.icns "$RES/icon.icns"
 rm "$RES/electron.icns"
@@ -49,9 +50,22 @@ plutil -replace CFBundleDisplayName -string "F__K Blocks" "$PLIST"
 plutil -replace CFBundleIdentifier -string "com.cleantopic.fkblocks" "$PLIST"
 plutil -replace CFBundleVersion -string "$VERSION" "$PLIST"
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$PLIST"
-# Local build only. A distribution build needs Developer ID signing and notarization.
-codesign --force --deep --sign - "$APP"
-codesign --verify --deep --strict "$APP"
+if [[ -n "${MACOS_SIGN_IDENTITY:-}" ]]; then
+  # Developer ID signature with the hardened runtime, and notarization when the App Store Connect API key is given.
+  echo "Apple signing: Developer ID Application"
+  bash scripts/sign-macos.sh sign "$APP"
+  if [[ -n "${APPLE_API_KEY_PATH:-}" ]]; then
+    bash scripts/sign-macos.sh notarize "$APP"
+    MACOS_NOTARIZED=1 bash scripts/sign-macos.sh verify "$APP"
+  else
+    echo "Apple notarization is not configured: the app is signed but not notarized" >&2
+    bash scripts/sign-macos.sh verify "$APP"
+  fi
+else
+  echo "Подпись Apple не настроена: сборка подписана ad-hoc, macOS заблокирует первый запуск (README: «Установка на macOS»)."
+  codesign --force --deep --sign - "$APP"
+  codesign --verify --deep --strict "$APP"
+fi
 ditto -c -k --keepParent "$APP" "$STAGE/$NAME.zip"
 # Replace only the previous generated bundle after all checks have succeeded.
 if [[ -e "release/$NAME.app" ]]; then

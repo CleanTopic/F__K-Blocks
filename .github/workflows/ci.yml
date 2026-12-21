@@ -140,6 +140,14 @@ jobs:
     needs: check
     if: startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/package-macos.yml
+    # Optional Apple signing (see package-macos.yml). Without the secrets the build is ad-hoc signed.
+    secrets:
+      MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+      MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+      APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
   release:
     name: release
@@ -207,9 +215,17 @@ jobs:
       - name: Prepare release notes
         env:
           PRERELEASE: ${{ steps.tag.outputs.prerelease }}
+          MAC_SIGNED: ${{ needs.package-macos.outputs.signed }}
         run: |
           set -e
-          sed -e "s|{{ASSET}}|${ZIP_NAME}|g" \
+          # The link to the manual-open instructions is shown only while the macOS build is not Apple-signed.
+          if [ "${MAC_SIGNED}" = "true" ]; then
+            mac_note='Сборка подписана Developer ID и нотарифицирована Apple.'
+          else
+            mac_note="У сборки нет подписи Developer ID и нотарификации Apple, поэтому macOS заблокирует первый запуск. [Как открыть приложение](https://github.com/${GITHUB_REPOSITORY}#установка-на-macos)."
+          fi
+          sed -e "s|{{MAC_SIGNING_NOTE}}|${mac_note}|g" \
+              -e "s|{{ASSET}}|${ZIP_NAME}|g" \
               -e "s|{{SHA256}}|${ZIP_SHA256}|g" \
               -e "s|{{MAC_ASSET}}|${MAC_ZIP}|g" \
               -e "s|{{MAC_SHA256}}|${MAC_SHA256}|g" \
