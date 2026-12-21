@@ -617,6 +617,30 @@ describe('VpnManager kill switch and watchdog', () => {
     expect(other.settings()).toMatchObject({ routingMode: 'selected', selectedApps: [] });
   });
 
+  it('restores missing kill-switch rules at start instead of leaving the selected programs online', async () => {
+    const h = harness({ settings: selected, killSwitchActive: false });
+    await h.manager.initialize();
+    expect(h.killSwitch.apply).toHaveBeenCalledWith(selected.selectedApps, []);
+    expect(h.rulesInstalled.value).toBe(true);
+    expect(await h.manager.getState()).toMatchObject({ phase: 'blocked', killSwitchActive: true });
+  });
+
+  it('treats a failed rule query like missing rules and keeps the programs blocked', async () => {
+    const h = harness({ settings: selected, killSwitchActive: true });
+    h.killSwitch.isActive.mockRejectedValue(new Error('powershell timeout'));
+    await h.manager.initialize();
+    expect(h.killSwitch.apply).toHaveBeenCalledWith(selected.selectedApps, []);
+    expect(await h.manager.getState()).toMatchObject({ phase: 'blocked', killSwitchActive: true });
+  });
+
+  it('reports an error when the rules cannot be restored at start', async () => {
+    const h = harness({ settings: selected, killSwitchActive: false });
+    h.killSwitch.apply.mockRejectedValueOnce(new Error('Брандмауэр Windows выключен'));
+    await h.manager.initialize();
+    expect(await h.manager.getState()).toMatchObject({ phase: 'error', killSwitchActive: false });
+    expect((await h.manager.getState()).detail).toContain('Брандмауэр Windows выключен');
+  });
+
   it('keeps the experimental switch while blocked and prevents disabling the protection', async () => {
     const h = harness({ settings: selected, killSwitchActive: true });
     await h.manager.initialize();

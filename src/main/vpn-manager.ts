@@ -104,6 +104,8 @@ export interface VpnManagerDeps {
   ciscoGuard?: VpnKillSwitchLike;
   ciscoStatus?(): Promise<CiscoStatus>;
   timing?: VpnTiming;
+  /** Diagnostic journal of the application (what changed and why). */
+  log?(message: string): void;
   /** Shows the file dialog for a program; null when the user cancelled. */
   pickProgram(): Promise<string | null>;
   /** Shows the file dialog for a .conf; null when the user cancelled. */
@@ -307,11 +309,39 @@ export class VpnManager {
       if (!this.deps.supported) return;
       await this.deps.firewall?.clear().catch(() => undefined);
       for (const backend of Object.values(this.deps.backends)) await backend.cleanup().catch(() => undefined);
-      if (await this.deps.killSwitch?.isActive().catch(() => false)) {
-        this.killSwitchHeld = true;
-        await this.emit('blocked', BLOCKED_DETAIL);
-      }
+      await this.restoreProtection();
     });
+  }
+
+  /**
+   * The saved selection is the truth: rules lost while the app was closed (a firewall reset, an antivirus, a failed
+   * query) must not leave the programs online. Rules with no saved selection behind them are kept as a recovery path.
+   */
+  private async restoreProtection(): Promise<void> {
+    const programs = protectedPrograms(await this.deps.readSettings());
+    const killSwitch = this.deps.killSwitch;
+    let failure = '';
+    let applied = false;
+    if (programs.length && killSwitch) {
+      try {
+        await killSwitch.apply(programs, []);
+        applied = true;
+        this.note(`Запуск: правила kill switch созданы заново для ${programs.length} программ.`);
+      } catch (error) {
+        failure = error instanceof Error ? error.message : 'Не удалось создать правила брандмауэра.';
+        this.note(`Запуск: не удалось создать правила kill switch: ${failure}`);
+      }
+    }
+    if (applied || (await killSwitch?.isActive().catch(() => false))) {
+      this.killSwitchHeld = true;
+      await this.emit('blocked', BLOCKED_DETAIL);
+    } else if (programs.length) {
+      await this.emit('error', `Выбранные программы не защищены: ${failure || 'правила брандмауэра не найдены.'}`);
+    }
+  }
+
+  private note(message: string): void {
+    this.deps.log?.(message);
   }
 
   async getState(): Promise<VpnState> {

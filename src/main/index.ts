@@ -420,6 +420,7 @@ function createVpnManager(): VpnManager {
         }
       : undefined,
     killSwitch: new VpnKillSwitch(runFirewall),
+    log: (message) => appLog?.write(`[vpn] ${message}`),
     readSettings: async () => {
       const { vpn, settings } = await store!.read();
       return { ...vpn, zapretApps: settings.zapretApps ?? [] };
