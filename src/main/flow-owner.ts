@@ -100,11 +100,11 @@ export async function createFlowOwner(files: readonly string[], signal: AbortSig
     if (!app.ok) throw new Error(app.message);
     return Buffer.from(app.path).toString('base64');
   });
-  const child = spawn(
-    powerShellExe(),
-    powerShellArgs(script),
-    { windowsHide: true, cwd: system32(), stdio: ['pipe', 'pipe', 'ignore'] },
-  );
+  const child = spawn(powerShellExe(), powerShellArgs(script), {
+    windowsHide: true,
+    cwd: system32(),
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
   const reader = createInterface({ input: child.stdout });
   const pending: Array<(line: string) => void> = [];
   let closed = false;
@@ -144,6 +144,7 @@ export async function createFlowOwner(files: readonly string[], signal: AbortSig
       return closed;
     },
     async lookup(flow: string, exclude = false): Promise<boolean> {
+      // shortcut: at most 64 lookups wait on the one PowerShell helper, the rest answer "not found" at once; queue them if that hides real flows.
       if (closed || pending.length >= 64 || flow.length > 90 || !validFlow(flow)) return false;
       return (await request(flow, 300)) === (exclude ? '0' : '1');
     },

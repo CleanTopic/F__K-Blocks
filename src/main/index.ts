@@ -869,6 +869,7 @@ if (!app.requestSingleInstanceLock()) {
         appLog: () => appLog?.text() ?? '',
         startup: () => startupState,
         updateSettings,
+        scanApps: scanInstalledApps,
         quit: () => app.quit(),
       });
     }

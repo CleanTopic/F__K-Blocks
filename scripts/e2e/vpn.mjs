@@ -340,13 +340,22 @@ try {
     },
   );
 
-  await step('a program denied the network with other path casing: reaches the internet until it is listed', async () => {
-    assert(curl(DENIED, INTERNET, { maxTime: 15 }).ok, 'the control program has no internet before it is denied');
-    const r = await rpc('vpn.addApp', { args: ['blocked', DENIED.toUpperCase()] });
-    assert(r.ok, `addApp blocked: ${r.message}`);
-    const s = await vpnState();
-    assert(s.settings.blockedApps.length === 1, 'the denied program was not stored');
+  await step('the installed-programs scan (the Sandbox picker) finds programs', async () => {
+    const scan = await rpc('apps.scan');
+    assert(scan.count > 0, 'the scan found no programs');
+    note('installed programs found', `${scan.count}, e.g. ${scan.sample[0]}`);
   });
+
+  await step(
+    'a program denied the network with other path casing: reaches the internet until it is listed',
+    async () => {
+      assert(curl(DENIED, INTERNET, { maxTime: 15 }).ok, 'the control program has no internet before it is denied');
+      const r = await rpc('vpn.addApp', { args: ['blocked', DENIED.toUpperCase()] });
+      assert(r.ok, `addApp blocked: ${r.message}`);
+      const s = await vpnState();
+      assert(s.settings.blockedApps.length === 1, 'the denied program was not stored');
+    },
+  );
 
   await step('connect: the tunnel comes up', async () => {
     const r = await rpc('vpn.connect');

@@ -328,7 +328,11 @@ export class VpnManager {
       }
       if (status && !result.ok) {
         try {
-          await this.guardCisco(current.ciscoApps ?? [], status, !!this.session && this.boundAdapter === status.adapter);
+          await this.guardCisco(
+            current.ciscoApps ?? [],
+            status,
+            !!this.session && this.boundAdapter === status.adapter,
+          );
         } catch (error) {
           return fail(error instanceof Error ? error.message : 'Ошибка брандмауэра Cisco.');
         }

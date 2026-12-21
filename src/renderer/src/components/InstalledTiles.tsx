@@ -215,10 +215,10 @@ export function ProgramPicker({ apps, busy, titleId, onToggle, routeControl, chi
             : failed
               ? 'Не удалось обновить список программ. Показан прежний, попробуйте ещё раз.'
               : !installed.length
-              ? 'Список недоступен. Попробуйте обновить его.'
-              : !tiles.length
-                ? 'Совпадений нет.'
-                : 'Найдено ' + tiles.length + '.'}
+                ? 'Список недоступен. Попробуйте обновить его.'
+                : !tiles.length
+                  ? 'Совпадений нет.'
+                  : 'Найдено ' + tiles.length + '.'}
         </p>
         {tiles.length > 0 && (
           <button

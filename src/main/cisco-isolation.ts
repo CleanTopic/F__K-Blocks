@@ -20,7 +20,10 @@ interface Session {
 }
 function launch(adapter: string, files: readonly string[]): Promise<Session> {
   return new Promise((resolve, reject) => {
-    const child = spawn(powerShellExe(), powerShellArgs(helperScript), { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    const child = spawn(powerShellExe(), powerShellArgs(helperScript), {
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
     let alive = true;
     const stop = () => {
       alive = false;

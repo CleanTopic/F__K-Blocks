@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
-import type { InspectionReport, SettingsUpdateResult, VpnState, ZapretState } from '../shared/contracts';
+import type { InspectionReport, InstalledApp, SettingsUpdateResult, VpnState, ZapretState } from '../shared/contracts';
 import type { ServicePlan } from '../shared/service-plan';
 import type { EngineProcess } from './engine-process';
 import type { VpnManager } from './vpn-manager';
@@ -22,6 +22,8 @@ export interface E2eContext {
   /** 'pending' until the window is ready, 'window' until the launch update check is done, then 'done'. */
   startup(): string;
   updateSettings(input: unknown): Promise<SettingsUpdateResult>;
+  /** The installed-programs scan the Sandbox picker uses (a PowerShell script on Windows). */
+  scanApps(): Promise<InstalledApp[]>;
   quit(): void;
 }
 
@@ -123,6 +125,10 @@ export function createE2eHandler(context: E2eContext) {
         return { running: need(context.engine(), 'engine').isRunning() };
       case 'zapret.engineLog':
         return need(context.engine(), 'engine').getLog();
+      case 'apps.scan': {
+        const apps = await context.scanApps();
+        return { count: apps.length, sample: apps.slice(0, 5).map((item) => item.path) };
+      }
       case 'app.log':
         return context.appLog();
       case 'quit':

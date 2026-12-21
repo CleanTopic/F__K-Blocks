@@ -6,6 +6,7 @@ import { normalizeDomain } from '../shared/domains';
 // shortcut: 128 remembered hosts, the unconfirmed ones evicted first; raise it or persist by use count if users report forgotten sites.
 const MAX_HOSTS = 128;
 // Leave space for the engine's other arguments under Windows' command line limit.
+// shortcut: seeds beyond 8192 characters of command line are skipped; pass them in a file when more hosts must be remembered.
 const MAX_SEED_LENGTH = 8192;
 
 function dnsName(value: string): string | undefined {

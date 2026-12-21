@@ -9,6 +9,9 @@ const MAX_APPS = 2000;
 const execute = promisify(execFile);
 
 // Fixed script. Only local drives, bounded walks, no junctions or renderer-supplied paths.
+// shortcut: the walks visit at most 1000 folders per Start/Desktop location, 1500 in the program directories and 2200
+// per drive for game libraries, and the list holds 2000 programs (MAX_APPS). Raise them, or index in the background,
+// when a user's program is missing from a very large installation.
 const discover = String.raw`
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $ErrorActionPreference = 'SilentlyContinue'
@@ -122,7 +125,7 @@ export async function scanInstalledApps(): Promise<InstalledApp[]> {
   if (process.platform !== 'win32' || !process.env.SystemRoot) return [];
   const { stdout } = await execute(powerShellExe(), powerShellArgs(discover), {
     windowsHide: true,
-    // shortcut: one 60 s scan budget for a cold machine with a slow disk or antivirus; show progress or stream results if it is still too short.
+    // shortcut: one 60 s budget for a cold machine with a slow disk or antivirus (was 15 s); stream partial results if it is still too short.
     timeout: 60000,
     maxBuffer: 4 * 1024 * 1024,
     encoding: 'utf8',

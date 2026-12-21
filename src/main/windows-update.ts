@@ -114,9 +114,21 @@ export async function placePackage(extracted: string, destination: string, annou
     await rename(extracted, destination);
     return;
   } catch (error) {
-    if (!(await access(destination).then(() => true, () => false))) throw error;
+    if (
+      !(await access(destination).then(
+        () => true,
+        () => false,
+      ))
+    )
+      throw error;
   }
-  if (await checkPackage(destination, announced).then(() => true, () => false)) return;
+  if (
+    await checkPackage(destination, announced).then(
+      () => true,
+      () => false,
+    )
+  )
+    return;
   await rm(destination, { recursive: true, force: true });
   await rename(extracted, destination);
 }
