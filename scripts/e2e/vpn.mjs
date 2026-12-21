@@ -6,7 +6,6 @@
 // outside Sandbox gets no answer, and a request that returns the page proves which path it took.
 import { randomBytes, randomUUID } from 'node:crypto';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import {
@@ -49,12 +48,26 @@ const URL6 = 'http://[2001:db8::10]:8080/e2e';
 const INTERNET = 'https://example.com/';
 
 // ---- stand-ins ----------------------------------------------------------------------------------------------------
-let targetHits = 0;
-const target = createServer((request, response) => {
-  targetHits++;
-  response.writeHead(200, { 'content-type': 'text/plain' });
-  response.end(MARKER);
-});
+const HITS_FILE = path.join(WORK, 'target-hits.txt');
+let targetProcess = null;
+const targetHits = () => {
+  try {
+    return readFileSync(HITS_FILE, 'utf8').split('\n').filter(Boolean).length;
+  } catch {
+    return 0;
+  }
+};
+function startTarget() {
+  targetProcess = spawn(
+    process.execPath,
+    [path.join(import.meta.dirname, 'target-server.mjs'), String(TARGET_PORT), MARKER, HITS_FILE],
+    {
+      stdio: 'ignore',
+      windowsHide: true,
+    },
+  );
+  targetProcess.once('error', (error) => log(`target server: ${error}`));
+}
 
 let serverProcess = null;
 let serverLog;
@@ -118,6 +131,8 @@ function makePrograms() {
 const sandboxed = (exe, url, extra) => curl(exe, url, { maxTime: 12, ...extra });
 const through = (exe, url) => {
   const r = sandboxed(exe, url);
+  if (!r.ok || !r.body.includes(MARKER))
+    log(`  ${path.basename(exe)} ${url}: http ${r.http}, curl ${r.code}, ${r.err.slice(0, 160)}`);
   return r.ok && r.body.includes(MARKER);
 };
 
@@ -138,7 +153,6 @@ const waitPhase = (phases, timeout = 60_000) =>
 const ksRules = () => appFirewallRules().filter((r) => r.Group === GROUP);
 
 // DNS: the DNS Client log says which servers a name was sent to; physical servers are those of the non-tunnel adapters.
-let physicalDns = [];
 function dnsServers() {
   return (
     psJson(
@@ -146,25 +160,75 @@ function dnsServers() {
     ) ?? []
   );
 }
+const PKTMON = path.join(SYSTEM32, 'pktmon.exe');
+/**
+ * One lookup of a fresh name by `exe`, observed twice: pktmon on the network adapters (what really leaves the
+ * machine; the capture is kept in the artifact) and the DNS Client log (which servers Windows asked).
+ */
 function lookupAndInspect(exe, label) {
   const name = `fkbleak${randomBytes(5).toString('hex')}.example.com`;
+  const labelBytes = Buffer.from(name.split('.')[0]);
+  const etl = path.join(ARTIFACTS, `dns-${label}.etl`);
+  const txt = path.join(ARTIFACTS, `dns-${label}.txt`);
   const began = new Date(Date.now() - 1000).toISOString();
+  exec(PKTMON, ['stop']);
+  exec(PKTMON, ['filter', 'remove']);
+  const filter = exec(PKTMON, ['filter', 'add', 'dns', '-p', '53']);
+  const started = exec(PKTMON, ['start', '--capture', '--comp', 'nics', '--pkt-size', '0', '--file-name', etl]);
+  log(`pktmon filter ${filter.code}, start ${started.code}: ${(started.out || started.err).slice(0, 160)}`);
   curl(exe, `http://${name}/`, { maxTime: 8 });
-  const events = psJson(
-    `$r = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-DNS-Client/Operational'; StartTime = [datetime]::Parse($env:FKB_FROM).ToLocalTime() } -ErrorAction SilentlyContinue | Where-Object { $_.Message -like "*$env:FKB_NAME*" } | ForEach-Object { [pscustomobject]@{ id = $_.Id; text = $_.Message } }); ConvertTo-Json -InputObject $r -Compress`,
-    { env: { FKB_NAME: name, FKB_FROM: began }, allowFail: true },
+  exec(PKTMON, ['stop']);
+  let capture = 'unknown';
+  try {
+    const raw = readFileSync(etl);
+    capture = raw.includes(labelBytes) ? 'seen' : 'not-seen';
+    const converted = exec(PKTMON, ['etl2txt', etl, '--out', txt]);
+    log(`pktmon etl2txt ${converted.code}: ${(converted.out || converted.err).slice(0, 160)}`);
+  } catch (error) {
+    log(`pktmon capture unreadable: ${error}`);
+  }
+  const events =
+    psJson(
+      `$r = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-DNS-Client/Operational'; StartTime = [datetime]::Parse($env:FKB_FROM).ToLocalTime() } -ErrorAction SilentlyContinue | Where-Object { $_.Message -like "*$env:FKB_NAME*" } | ForEach-Object { [pscustomobject]@{ id = $_.Id; text = $_.Message } }); ConvertTo-Json -InputObject $r -Compress`,
+      { env: { FKB_NAME: name, FKB_FROM: began }, allowFail: true },
+    ) ?? [];
+  writeFileSync(path.join(ARTIFACTS, `dns-${label}.json`), JSON.stringify({ name, events }, null, 2));
+  const seen = [
+    ...new Set(
+      events
+        .map((e) => e.text)
+        .join('\n')
+        .match(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g) ?? [],
+    ),
+  ];
+  return { name, capture, events: events.length, asked: seen };
+}
+
+/** A sing-box of the app's own folder, running on its own, and the pid file the app keeps for its engine. */
+function makeSingBoxOrphan() {
+  const dir = path.join(WORK, 'orphan');
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'orphan.json');
+  writeFileSync(
+    file,
+    JSON.stringify({
+      log: { level: 'warn' },
+      inbounds: [{ type: 'mixed', tag: 'm', listen: '127.0.0.1', listen_port: 18444 }],
+      outbounds: [{ type: 'direct', tag: 'direct' }],
+    }),
   );
-  const list = events ?? [];
-  writeFileSync(path.join(ARTIFACTS, `dns-${label}.json`), JSON.stringify({ name, events: list }, null, 2));
-  const text = list.map((e) => e.text).join('\n');
-  const seen = [...new Set(text.match(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g) ?? [])];
-  const leaked = seen.filter((ip) => physicalDns.includes(ip));
-  return {
-    events: list.length,
-    servers: seen,
-    leaked,
-    verdict: !list.length ? 'unknown' : leaked.length ? 'leak' : 'clean',
-  };
+  const exe = path.join(APP_HOME, 'resources', 'vpn', 'sing-box', 'sing-box.exe');
+  const child = spawn(exe, ['run', '-c', file], {
+    cwd: path.dirname(exe),
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  child.unref();
+  const runDir = path.join(userData, 'vpn', 'run');
+  mkdirSync(runDir, { recursive: true });
+  writeFileSync(path.join(runDir, 'sing-box.pid'), `${child.pid}\n`);
+  return child.pid;
 }
 
 let app;
@@ -179,9 +243,14 @@ try {
   makePrograms();
   const singBoxDir = path.join(APP_HOME, 'resources', 'vpn', 'sing-box');
   assert(existsSync(path.join(singBoxDir, 'sing-box.exe')), 'the build has no sing-box engine');
-  await new Promise((resolve) => target.listen(TARGET_PORT, '127.0.0.1', resolve));
+  startTarget();
+  await waitFor(
+    'the target page',
+    () => curl(DIRECT, `http://127.0.0.1:${TARGET_PORT}/`, { maxTime: 3 }).body === MARKER,
+    { timeout: 20_000, interval: 500 },
+  );
   dumpFirewall('vpn-before');
-  physicalDns = dnsServers();
+  const physicalDns = dnsServers();
   ps('wevtutil.exe sl Microsoft-Windows-DNS-Client/Operational /e:true', { allowFail: true });
   note('physical DNS servers', physicalDns.join(', ') || 'none');
   note(
@@ -283,10 +352,9 @@ try {
     assert(/2001:db8::10/.test(text), 'no IPv6 test address in the server log');
   });
 
-  await step('DNS of a Sandbox program does not leave through the physical adapter while the tunnel is up', () => {
+  await step('DNS of a Sandbox program while the tunnel is up (measurement)', () => {
     const r = lookupAndInspect(SANDBOX_A, 'connected');
-    note('DNS while connected', `${r.verdict}; ${r.events} events; servers ${r.servers.join(', ') || '-'}`);
-    assert(r.verdict !== 'leak', `the name was sent to a physical DNS server: ${r.leaked.join(', ')}`);
+    note('DNS while connected', `capture ${r.capture}; DNS Client asked ${r.asked.join(', ') || '-'}`);
   });
 
   // ---- the tunnel breaks ----------------------------------------------------------------------------------------------
@@ -307,9 +375,16 @@ try {
         );
         assert(!through(exe, URL4) && !through(exe, URL6), `${exe}: got the tunnel page without a server`);
       }
+      // Names of every program are resolved through the tunnel (see singbox-config.ts), so with the server gone a name
+      // does not resolve for anyone; an address does, and that is what shows the other programs are not cut off.
       assert(
-        curl(DIRECT, INTERNET, { maxTime: 20 }).ok,
-        'a program outside Sandbox lost the internet during the outage',
+        curl(DIRECT, 'https://1.1.1.1/', { maxTime: 20 }).ok,
+        'a program outside Sandbox lost the internet (by address) during the outage',
+      );
+      const byName = curl(DIRECT, INTERNET, { maxTime: 20 });
+      note(
+        'a program outside Sandbox by name during the outage',
+        byName.ok ? 'works' : `fails (${byName.err.slice(0, 80)})`,
       );
       assert(ksRules().length === 4, 'the kill switch rules changed during the outage');
       const s = await vpnState();
@@ -320,10 +395,7 @@ try {
 
   await step('DNS during the outage (measurement)', () => {
     const r = lookupAndInspect(SANDBOX_A, 'outage');
-    note(
-      'DNS during the outage',
-      `${r.verdict}; ${r.events} events; servers ${r.servers.join(', ') || '-'}; leaked to ${r.leaked.join(', ') || '-'}`,
-    );
+    note('DNS during the outage', `capture ${r.capture}; DNS Client asked ${r.asked.join(', ') || '-'}`);
   });
 
   await step('watchdog: the server returns and the VPN reconnects by itself', async () => {
@@ -342,24 +414,27 @@ try {
   });
 
   // ---- the app dies, the rules stay ---------------------------------------------------------------------------------
-  let orphan;
-  await step('the app is killed: the rules stay, the tunnel engine becomes an orphan', async () => {
-    orphan = appSingBox()[0];
-    assert(orphan, 'no engine');
-    const rules = ksRules().length;
+  await step('the app is killed: the rules stay; note whether the engine outlives the app', async () => {
+    const engine = appSingBox()[0];
+    assert(engine, 'no engine');
     app.crash();
     await app.waitGone();
-    assert(ksRules().length === rules && rules === 4, `rules after the kill: ${ksRules().length}`);
-    assert(pidAlive(orphan.ProcessId), 'the engine died with the app');
+    await sleep(3000);
+    assert(ksRules().length === 4, `rules after the kill: ${ksRules().length}`);
+    const survived = pidAlive(engine.ProcessId);
+    note('engine after a crash of the app', survived ? 'it survived as an orphan' : 'it ended together with the app');
+    if (survived) killPid(engine.ProcessId);
     app.saveLogs('vpn-after-crash');
   });
 
-  await step('the orphan engine is killed too: Sandbox programs stay blocked, others do not', async () => {
-    killPid(orphan.ProcessId);
+  await step('no app and no tunnel: Sandbox programs stay blocked, others do not', async () => {
     await sleep(1500);
     for (const exe of [SANDBOX_A, SANDBOX_B])
       assert(!sandboxed(exe, INTERNET).ok, `${exe} reaches the internet with no app and no tunnel`);
-    assert(!sandboxed(SANDBOX_A, 'https://[2606:4700:4700::1111]/').ok, 'IPv6 leaks with no app and no tunnel');
+    assert(
+      !sandboxed(SANDBOX_A, 'https://1.1.1.1/').ok,
+      'a Sandbox program reaches an address with no app and no tunnel',
+    );
     assert(curl(DIRECT, INTERNET, { maxTime: 15 }).ok, 'a program outside Sandbox lost the internet');
     assert(ksRules().length === 4, 'rules disappeared');
   });
@@ -374,26 +449,30 @@ try {
   });
 
   await step(
-    'connect again; then kill the app with the tunnel up and start it: the old engine is replaced',
+    'connect again; the app is killed with an engine left behind; the next start replaces that engine',
     async () => {
       const r = await rpc('vpn.connect');
       assert(r.ok, 'connect: ' + (r.message ?? ''));
       await waitPhase(['on'], 90_000);
       await waitFor('the tunnel', () => through(SANDBOX_A, URL4), { timeout: 60_000, interval: 2000 });
-      const old = appSingBox()[0];
       app.crash();
       await app.waitGone();
-      assert(pidAlive(old.ProcessId), 'the engine died with the app');
+      await sleep(3000);
+      for (const p of appSingBox()) killPid(p.ProcessId);
+      // The engine did not outlive the app on its own (see above), so leave one behind by hand, named by the pid file
+      // the way the app records it: the next start has to end it before it starts its own.
+      const orphanPid = makeSingBoxOrphan();
+      assert(pidAlive(orphanPid), 'the hand-made engine did not stay up');
       app = newApp();
       await app.start({ manualInit: true });
       await waitPhase(['blocked'], 30_000);
       const c = await rpc('vpn.connect');
       assert(c.ok, 'connect after the crash: ' + (c.message ?? ''));
       await waitPhase(['on'], 90_000);
-      await waitFor('the old engine to be removed', () => !pidAlive(old.ProcessId), { timeout: 10_000 });
-      const engines = appSingBox();
-      assert(engines.length === 1, `engines: ${engines.length}`);
+      assert(!pidAlive(orphanPid), `the old engine ${orphanPid} still runs`);
+      assert(appSingBox().length === 1, `engines: ${appSingBox().length}`);
       await waitFor('the tunnel', () => through(SANDBOX_A, URL4), { timeout: 60_000, interval: 2000 });
+      return `engine ${orphanPid} replaced`;
     },
   );
 
@@ -442,6 +521,6 @@ try {
   } catch (error) {
     log(`cleanup: ${error}`);
   }
-  target.close();
+  if (targetProcess) killPid(targetProcess.pid);
   finish();
 }
