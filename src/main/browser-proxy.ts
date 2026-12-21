@@ -49,7 +49,7 @@ export class BrowserProxy {
     this.notify();
   }
 
-  async connect(exclusions: readonly string[], manual = false) {
+  async connect(exclusions: readonly string[], manual = false, domains: readonly string[] = []) {
     if (this.run) return;
     const run: Run = { stop: false, closed: Promise.resolve(), resolve: () => {} };
     run.closed = new Promise((resolve) => {
@@ -64,7 +64,7 @@ export class BrowserProxy {
     let staging: string | undefined;
     let failure = 'failed';
     try {
-      pac = await startYoutubePac(exclusions);
+      pac = await startYoutubePac(exclusions, undefined, domains);
       if (run.stop) return;
       if (manual) {
         const stopped = new Promise<void>((resolve) => {
@@ -118,7 +118,7 @@ export class BrowserProxy {
           if (line === 'READY' && !run.stop)
             this.publish(
               'on',
-              'Правило YouTube включено. Обновите вкладки в браузерах. Если обход остановится, правило отключится, а до этого YouTube открывается напрямую, без обхода.',
+              'Правило включено для выбранных сервисов. Обновите вкладки в браузерах. Если обход остановится, правило отключится, а сервисы будут открываться напрямую, без обхода.',
             );
         });
       });

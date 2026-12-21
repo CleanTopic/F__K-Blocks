@@ -27,11 +27,27 @@ function normalizedExclusions(exclusions: readonly string[]): string[] {
   ].sort();
 }
 
-export function buildYoutubePac(exclusions: readonly string[], port: number = MAC_PROXY_PORT): string {
+/** Hosts that go through the proxy: YouTube plus the domains of every service the user bypasses (Discord, custom ones). */
+function proxiedDomains(extra: readonly string[]): string[] {
+  if (!Array.isArray(extra) || extra.length > 2000) throw new TypeError('Invalid PAC domains.');
+  const result = new Set<string>(YOUTUBE_DOMAINS);
+  for (const domain of extra) {
+    const normalized = normalizeDomain(typeof domain === 'string' ? domain.replace(/\.$/, '') : domain);
+    if (!normalized.ok) throw new TypeError('Invalid PAC domain.');
+    result.add(normalized.domain);
+  }
+  return [...result].sort();
+}
+
+export function buildYoutubePac(
+  exclusions: readonly string[],
+  port: number = MAC_PROXY_PORT,
+  domains: readonly string[] = [],
+): string {
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new TypeError('Invalid proxy port.');
   // Match suffixes by label, so even the longest exclusion list never gets scanned per request.
   const rules: Record<string, boolean> = {};
-  for (const domain of YOUTUBE_DOMAINS) rules[domain] = true;
+  for (const domain of proxiedDomains(domains)) rules[domain] = true;
   for (const domain of normalizedExclusions(exclusions)) rules[domain] = false;
   return `var fkbRules = ${JSON.stringify(rules)};
 function FindProxyForURL(url, host) {
@@ -54,8 +70,9 @@ function FindProxyForURL(url, host) {
 export async function startYoutubePac(
   exclusions: readonly string[],
   proxyPort: number = MAC_PROXY_PORT,
+  domains: readonly string[] = [],
 ): Promise<{ url: string; close: () => Promise<void> }> {
-  const pac = buildYoutubePac(exclusions, proxyPort);
+  const pac = buildYoutubePac(exclusions, proxyPort, domains);
   const pathname = `/${randomBytes(16).toString('hex')}.pac`;
   const body = Buffer.from(pac, 'utf8');
   let expectedHost = '';

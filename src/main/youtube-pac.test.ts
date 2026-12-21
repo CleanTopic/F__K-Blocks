@@ -7,6 +7,23 @@ import { buildYoutubePac, startYoutubePac } from './youtube-pac';
 const contexts: Array<{ close: () => Promise<void> }> = [];
 afterEach(async () => Promise.all(contexts.splice(0).map((server) => server.close())));
 
+describe('PAC service domains', () => {
+  it('adds the domains of other services to the proxied set and rejects invalid ones', () => {
+    const find = vm.runInNewContext(
+      `${buildYoutubePac(['cdn.discord.com'], 19877, ['discord.com', 'Rutracker.org.'])}; FindProxyForURL`,
+      {},
+    ) as (url: string, host: string) => string;
+    const proxy = 'SOCKS5 127.0.0.1:19877; SOCKS 127.0.0.1:19877; DIRECT';
+    expect(find('https://discord.com/', 'discord.com')).toBe(proxy);
+    expect(find('https://gateway.discord.com/', 'gateway.discord.com')).toBe(proxy);
+    expect(find('https://rutracker.org/', 'rutracker.org')).toBe(proxy);
+    expect(find('https://cdn.discord.com/', 'cdn.discord.com')).toBe('DIRECT');
+    expect(find('https://example.com/', 'example.com')).toBe('DIRECT');
+    expect(find('https://youtube.com/', 'youtube.com')).toBe(proxy);
+    expect(() => buildYoutubePac([], 19877, ['bad domain'])).toThrow();
+  });
+});
+
 describe('YouTube PAC', () => {
   it('routes only fixed YouTube domains and descendants, respects exclusions, and avoids DNS', () => {
     const source = buildYoutubePac(['example.com', 'private.youtube.com']);

@@ -5,14 +5,26 @@ import { describe, expect, it } from 'vitest';
 import { MAC_PROXY_PORT, inspectMac, macStrategies } from './macos';
 
 describe('macOS tpws strategies', () => {
-  it('exposes four ordered fixed TLS record split profiles', () => {
+  it('orders split+disorder profiles before the plain TLS record splits', () => {
     expect(MAC_PROXY_PORT).toBe(19876);
-    expect(macStrategies().map(({ id, args }) => [id, args])).toEqual([
+    const strategies = macStrategies();
+    expect(strategies[0]).toMatchObject({
+      id: 'mac-split-midsld-disorder',
+      args: ['--split-pos=midsld', '--disorder'],
+    });
+    expect(strategies.slice(-4).map(({ id, args }) => [id, args])).toEqual([
       ['mac-tlsrec-midsld', ['--tlsrec=midsld']],
       ['mac-tlsrec-1', ['--tlsrec=host+1']],
       ['mac-tlsrec-3', ['--tlsrec=host+3']],
       ['mac-tlsrec-5', ['--tlsrec=host+5']],
     ]);
+  });
+
+  it('has unique ids and only arguments tpws accepts without a hostlist or listener of their own', () => {
+    const strategies = macStrategies();
+    expect(new Set(strategies.map(({ id }) => id)).size).toBe(strategies.length);
+    for (const { args } of strategies)
+      for (const arg of args) expect(arg).toMatch(/^--(split-pos|disorder|oob|tlsrec)(=[a-z0-9+,-]+)?$/);
   });
 });
 
