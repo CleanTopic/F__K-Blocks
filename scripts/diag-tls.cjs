@@ -55,6 +55,7 @@ function socks5(host) {
       reject(new Error('socks timeout'));
     });
     socket.once('error', reject);
+    socket.once('close', () => reject(new Error('SOCKS connection closed')));
     let stage = 0;
     socket.on('connect', () => socket.write(Buffer.from([5, 1, 0])));
     socket.on('data', (data) => {
@@ -65,7 +66,11 @@ function socks5(host) {
       } else {
         socket.removeAllListeners('data');
         socket.setTimeout(0);
-        data[1] === 0 ? resolve(socket) : reject(new Error('socks reply ' + data[1]));
+        if (data[1] === 0) resolve(socket);
+        else {
+          socket.destroy();
+          reject(new Error('socks reply ' + data[1]));
+        }
       }
     });
   });
@@ -109,6 +114,12 @@ async function handshake(host, via, ip) {
 }
 
 async function main() {
+  if (!Number.isInteger(PORT) || PORT < 1024 || PORT > 65535) throw new Error('Invalid FKB_PROXY_PORT');
+  await new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(PORT, '127.0.0.1', () => server.close((error) => (error ? reject(error) : resolve())));
+  });
   const rows = [];
   const resolved = new Map();
   for (const host of targets) {
@@ -130,12 +141,29 @@ async function main() {
         ['--socks', '--bind-addr=127.0.0.1', `--port=${PORT}`, `--hostlist=${list}`, arg],
         { stdio: 'ignore' },
       );
+      // Register before the startup delay: a failed bind can close tpws immediately.
+      const closed = new Promise((resolve) => child.once('close', resolve));
+      let failure;
+      child.once('error', (error) => {
+        failure = error;
+      });
+      const checkRunning = () => {
+        if (failure) throw failure;
+        if (child.exitCode !== null || child.signalCode !== null)
+          throw new Error(`tpws exited during ${id}: ${child.exitCode ?? child.signalCode}`);
+      };
       try {
         await new Promise((resolve) => setTimeout(resolve, 800));
-        for (const host of targets) rows.push([host, id, await handshake(host, 'socks')]);
+        checkRunning();
+        for (const host of targets) {
+          rows.push([host, id, await handshake(host, 'socks')]);
+          checkRunning();
+        }
       } finally {
-        child.kill();
-        await new Promise((resolve) => child.once('exit', resolve));
+        if (child.pid && child.exitCode === null && child.signalCode === null) child.kill();
+        const force = setTimeout(() => child.kill('SIGKILL'), 2000);
+        await closed;
+        clearTimeout(force);
       }
     }
   } finally {

@@ -6,6 +6,7 @@ import { probeMac } from './mac-session';
 
 const ses = vi.hoisted(() => ({
   setProxy: vi.fn(async () => {}),
+  forceReloadProxyConfig: vi.fn(async () => {}),
   closeAllConnections: vi.fn(async () => {}),
   fetch: vi.fn(
     async (url: string) =>
@@ -26,6 +27,8 @@ describe('isolated macOS diagnostics', () => {
     await probeMac(signal, plan, 'web');
     await probeMac(signal, plan);
     expect(ses.setProxy).toHaveBeenCalledTimes(2);
+    expect(ses.forceReloadProxyConfig).toHaveBeenCalledOnce();
+    expect(ses.forceReloadProxyConfig.mock.invocationCallOrder[0]).toBeLessThan(ses.fetch.mock.invocationCallOrder[0]);
     expect(ses.setProxy).toHaveBeenLastCalledWith({
       mode: 'fixed_servers',
       proxyRules: 'socks5://127.0.0.1:' + MAC_PROXY_PORT,
