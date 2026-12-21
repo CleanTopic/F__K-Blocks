@@ -349,7 +349,11 @@ try {
   await step(
     'a program denied the network with other path casing: reaches the internet until it is listed',
     async () => {
-      assert(curl(DENIED, INTERNET, { maxTime: 15 }).ok, 'the control program has no internet before it is denied');
+      // By address: the strict DNS rules close name lookups for everyone until the tunnel is up.
+      assert(
+        reached(curl(DENIED, LITERAL4, { maxTime: 15, extra: NO_REVOKE })),
+        'the control program has no internet before it is denied',
+      );
       const r = await rpc('vpn.addApp', { args: ['blocked', DENIED.toUpperCase()] });
       assert(r.ok, `addApp blocked: ${r.message}`);
       const s = await vpnState();
