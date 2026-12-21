@@ -78,6 +78,10 @@ export interface VpnTiming {
   probeFailures: number;
   /** Delays between reconnect attempts; the last one repeats. */
   backoffMs: readonly number[];
+  /** How long a freshly started tunnel may take to pass its first request before the start counts as failed. */
+  confirmMs?: number;
+  /** Pause between those first requests. */
+  confirmGapMs?: number;
 }
 
 export const DEFAULT_VPN_TIMING: VpnTiming = {
@@ -736,6 +740,8 @@ export class VpnManager {
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Не удалось подключиться.';
       this.lastLogLines = backend.getLog().slice(-50);
+      this.offExit?.();
+      this.offExit = null;
       await backend.stop().catch(() => undefined);
       await this.removeTunAllowance().catch(() => undefined);
       await this.deps.firewall?.clear().catch(() => undefined);
@@ -776,6 +782,28 @@ export class VpnManager {
     if (signal.aborted) throw new Error('Подключение отменено.');
     this.offExit?.();
     this.offExit = backend.onExit(() => void this.onBackendExit(backend, profile.kind));
+    await this.confirmTunnel(backend, signal);
+  }
+
+  /** A started engine is not a working tunnel: "connected" is shown only after a request has really gone through. */
+  private async confirmTunnel(backend: VpnBackend, signal: AbortSignal): Promise<void> {
+    const deadline = Date.now() + (this.timing.confirmMs ?? 15_000);
+    for (;;) {
+      if (signal.aborted) throw new Error('Подключение отменено.');
+      if (!backend.isRunning()) throw new Error('Движок VPN остановился сразу после запуска.');
+      if (await backend.probe().catch(() => false)) return;
+      if (Date.now() >= deadline)
+        throw new Error('Туннель запущен, но трафик через него не проходит. Проверьте сервер VPN и сеть.');
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(done, this.timing.confirmGapMs ?? 1000);
+        function done() {
+          clearTimeout(timer);
+          signal.removeEventListener('abort', done);
+          resolve();
+        }
+        signal.addEventListener('abort', done, { once: true });
+      });
+    }
   }
 
   private async releaseKillSwitch(): Promise<void> {

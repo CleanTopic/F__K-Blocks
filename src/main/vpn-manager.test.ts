@@ -653,6 +653,59 @@ describe('VpnManager kill switch and watchdog', () => {
     expect((await h.manager.getState()).detail).toContain('Брандмауэр Windows выключен');
   });
 
+  describe('confirming the tunnel before saying "connected"', () => {
+    it('does not report a tunnel that carries no traffic as connected', async () => {
+      const h = harness({ settings: selected });
+      h.vless.probeResult = false;
+      const pending = h.manager.connect();
+      await tick(20_000);
+      const result = await pending;
+      expect(result.ok && result.state).toMatchObject({ phase: 'blocked', killSwitchActive: true });
+      expect(result.ok && result.state.detail).toContain('трафик');
+      expect(h.vless.isRunning()).toBe(false);
+      expect(h.rulesInstalled.value).toBe(true);
+    });
+
+    it('waits for a tunnel that needs a few seconds to start passing traffic', async () => {
+      const h = harness({ settings: selected });
+      h.vless.probeResult = false;
+      const pending = h.manager.connect();
+      await tick(2500);
+      expect(phase(h)).toBe('starting');
+      h.vless.probeResult = true;
+      await tick(1000);
+      const result = await pending;
+      expect(result.ok && result.state.phase).toBe('on');
+      await h.manager.disconnect();
+    });
+
+    it('keeps backing off while a reconnect brings up a dead tunnel', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      h.vless.probeResult = false;
+      h.vless.crash();
+      await tick(0);
+      await tick(40_000);
+      expect(phase(h)).toBe('reconnecting');
+      h.vless.probeResult = true;
+      await tick(5000);
+      expect(phase(h)).toBe('on');
+      await h.manager.disconnect();
+    });
+
+    it('stops waiting when the user disconnects', async () => {
+      const h = harness({ settings: selected });
+      h.vless.probeResult = false;
+      const pending = h.manager.connect();
+      await tick(1500);
+      const off = h.manager.disconnect();
+      await tick(100);
+      await Promise.all([pending, off]);
+      expect(phase(h)).toBe('blocked');
+      expect(h.vless.isRunning()).toBe(false);
+    });
+  });
+
   describe('journal', () => {
     it('explains state changes, the reason for a reconnect and every rule change', async () => {
       const h = harness({ settings: selected });
