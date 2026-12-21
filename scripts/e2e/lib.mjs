@@ -3,6 +3,7 @@
 // folders named below, and the scenarios clean up after themselves.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
 import {
   appendFileSync,
   copyFileSync,
@@ -275,16 +276,43 @@ export function installApp() {
   return exe;
 }
 
-export async function rpc(method, params = {}, timeout = 120_000) {
-  const response = await fetch(`http://127.0.0.1:${E2E_PORT}/`, {
-    method: 'POST',
-    headers: { 'x-fkb-e2e': E2E_TOKEN, 'content-type': 'application/json' },
-    body: JSON.stringify({ method, ...params }),
-    signal: AbortSignal.timeout(timeout),
+// A fresh connection for every call: the control server closes idle keep-alive sockets after five seconds, and a call
+// that reused one of them after a long scenario step failed with "fetch failed".
+export function rpc(method, params = {}, timeout = 120_000) {
+  return new Promise((resolve, reject) => {
+    const payload = JSON.stringify({ method, ...params });
+    const req = httpRequest(
+      {
+        host: '127.0.0.1',
+        port: E2E_PORT,
+        method: 'POST',
+        agent: false,
+        timeout,
+        headers: {
+          'x-fkb-e2e': E2E_TOKEN,
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(payload),
+          connection: 'close',
+        },
+      },
+      (response) => {
+        const chunks = [];
+        response.on('data', (chunk) => chunks.push(chunk));
+        response.on('end', () => {
+          try {
+            const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            if (response.statusCode !== 200) reject(new Error(`${method}: ${body.error}`));
+            else resolve(body.result);
+          } catch (error) {
+            reject(new Error(`${method}: unreadable answer (${error})`));
+          }
+        });
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error(`${method}: no answer in ${timeout} ms`)));
+    req.on('error', reject);
+    req.end(payload);
   });
-  const body = await response.json();
-  if (!response.ok) throw new Error(`${method}: ${body.error}`);
-  return body.result;
 }
 
 export class App {

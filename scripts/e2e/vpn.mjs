@@ -164,7 +164,7 @@ const STRICT_RULES = PROGRAM_RULES + 4;
 /** The DNS rules of the group with the ports and program they are limited to. */
 const dnsRules = () =>
   psJson(
-    `$r = @(Get-NetFirewallRule -PolicyStore ActiveStore -Group '${GROUP}' | ForEach-Object { $port = $_ | Get-NetFirewallPortFilter; $app = $_ | Get-NetFirewallApplicationFilter; [pscustomobject]@{ name = $_.Name; protocol = [string]$port.Protocol; remotePort = (@($port.RemotePort) -join ','); program = [string]$app.Program } } | Where-Object { $_.remotePort -ne 'Any' }); ConvertTo-Json -InputObject $r -Compress`,
+    `$r = @(Get-NetFirewallRule -PolicyStore ActiveStore -Group '${GROUP}' -ErrorAction SilentlyContinue | ForEach-Object { $port = $_ | Get-NetFirewallPortFilter; $app = $_ | Get-NetFirewallApplicationFilter; [pscustomobject]@{ name = $_.Name; protocol = [string]$port.Protocol; remotePort = (@($port.RemotePort) -join ','); program = [string]$app.Program } } | Where-Object { $_.remotePort -ne 'Any' }); ConvertTo-Json -InputObject $r -Compress`,
   ) ?? [];
 // With the tunnel down the system resolver is closed for everyone (strict DNS): "others keep the internet" is shown
 // by an address. The name of a site resolves through the tunnel when it is up.
