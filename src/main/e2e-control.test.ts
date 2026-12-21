@@ -19,6 +19,7 @@ const context = (): E2eContext => ({
     throw new Error('unused');
   },
   appLog: () => 'log text',
+  startup: () => 'done',
   quit: vi.fn(),
 });
 

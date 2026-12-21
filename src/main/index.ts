@@ -803,11 +803,7 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc();
     mainWindow = createWindow();
     const win = mainWindow;
-    startup = new Promise<void>((resolve) => win.once('ready-to-show', () => resolve()))
-      .then(() => updates!.checkBeforeLaunch())
-      .catch(() => undefined);
-    await startup;
-    if (shutdown || win.isDestroyed()) return;
+    let startupState = 'pending';
     if (e2eBuild() && e2eRequested()) {
       const { startE2eControl } = await import('./e2e-control');
       await startE2eControl({
@@ -820,9 +816,17 @@ if (!app.requestSingleInstanceLock()) {
         inspect: inspectBundled,
         hostlists: currentHostlists,
         appLog: () => appLog?.text() ?? '',
+        startup: () => startupState,
         quit: () => app.quit(),
       });
     }
+    win.once('ready-to-show', () => (startupState = 'window'));
+    startup = new Promise<void>((resolve) => win.once('ready-to-show', () => resolve()))
+      .then(() => updates!.checkBeforeLaunch())
+      .catch(() => undefined);
+    await startup;
+    startupState = 'done';
+    if (shutdown || win.isDestroyed()) return;
     if (!(e2eRequested() && process.env.FKB_E2E_MANUAL_INIT)) void orchestrator.initialize().catch(() => undefined);
     updateTimer = setInterval(() => void updates?.checkIfDue().catch(() => undefined), 60 * 60 * 1000);
     updateTimer.unref();

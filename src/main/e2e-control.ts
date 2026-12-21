@@ -19,6 +19,8 @@ export interface E2eContext {
   inspect(): Promise<InspectionReport>;
   hostlists(): import('../engine/hostlists').HostlistFiles;
   appLog(): string;
+  /** 'pending' until the window is ready, 'window' until the launch update check is done, then 'done'. */
+  startup(): string;
   quit(): void;
 }
 
@@ -81,6 +83,7 @@ export function createE2eHandler(context: E2eContext) {
           execPath: process.execPath,
           userData: context.userData,
           isPackaged: context.isPackaged,
+          startup: context.startup(),
           version: process.versions.electron,
         };
       case 'zapret.initialize':
