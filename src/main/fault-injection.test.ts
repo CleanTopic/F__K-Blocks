@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, vi } from 'vitest';
 import { buildServicePlan, type ServicePlan } from '../shared/service-plan';
 import { defaultSettings } from '../shared/settings';
 import type { InspectionReport, ProbeReport, VpnSettings, VpnState, ZapretState } from '../shared/contracts';
@@ -112,7 +112,7 @@ class World {
     this.exits.clear();
     this.orphan = this.engineRunning;
   }
-  carries(path: string): boolean {
+  carries(): boolean {
     return this.engineRunning && this.tunnelUp && !this.orphan;
   }
 }
@@ -175,7 +175,7 @@ function vpnInvariants(world: World, manager: VpnManager, states: VpnState[]): P
     // 1. A selected program has no direct internet unless its traffic goes through the working tunnel.
     //    An error that the user can see ("not protected") is not silent; it must not be the state of a healthy app.
     for (const file of protectedApps(world.settings))
-      if (!world.rules.has(file) && !world.carries(file) && phase !== 'error')
+      if (!world.rules.has(file) && !world.carries() && phase !== 'error')
         problems.push(`${file} выходит в интернет напрямую (состояние ${phase})`);
     // 2. Nothing is left behind after an explicit disconnect.
     if (phase === 'off' && (world.rules.size || (world.engineRunning && !world.orphan)))
