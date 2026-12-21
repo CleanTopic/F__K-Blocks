@@ -26,7 +26,9 @@ export const SYSTEM32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'Syst
 const POWERSHELL = path.join(SYSTEM32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 
 mkdirSync(ARTIFACTS, { recursive: true });
-const logFile = path.join(ARTIFACTS, `${process.env.FKB_E2E_NAME || 'e2e'}.log`);
+// Named after the entry script (zapret.mjs -> zapret).
+const NAME = path.basename(process.argv[1] ?? 'e2e', '.mjs');
+const logFile = path.join(ARTIFACTS, `${NAME}.log`);
 
 export function log(message) {
   const line = `[${new Date().toISOString().slice(11, 23)}] ${message}`;
@@ -60,16 +62,13 @@ export function note(name, detail) {
 }
 export function finish() {
   const failed = results.filter((r) => !r.ok);
-  writeFileSync(
-    path.join(ARTIFACTS, `${process.env.FKB_E2E_NAME || 'e2e'}-results.json`),
-    JSON.stringify(results, null, 2),
-  );
+  writeFileSync(path.join(ARTIFACTS, `${NAME}-results.json`), JSON.stringify(results, null, 2));
   const summary = results.map((r) => `${r.ok ? (r.info ? 'INFO' : 'PASS') : 'FAIL'}  ${r.name}`).join('\n');
   log(`\n===== SUMMARY =====\n${summary}\n${failed.length} failed of ${results.length}`);
   if (process.env.GITHUB_STEP_SUMMARY)
     appendFileSync(
       process.env.GITHUB_STEP_SUMMARY,
-      `### ${process.env.FKB_E2E_NAME || 'e2e'}\n\n| | step | detail |\n|---|---|---|\n` +
+      `### ${NAME}\n\n| | step | detail |\n|---|---|---|\n` +
         results
           .map(
             (r) =>
@@ -232,9 +231,23 @@ export function installApp() {
   const exe = path.join(APP_HOME, 'F__K Blocks.exe');
   if (!existsSync(exe)) {
     mkdirSync(path.dirname(APP_HOME), { recursive: true });
-    cpSync(source, APP_HOME, { recursive: true });
+    log(`copying ${source} -> ${APP_HOME}`);
+    const copied = exec(
+      path.join(SYSTEM32, 'robocopy.exe'),
+      [source, APP_HOME, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP'],
+      { timeout: 300_000 },
+    );
+    // robocopy: codes below 8 mean success.
+    log(`robocopy exit ${copied.code}`);
+    assert(
+      copied.code !== null && copied.code < 8,
+      `robocopy failed (${copied.code}): ${copied.out.slice(0, 300)} ${copied.err.slice(0, 300)}`,
+    );
   }
-  assert(existsSync(exe), 'F__K Blocks.exe was not copied');
+  assert(
+    existsSync(exe),
+    `F__K Blocks.exe was not copied; ${APP_HOME} holds: ${listFiles(APP_HOME).slice(0, 15).join(', ')}; source holds: ${listFiles(source).slice(0, 15).join(', ')}`,
+  );
   return exe;
 }
 

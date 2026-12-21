@@ -1,5 +1,4 @@
 // Windows end-to-end scenarios of zapret (winws2 + WinDivert). Run by .github/workflows/windows-e2e.yml.
-process.env.FKB_E2E_NAME = 'zapret';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import {

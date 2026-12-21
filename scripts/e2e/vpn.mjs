@@ -4,7 +4,6 @@
 // rule sends two addresses of the documentation ranges (203.0.113.10 and 2001:db8::10, never reachable on the real
 // internet) to a small HTTP server on 127.0.0.1. So a program can fetch that page only through the tunnel; a program
 // outside Sandbox gets no answer, and a request that returns the page proves which path it took.
-process.env.FKB_E2E_NAME = 'vpn';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
