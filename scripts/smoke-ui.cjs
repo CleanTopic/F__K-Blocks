@@ -135,16 +135,12 @@ const flow = `(async () => {
   button('Позже').click();
   out.bannerDismissed = await waitFor(() => !banner());
 
-  // --- Updates: switch, manual check, hiding the announced version ---
+  // --- Updates: no off switch, manual check, hiding the announced version ---
   out.updatesMoved = !document.getElementById('updates-title');
   button('Настройки').click();
   out.settingsScreen = await waitFor(() => document.title === 'F__K Blocks · Настройки' && !!document.getElementById('updates-title'));
-  const updatesSwitch = () => document.querySelector('[role=switch][aria-label="Проверять обновления автоматически"]');
-  out.updatesSwitchOn = updatesSwitch()?.getAttribute('aria-checked') === 'true';
-  updatesSwitch().click();
-  out.updatesSwitchOff = await waitFor(() => updatesSwitch()?.getAttribute('aria-checked') === 'false');
-  updatesSwitch().click();
-  out.updatesSwitchOnAgain = await waitFor(() => updatesSwitch()?.getAttribute('aria-checked') === 'true');
+  // Automatic update checks cannot be switched off: the settings offer only the manual check.
+  out.noUpdatesSwitch = !document.querySelector('[role=switch][aria-label*="Проверять обновления"]') && !text().includes('Проверять автоматически');
   const gitLogin = () => button('Вход через Git Credential Manager');
   out.loginOptIn = gitLogin()?.getAttribute('aria-checked') === 'false';
   gitLogin().click();
@@ -355,8 +351,6 @@ app
       update, // Steam on
       'restartSelection',
       update, // Steam removed
-      update, // update check off
-      update, // update check on
       update, // opt into GitHub credentials
       'checkForUpdates',
       'installUpdate',
@@ -374,22 +368,27 @@ app
       'vpn:importProfile',
       'vpn:selectProfile',
       'vpn:refreshSubscription:de',
+      'vpn:getState', // screen change VPN -> sandbox mounts the panel anew
       'vpn:addApp:bypass',
       'vpn:addApp:blocked',
+      'vpn:getState', // sandbox -> VPN
       'vpn:connect',
       'vpn:disconnect',
+      'vpn:getState', // VPN -> sandbox
       'vpn:setRoutingMode:selected',
       'vpn:addApp:selected',
       'vpn:connect',
       'vpn:routes:vless,vless,cisco,zapret,direct',
       'getSettings',
+      'vpn:getState', // sandbox -> VPN
       'vpn:disconnect', // "Очистить sandbox и снять блокировку"
+      'vpn:getState', // VPN -> sandbox
       'vpn:setKillSwitch:false',
       'vpn:cisco:connect:vpn.example.org',
     ];
     const payloadsOk = (payloads) =>
-      payloads.length === 11 &&
-      payloads[10].useGitHubLogin === true &&
+      payloads.length === 9 &&
+      payloads[8].useGitHubLogin === true &&
       payloads[0].services[0].name === '' &&
       payloads[0].services[0].domains.join() === 'steampowered.com,steamcommunity.com' &&
       payloads[1].services[0].name === 'Steam' &&
@@ -397,9 +396,7 @@ app
       payloads[3].builtin.youtube === false &&
       payloads[7].services.length === 0 &&
       payloads[7].exclusions.length === 2 &&
-      payloads[0].checkUpdates === true &&
-      payloads[8].checkUpdates === false &&
-      payloads[9].checkUpdates === true;
+      payloads.every((payload) => !('checkUpdates' in payload));
 
     // Without the preload API the renderer must show an error instead of crashing.
     const bare = await openWindow({ contextIsolation: true, sandbox: true }, errors);

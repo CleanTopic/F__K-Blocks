@@ -7,12 +7,21 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: Silkscreen;
+  src: url('./fonts/Silkscreen-Bold.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
 /* === Design tokens ===
    Every size, space, radius, colour and timing below comes from these variables; components do not
    use raw values. Neutrals share one hue (green graphite) and change only in lightness. */
 :root {
   /* Type: one family, five sizes, three weights. Nothing is smaller than 13px. */
   --font-sans: Onest, 'Segoe UI', sans-serif;
+  --font-pixel: Silkscreen, 'Courier New', monospace; /* the beta badge only: a pixel face like the logo */
   --fs-sm: 13px; /* meta, captions, hints, probe rows */
   --fs-base: 14px; /* body, labels, list rows, nav */
   --fs-md: 15px; /* buttons, inputs, service names */
@@ -42,29 +51,35 @@
   --r-lg: 16px;
   --r-full: 999px; /* switch and power button only */
 
-  /* Colour. Neutrals: ink on graphite. Contrast (WCAG) is measured against the surface it sits on. */
-  --bg: #0d1210; /* window, sidebar */
-  --surface: #222b26; /* panels and forms; 1.3:1 against --bg */
-  --raised: #2c3731; /* chips, hover fill, switch track */
-  --track: #3b4841; /* progress track */
-  --line: #2d322f; /* hairline rules, ink at ~14% */
-  --line-strong: #6d7c73; /* borders of fields and outlined buttons; >= 3.3:1 on --surface, 4.3:1 on --bg */
-  --ink: #eef3f0; /* primary text: 17:1 on --bg, 13:1 on --surface */
-  --ink-2: #b6c1ba; /* secondary text: 10:1 on --bg, 7.9:1 on --surface */
-  --ink-3: #9eaaa2; /* tertiary text and placeholders: 7.9:1 on --bg, 6:1 on --surface, 5.1:1 on --raised */
+  /* Colour. Onyx neutrals (near-black graphite, a touch of blue) in layers, navy as the only accent.
+     Contrast (WCAG) is measured against the surface the colour sits on; every text colour is >= 4.5:1. */
+  --bg: #0a0b0e; /* window, sidebar: onyx */
+  --surface: #13151a; /* panels and forms */
+  --raised: #1b1e25; /* chips, hover fill, switch track */
+  --track: #2a2e39; /* progress track */
+  --line: #1e2129; /* hairline rules */
+  --line-strong: #5b6477; /* borders of fields and outlined buttons; 3.3:1 on --bg, 3.1:1 on --surface */
+  --ink: #eceff5; /* primary text: 17:1 on --bg, 15.9:1 on --surface */
+  --ink-2: #b4bacb; /* secondary text: 10:1 on --bg, 9.4:1 on --surface */
+  --ink-3: #9199ad; /* tertiary text and placeholders: 6.9:1 on --bg, 5.9:1 on --raised */
 
-  /* The only accent: primary button, focus ring, switch, progress, "on" state. */
-  --accent: #86dfa8;
-  --accent-hover: #9ce8ba;
-  --accent-ink: #08170e; /* text on the accent: 11.5:1 */
+  /* Navy accent. --accent is the light navy for text, focus ring, progress and "on" marks (9.2:1 on --bg).
+     --accent-fill is the solid navy behind primary buttons and the switch (7:1 for --on-accent). */
+  --accent: #8fb0ff;
+  --accent-hover: #aec7ff;
+  --accent-fill: #3058b0;
+  --accent-fill-hover: #3a66cc;
+  --on-accent: #f4f7ff;
+  --navy-deep: #0b1530; /* tinted panel background (search); 8.4:1 for --accent text */
 
-  /* Semantic colours, always paired with words. */
-  --warn: #e6c673;
-  --err: #f2a29a;
-  --err-solid: #c4443d; /* close button hover; white text on it is 4.9:1 */
+  /* Semantic colours, always paired with words. Hue is kept away from the navy accent. */
+  --ok: #7fd8b0; /* 11.6:1 on --bg */
+  --warn: #e8c36a; /* 11.7:1 on --bg */
+  --err: #f3908f; /* 8.6:1 on --bg */
+  --err-solid: #b8322c; /* close button hover; white text on it is 6:1 */
 
   /* Shadow: one direction (down), neutral black, never coloured. Used on the two raised panels only. */
-  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4), 0 4px 12px rgb(0 0 0 / 0.2);
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.5), 0 6px 16px rgb(0 0 0 / 0.3);
 
   /* Focus: 2px accent outline with a 3px gap, visible on --bg, --surface and --accent. */
   --focus-width: 2px;
@@ -79,6 +94,10 @@
   --dur-hover: 150ms;
   --dur-enter: 200ms;
   --dur-exit: 150ms;
+  --dur-screen: 250ms; /* screen change */
+  --dur-slow: 300ms; /* progress, power button, attention nudge */
+  --ease-out-cubic: cubic-bezier(0.33, 1, 0.68, 1);
+  --pulse: 2.4s; /* looping status ambience only: a pulse never carries information alone */
 
   /* Layout. */
   --titlebar-h: 40px;
@@ -178,6 +197,21 @@ h2[tabindex='-1']:focus:not(:focus-visible),
   font-weight: var(--fw-regular);
   color: var(--ink-2);
 }
+/* Beta badge: pixel type next to the pixel "F", navy on onyx (accent text 8:1 on the badge fill). */
+.beta-badge {
+  font-family: var(--font-pixel);
+  font-size: 16px; /* a multiple of the font's 8px grid keeps the pixels crisp */
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 3px 6px 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--bg));
+  border-radius: var(--s-1);
+  background: color-mix(in srgb, var(--accent-fill) 35%, var(--bg));
+  color: var(--accent);
+  animation: pop-in var(--dur-slow) var(--ease-out-quint) backwards 150ms;
+}
 .window-controls {
   height: 100%;
   display: flex;
@@ -210,7 +244,7 @@ h2[tabindex='-1']:focus:not(:focus-visible),
 .window-controls .close:hover,
 .window-controls .close:focus-visible {
   background: var(--err-solid);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 /* === Layout: sidebar + workspace === */
@@ -270,9 +304,18 @@ h2[tabindex='-1']:focus:not(:focus-visible),
   font-size: var(--fs-sm, 13px);
   cursor: pointer;
 }
+.donate-button {
+  transition:
+    background-color var(--dur-hover) var(--ease-control),
+    color var(--dur-hover) var(--ease-control),
+    transform var(--dur-press) var(--ease-out-quint);
+}
 .donate-button:hover {
   background: var(--surface);
   color: var(--ink);
+}
+.donate-button:active {
+  transform: scale(0.97);
 }
 .nav-list {
   list-style: none;
@@ -328,6 +371,7 @@ h2[tabindex='-1']:focus:not(:focus-visible),
   width: 2px;
   border-radius: 2px;
   background: var(--accent);
+  animation: marker-in var(--dur-enter) var(--ease-out-quint) backwards;
 }
 
 /* === Content area === */
@@ -338,6 +382,10 @@ h2[tabindex='-1']:focus:not(:focus-visible),
   max-width: 960px;
   padding: var(--s-5) var(--s-6);
   margin: 0 auto;
+}
+/* One wrapper per screen, keyed by the screen: a change of screen replays this entrance. */
+.screen {
+  animation: screen-in var(--dur-screen) var(--ease-out-quint) backwards;
 }
 
 /* === Control panel: PhaseStatus, StrategyProgress, PowerButton (state via .on/.error/.testing/.checking) === */
@@ -351,6 +399,7 @@ h2[tabindex='-1']:focus:not(:focus-visible),
   grid-template-columns: minmax(0, 1fr) 168px;
   gap: var(--s-5);
   align-items: center;
+  animation: pop-in var(--dur-enter) var(--ease-out-quint) backwards;
 }
 .control-copy {
   min-width: 0;
@@ -428,13 +477,26 @@ h2[tabindex='-1']:focus:not(:focus-visible),
   border-radius: var(--s-1);
   overflow: hidden;
 }
+.progress-track {
+  position: relative;
+}
+/* A soft light passes along the whole track while a search runs: the bar is still the only source of truth. */
+.progress-track::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--ink) 35%, transparent), transparent);
+  opacity: 0.5;
+  transform: translateX(-100%);
+  animation: sheen 1.8s var(--ease-in-out-cubic) infinite;
+}
 .progress-track span {
   height: 100%;
   width: 100%;
   display: block;
   background: var(--accent);
   transform-origin: left center;
-  transition: transform 300ms var(--ease-control);
+  transition: transform var(--dur-slow) var(--ease-control);
 }
 
 .power-area {
@@ -449,6 +511,7 @@ h2[tabindex='-1']:focus:not(:focus-visible),
 }
 /* Off / error: the invitation to start. Checking / testing: neutral, the action is "stop". On: filled accent. */
 .power-button {
+  position: relative;
   width: 112px;
   height: 112px;
   border-radius: var(--r-full);
@@ -482,13 +545,28 @@ h2[tabindex='-1']:focus:not(:focus-visible),
   cursor: wait;
 }
 .on .power-button {
-  background: var(--accent);
+  background: var(--accent-fill);
   border-color: var(--accent);
-  color: var(--accent-ink);
+  color: var(--on-accent);
 }
 .on .power-button:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+  background: var(--accent-fill-hover);
+}
+.on .power-button svg {
+  animation: power-pop var(--dur-slow) var(--ease-out-quint);
+}
+/* "Protection is on": a quiet ring leaves the button once every pulse; it never changes the label or colour. */
+.power-button::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  border: 2px solid var(--accent);
+  opacity: 0;
+  pointer-events: none;
+}
+.on .power-button::after {
+  animation: ring-pulse var(--pulse) var(--ease-out-cubic) infinite;
 }
 
 /* === Results: ServiceList / ServiceRow === */
@@ -544,7 +622,7 @@ h2[tabindex='-1']:focus:not(:focus-visible),
   background: var(--ink-3);
 }
 .service-dot.success {
-  background: var(--accent);
+  background: var(--ok);
 }
 .service-dot.failure {
   background: var(--err);
@@ -558,7 +636,7 @@ h2[tabindex='-1']:focus:not(:focus-visible),
   color: var(--ink-2);
 }
 .success-text {
-  color: var(--accent);
+  color: var(--ok);
 }
 .failure-text {
   color: var(--err);
@@ -650,6 +728,7 @@ h2[tabindex='-1']:focus:not(:focus-visible),
 }
 .updates-result.is-error {
   color: var(--err);
+  animation: nudge-in var(--dur-slow) var(--ease-out-quint) backwards;
 }
 .generated-info {
   display: grid;
@@ -677,6 +756,8 @@ h2[tabindex='-1']:focus:not(:focus-visible),
 .notice-error {
   background: color-mix(in srgb, var(--err) 12%, var(--surface));
   border-color: color-mix(in srgb, var(--err) 40%, var(--surface));
+  animation-name: nudge-in;
+  animation-duration: var(--dur-slow);
 }
 
 /* Buttons: one filled (primary) per block, one outlined style, small text buttons for row actions. */
@@ -717,13 +798,13 @@ h2[tabindex='-1']:focus:not(:focus-visible),
   cursor: wait;
 }
 .btn-primary {
-  background: var(--accent);
+  background: var(--accent-fill);
   border-color: var(--accent);
-  color: var(--accent-ink);
+  color: var(--on-accent);
 }
 .btn-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+  background: var(--accent-fill-hover);
+  transform: translateY(-1px);
 }
 .btn-small {
   min-height: var(--control-h-sm);
@@ -915,12 +996,12 @@ h2[tabindex='-1']:focus:not(:focus-visible),
     background-color var(--dur-enter) var(--ease-control);
 }
 .switch[aria-checked='true'] .switch-track {
-  background: var(--accent);
+  background: var(--accent-fill);
   border-color: var(--accent);
 }
 .switch[aria-checked='true'] .switch-thumb {
   transform: translateX(16px);
-  background: var(--accent-ink);
+  background: var(--on-accent);
 }
 .switch:disabled {
   cursor: not-allowed;
@@ -930,10 +1011,10 @@ h2[tabindex='-1']:focus:not(:focus-visible),
   color: var(--ink);
 }
 .switch:active:not(:disabled) .switch-thumb {
-  width: 20px;
+  transform: scale(1.2);
 }
 .switch[aria-checked='true']:active .switch-thumb {
-  transform: translateX(12px);
+  transform: translateX(16px) scale(1.2);
 }
 
 /* Forms: label above the field, 44px fields, errors under the field */
@@ -1018,6 +1099,7 @@ h2[tabindex='-1']:focus:not(:focus-visible),
   display: flex;
   flex-direction: column;
   gap: var(--s-1);
+  animation: nudge-in var(--dur-slow) var(--ease-out-quint) backwards;
 }
 .block > .form-errors {
   margin-bottom: var(--s-4);
@@ -1042,7 +1124,6 @@ h2[tabindex='-1']:focus:not(:focus-visible),
 .details {
   margin-top: var(--s-4);
   border-top: 1px solid var(--line);
-  interpolate-size: allow-keywords;
 }
 .details summary {
   display: flex;
@@ -1068,19 +1149,22 @@ h2[tabindex='-1']:focus:not(:focus-visible),
 .details[open] summary svg {
   transform: rotate(180deg);
 }
-/* Smooth expand/collapse of the native <details> (Chromium ::details-content). */
+/* Expand/collapse of the native <details> (Chromium ::details-content): opacity and a small slide, no height. */
 .details::details-content {
-  height: 0;
-  overflow: clip;
+  opacity: 0;
+  transform: translateY(-6px);
   transition:
-    height 150ms var(--ease-in-cubic),
-    content-visibility 150ms allow-discrete;
+    opacity var(--dur-exit) var(--ease-in-cubic),
+    transform var(--dur-exit) var(--ease-in-cubic),
+    content-visibility var(--dur-exit) allow-discrete;
 }
 .details[open]::details-content {
-  height: auto;
+  opacity: 1;
+  transform: none;
   transition:
-    height 200ms var(--ease-out-quint),
-    content-visibility 200ms allow-discrete;
+    opacity var(--dur-enter) var(--ease-out-quint),
+    transform var(--dur-enter) var(--ease-out-quint),
+    content-visibility var(--dur-enter) allow-discrete;
 }
 /* The app list arrives asynchronously and changes height while scanning. */
 .details.app-picker::details-content {
@@ -1196,52 +1280,93 @@ h2[tabindex='-1']:focus:not(:focus-visible),
     transform: translateY(6px) scale(0.98);
   }
 }
+@keyframes screen-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes marker-in {
+  from {
+    opacity: 0;
+    transform: scaleY(0.2);
+  }
+}
+@keyframes power-pop {
+  from {
+    transform: scale(0.8) rotate(-20deg);
+  }
+}
+@keyframes ring-pulse {
+  0% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(1.28);
+  }
+}
+@keyframes breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes sheen {
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes nudge-in {
+  0% {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+  40% {
+    opacity: 1;
+    transform: translateX(4px);
+  }
+  70% {
+    transform: translateX(-2px);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes tile-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+}
 
-/* === Reduced motion: no movement, opacity fades of at most 200 ms stay === */
+/* === Reduced motion: all movement and fades off; states change instantly === */
 @media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
   .power-button:active:not(:disabled),
   .window-controls button:active,
   .nav-item:active,
   .btn:active:not(:disabled),
-  .chip-remove:active {
+  .btn-primary:hover:not(:disabled),
+  .donate-button:active,
+  .chip-remove:active,
+  .installed-tile:hover:not(:disabled),
+  .installed-tile:active:not(:disabled),
+  .switch:active:not(:disabled) .switch-thumb,
+  .phase-title.is-leaving {
     transform: none;
-  }
-  .phase-title,
-  .service-row,
-  .svc-row,
-  .notice,
-  .editor,
-  .chip-pop {
-    animation-name: fade-in;
-    animation-duration: var(--dur-enter);
-    animation-timing-function: ease-out;
-  }
-  .service-row,
-  .svc-row {
-    animation-delay: 0ms;
-  }
-  .switch-track,
-  .switch-thumb,
-  .nav-item,
-  .btn,
-  .chip-remove,
-  .power-button {
-    transition: none;
-  }
-  .switch:active:not(:disabled) .switch-thumb {
-    width: 16px;
   }
   .switch[aria-checked='true']:active .switch-thumb {
     transform: translateX(16px);
   }
-  .phase-title.is-leaving {
+  .details:not([open])::details-content {
     transform: none;
-  }
-  .progress-track span,
-  .details summary svg,
-  .details::details-content,
-  .details[open]::details-content {
-    transition: none;
   }
 }
 
@@ -1335,6 +1460,49 @@ h2[tabindex='-1']:focus:not(:focus-visible),
 }
 .vpn-status.error .section-head h2 {
   color: var(--err);
+}
+/* Connection dot before the status words (the words always say it too): green pulse = connected,
+   amber breathing = reconnecting, navy breathing = switching, red and still = blocked or failed. */
+.vpn-status .section-head h2 {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+.vpn-status .section-head h2::before,
+.vpn-status .section-head h2::after {
+  content: '';
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--r-full);
+  background: var(--ink-3);
+}
+.vpn-status .section-head h2::after {
+  position: absolute;
+  left: 0;
+  background: transparent;
+  border: 2px solid var(--ok);
+  opacity: 0;
+}
+.vpn-status.on .section-head h2::before {
+  background: var(--ok);
+}
+.vpn-status.on .section-head h2::after {
+  animation: ring-pulse var(--pulse) var(--ease-out-cubic) infinite;
+}
+.vpn-status.reconnecting .section-head h2::before {
+  background: var(--warn);
+  animation: breathe 1.6s var(--ease-in-out-cubic) infinite;
+}
+.vpn-status.starting .section-head h2::before,
+.vpn-status.stopping .section-head h2::before {
+  background: var(--accent);
+  animation: breathe 1.2s var(--ease-in-out-cubic) infinite;
+}
+.vpn-status.error .section-head h2::before,
+.vpn-status.blocked .section-head h2::before {
+  background: var(--err);
 }
 .vpn-log summary {
   cursor: pointer;

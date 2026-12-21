@@ -20,6 +20,9 @@ export function TitleBar({ maximized, onMinimize, onToggleMaximize, onClose }: T
         <span>
           F__K <b>{t.brandBold}</b>
         </span>
+        <span className="beta-badge" title={t.betaTitle}>
+          {t.beta}
+        </span>
       </div>
       <div className="window-controls">
         <button type="button" aria-label={t.minimize} title={t.minimize} onClick={onMinimize}>

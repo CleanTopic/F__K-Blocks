@@ -125,8 +125,6 @@ export interface UserSettings {
   exclusions: string[];
   /** Windows only. A nonempty set replaces service-based selection with live per-process matching. */
   zapretApps?: string[];
-  /** Ask api.github.com once a day (shortly after start) whether a newer release exists. */
-  checkUpdates: boolean;
   useGitHubLogin?: boolean;
   /** Automatic search: `fast` tries the most promising variants (a few minutes), `full` tries all of them. */
   autoSearch: AutoSearchMode;

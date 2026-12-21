@@ -30,12 +30,13 @@ describe('validateSettings', () => {
       expect(validateSettings({ zapretApps }).issues[0]?.path).toBe('zapretApps');
     }
   });
-  it('reads the update check switch and rejects a non-boolean one', () => {
-    expect(validateSettings({ checkUpdates: false }, ids).settings.checkUpdates).toBe(false);
-    expect(validateSettings({}, ids).settings.checkUpdates).toBe(true);
-    const bad = validateSettings({ checkUpdates: 'no' }, ids);
-    expect(bad.settings.checkUpdates).toBe(true);
-    expect(bad.issues.map((item) => item.path)).toEqual(['checkUpdates']);
+  it('ignores a leftover update check switch: update checks cannot be turned off', () => {
+    for (const checkUpdates of [false, 'no', true]) {
+      const result = validateSettings({ checkUpdates }, ids);
+      expect(result.settings).toEqual(defaultSettings());
+      expect(result.issues).toEqual([]);
+      expect(result.settings).not.toHaveProperty('checkUpdates');
+    }
   });
 
   it('accepts the defaults', () => {
@@ -210,7 +211,7 @@ describe('validateSettings', () => {
     const input = JSON.parse('{"__proto__": {"polluted": true}, "services": [], "constructor": {"x": 1}}');
     const { settings } = validateSettings(input, ids);
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
-    expect(Object.keys(settings).sort()).toEqual(['autoSearch', 'builtin', 'checkUpdates', 'exclusions', 'services']);
+    expect(Object.keys(settings).sort()).toEqual(['autoSearch', 'builtin', 'exclusions', 'services']);
   });
 
   it('does not modify its input', () => {
@@ -330,7 +331,6 @@ describe('parsePreferences (migration)', () => {
           },
         ],
         exclusions: ['gosuslugi.ru'],
-        checkUpdates: false,
         autoSearch: 'full' as const,
       },
       updates: {
@@ -389,9 +389,17 @@ describe('parsePreferences (migration)', () => {
       },
       ids,
     );
-    expect(parsed.settings.checkUpdates).toBe(true);
     expect(parsed.settings.exclusions).toEqual(['a.com']);
     expect(parsed.updates).toEqual(defaultUpdatePreferences());
+  });
+
+  it('migrates a file with update checks turned off: the old switch is dropped', () => {
+    const parsed = parsePreferences(
+      { version: 4, enabled: true, settings: { builtin: {}, services: [], exclusions: [], checkUpdates: false } },
+      ids,
+    );
+    expect(parsed.settings).not.toHaveProperty('checkUpdates');
+    expect(JSON.parse(serializePreferences(parsed)).settings).not.toHaveProperty('checkUpdates');
   });
 
   it('sanitises stored update bookkeeping', () => {

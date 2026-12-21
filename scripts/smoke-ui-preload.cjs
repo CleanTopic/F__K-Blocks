@@ -5,7 +5,9 @@
 const { contextBridge } = require('electron');
 
 const scenario = new URLSearchParams(globalThis.location.search).get('scenario') || 'smoke';
-const demo = scenario === 'demo';
+// `readme` is `demo` plus a connected VPN and named programs with icons (scripts/screenshot-readme.cjs).
+const readme = scenario === 'readme';
+const demo = scenario === 'demo' || readme;
 
 const probe = (serviceId, service, target, ok, protocol = 'HTTP/1.1', decisive = true) => ({
   serviceId,
@@ -93,10 +95,9 @@ let settings = demo
         },
       ],
       exclusions: ['gosuslugi.ru', 'sberbank.ru'],
-      checkUpdates: true,
       autoSearch: 'fast',
     }
-  : { builtin: { discord: true, youtube: true }, services: [], exclusions: [], checkUpdates: true, autoSearch: 'fast' };
+  : { builtin: { discord: true, youtube: true }, services: [], exclusions: [], autoSearch: 'fast' };
 
 // Update check mock: the smoke scenario starts with a newer release announced, the demo with none.
 const release = {
@@ -129,7 +130,6 @@ function validate(input) {
     ...(input.zapretApps?.length ? { zapretApps: [...input.zapretApps] } : {}),
     services: [],
     exclusions: [],
-    checkUpdates: input.checkUpdates !== false,
     useGitHubLogin: input.useGitHubLogin === true,
     autoSearch: input.autoSearch === 'full' ? 'full' : 'fast',
   };
@@ -189,6 +189,48 @@ let vpnState = {
   profiles: [],
   log: [],
 };
+// Made-up programs for the README pictures: a coloured square with the first letter stands in for the icon.
+const readmeApps = [
+  ['ChatGPT', '#10a37f'],
+  ['Firefox', '#e66000'],
+  ['Steam', '#1b2838'],
+  ['Edge', '#0f7bc4'],
+  ['Explorer', '#d9a520'],
+  ['Notepad', '#4a8fd0'],
+  ['PowerShell', '#2b4b9b'],
+  ['Discord', '#5865f2'],
+  ['Telegram', '#29a3e0'],
+].map(([name, color]) => ({
+  name,
+  path: `C:/Apps/${name}/${name}.exe`,
+  icon:
+    'data:image/svg+xml,' +
+    encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="${color}"/><text x="16" y="22" font-size="17" font-family="Arial" font-weight="700" text-anchor="middle" fill="#fff">${name[0]}</text></svg>`,
+    ),
+}));
+if (readme) {
+  const picked = readmeApps.slice(0, 2).map((app) => app.path);
+  const base = { kind: 'vless', summary: 'Reality · xtls-rprx-vision', subscriptionId: 'eu', subscription: 'Европа' };
+  Object.assign(vpnState, {
+    phase: 'on',
+    detail: 'Подключено.',
+    killSwitchActive: true,
+    appRoutes: picked.map((path) => ({ path, route: 'vless' })),
+    profiles: [
+      { ...base, id: 'nl', name: 'Амстердам', endpoint: 'nl.example.org:443' },
+      { ...base, id: 'de', name: 'Берлин', endpoint: 'de.example.org:443' },
+      { ...base, id: 'fi', name: 'Хельсинки', endpoint: 'fi.example.org:443' },
+    ],
+    log: ['sing-box started', 'inbound/tun[tun-in]: started'],
+  });
+  Object.assign(vpnState.settings, {
+    experimental: true,
+    activeProfileId: 'nl',
+    routingMode: 'selected',
+    selectedApps: picked,
+  });
+}
 const vpnEmit = (next) => {
   vpnState = { ...vpnState, ...next };
   vpnListeners.forEach((listener) => listener(clone(vpnState)));
@@ -238,8 +280,11 @@ const vpn = {
     return vpnOk();
   },
   listInstalledApps: async () =>
-    Array.from({ length: 80 }, (_, i) => ({ name: 'Demo ' + i, path: 'C:/Apps/Test' + i + '.exe', icon: null })),
-  installedAppIcon: async () =>
+    readme
+      ? readmeApps
+      : Array.from({ length: 80 }, (_, i) => ({ name: 'Demo ' + i, path: 'C:/Apps/Test' + i + '.exe', icon: null })),
+  installedAppIcon: async (file) =>
+    readmeApps.find((app) => app.path === file)?.icon ??
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
   getState: async () => (calls.push('vpn:getState'), clone(vpnState)),
   setExperimental: async (enabled) => {

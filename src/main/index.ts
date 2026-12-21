@@ -184,10 +184,8 @@ async function updateSettings(input: unknown): Promise<SettingsUpdateResult> {
   if (settings.zapretApps?.some((file) => !previous.zapretApps?.includes(file) && !catalog.accepts(file)))
     return { ok: false, issues: [{ path: 'zapretApps', message: 'Обновите список приложений и повторите выбор.' }] };
   await store!.update({ settings });
-  // Switching the update check on or off changes what the banner may show right away.
-  if (previous.checkUpdates !== settings.checkUpdates || previous.useGitHubLogin !== settings.useGitHubLogin) {
-    void (settings.checkUpdates ? updates?.checkNow() : updates?.refresh())?.catch(() => undefined);
-  }
+  // Changing the GitHub sign-in changes what the update check may see, so ask again right away.
+  if (previous.useGitHubLogin !== settings.useGitHubLogin) void updates?.checkNow().catch(() => undefined);
   return { ok: true, settings };
 }
 
@@ -233,10 +231,7 @@ function createUpdateChecker(): UpdateChecker {
   return new UpdateChecker({
     currentVersion: app.getVersion(),
     fetch: async (url, init) => fetchGitHub(url, init, !!(await store!.read()).settings.useGitHubLogin),
-    read: async () => {
-      const { settings, updates: stored } = await store!.read();
-      return { checkUpdates: settings.checkUpdates, updates: stored };
-    },
+    read: async () => ({ updates: (await store!.read()).updates }),
     write: async (stored) => {
       await store!.update({ updates: stored });
     },
