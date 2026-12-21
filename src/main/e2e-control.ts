@@ -36,6 +36,7 @@ const VPN_METHODS = [
   'addApp',
   'removeApp',
   'setKillSwitch',
+  'setStrictDns',
   'setRoutingMode',
   'connect',
   'disconnect',

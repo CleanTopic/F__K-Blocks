@@ -49,6 +49,7 @@ const VpnChannel = {
   setBlockWithFirewall: 'vpn:set-block-with-firewall',
   setRoutingMode: 'vpn:set-routing-mode',
   setKillSwitch: 'vpn:set-kill-switch',
+  setStrictDns: 'vpn:set-strict-dns',
   connect: 'vpn:connect',
   disconnect: 'vpn:disconnect',
   state: 'vpn:state',
@@ -78,6 +79,7 @@ const vpn: VpnApi = {
   setBlockWithFirewall: (enabled) => ipcRenderer.invoke(VpnChannel.setBlockWithFirewall, enabled === true),
   setRoutingMode: (mode) => ipcRenderer.invoke(VpnChannel.setRoutingMode, mode),
   setKillSwitch: (enabled) => ipcRenderer.invoke(VpnChannel.setKillSwitch, enabled === true),
+  setStrictDns: (enabled) => ipcRenderer.invoke(VpnChannel.setStrictDns, enabled === true),
   connect: () => ipcRenderer.invoke(VpnChannel.connect),
   disconnect: (unblock = false) => ipcRenderer.invoke(VpnChannel.disconnect, unblock),
   onState(listener) {

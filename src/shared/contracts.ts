@@ -223,6 +223,12 @@ export interface VpnSettings {
    * tunnel, until explicitly unblocked (Windows Firewall rules that outlive the app).
    */
   killSwitch: boolean;
+  /**
+   * With the kill switch: no program may send a DNS query (UDP/TCP 53, DoT 853) except from the tunnel's own address,
+   * so while the tunnel is down the names of the selected programs cannot leak to the DNS servers of the physical
+   * network. The price: until the tunnel is back, no program resolves names. On by default.
+   */
+  strictDns: boolean;
   /** Programs whose traffic goes around the VPN (direct); used in `all` mode. */
   bypassApps: string[];
   /** Programs that are denied network access. */
@@ -288,6 +294,7 @@ export interface VpnApi {
   setBlockWithFirewall(enabled: boolean): Promise<VpnResult>;
   setRoutingMode(mode: VpnRoutingMode): Promise<VpnResult>;
   setKillSwitch(enabled: boolean): Promise<VpnResult>;
+  setStrictDns(enabled: boolean): Promise<VpnResult>;
   /** Also reconnects from the `blocked` phase. */
   connect(): Promise<VpnResult>;
   /** Also removes the kill-switch rules (the explicit "unblock" from the `blocked` phase). */

@@ -153,6 +153,43 @@ describe('sing-box backend', () => {
     expect(engine.start).not.toHaveBeenCalled();
   });
 
+  it('resolves a named server over HTTPS, not through Windows DNS, when strict DNS is on', async () => {
+    const { files, written } = fakeFiles();
+    const { engine } = fakeEngine();
+    const dohFetch = vi.fn(async () => JSON.stringify({ Answer: [{ type: 1, data: '203.0.113.5' }] }));
+    const backend = createSingBoxBackend({ engineRoot: 'bin', runDirectory: 'run', engine, files, dohFetch });
+    resolveServer.mockClear();
+    await backend.start(vlessProfile, { ...rules, strictDns: true }, new AbortController().signal);
+    expect(resolveServer).not.toHaveBeenCalled();
+    expect(dohFetch).toHaveBeenCalledWith(expect.objectContaining({ address: '1.1.1.1' }), 'vpn.example.com');
+    expect([...written.values()].join('')).toContain('203.0.113.5');
+  });
+
+  it('keeps the system lookup when strict DNS is off', async () => {
+    const { files } = fakeFiles();
+    const { engine } = fakeEngine();
+    const dohFetch = vi.fn(async () => '');
+    const backend = createSingBoxBackend({ engineRoot: 'bin', runDirectory: 'run', engine, files, dohFetch });
+    resolveServer.mockClear();
+    await backend.start(vlessProfile, { ...rules, strictDns: false }, new AbortController().signal);
+    expect(resolveServer).toHaveBeenCalledTimes(1);
+    expect(dohFetch).not.toHaveBeenCalled();
+  });
+
+  it('does not start the tunnel if the HTTPS lookup fails too', async () => {
+    const { files, written } = fakeFiles();
+    const { engine } = fakeEngine();
+    const dohFetch = vi.fn(async () => {
+      throw new Error('blocked');
+    });
+    const backend = createSingBoxBackend({ engineRoot: 'bin', runDirectory: 'run', engine, files, dohFetch });
+    await expect(
+      backend.start(vlessProfile, { ...rules, strictDns: true }, new AbortController().signal),
+    ).rejects.toThrow('Проверьте DNS');
+    expect(written.size).toBe(0);
+    expect(engine.start).not.toHaveBeenCalled();
+  });
+
   it('does not start when the check fails and removes the config', async () => {
     const { files, written } = fakeFiles();
     const { engine } = fakeEngine(1);

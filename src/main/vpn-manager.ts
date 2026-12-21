@@ -37,6 +37,8 @@ export interface VpnRules {
   blockedApps: readonly string[];
   routingMode: VpnRoutingMode;
   selectedApps: readonly string[];
+  /** Strict DNS is on: the engine must not need a DNS query to reach the server (see `resolveServer`). */
+  strictDns?: boolean;
 }
 
 /** One way to run a profile (sing-box for VLESS, the AmneziaWG tunnel service for AWG). */
@@ -65,7 +67,11 @@ export interface VpnFirewallLike {
 /** Firewall rules that keep the selected programs offline unless their traffic leaves through the tunnel. */
 export interface VpnKillSwitchLike {
   requestClose(programs: readonly string[]): Promise<void>;
-  apply(programs: readonly string[], tunnelAddresses: readonly string[]): Promise<void>;
+  apply(
+    programs: readonly string[],
+    tunnelAddresses: readonly string[],
+    options?: { strictDns?: boolean },
+  ): Promise<void>;
   clear(): Promise<void>;
   /** Whether rules are installed (they outlive the app, so this is asked at startup). */
   isActive(): Promise<boolean>;
@@ -148,6 +154,10 @@ export function sandboxPrograms(paths: readonly string[], installed = existsSync
 const protectedPrograms = (settings: VpnSettings): readonly string[] =>
   settings.killSwitch && settings.routingMode === 'selected' ? sandboxPrograms(settings.selectedApps) : [];
 
+/** Strict DNS only makes sense together with the rules it belongs to; it is on unless the user switched it off. */
+const strictDnsOf = (settings: VpnSettings): boolean =>
+  settings.strictDns !== false && protectedPrograms(settings).length > 0;
+
 /** The tunnel's own addresses: the kill switch lets a program out only from one of them. */
 const tunnelAddresses = (profile: StoredProfile): readonly string[] =>
   profile.kind === 'vless' ? TUN_ADDRESS : profile.awg.addresses;
@@ -160,6 +170,7 @@ const rulesFor = (profile: StoredProfile, settings: VpnSettings): VpnRules =>
         blockedApps: settings.blockedApps,
         routingMode: settings.routingMode,
         selectedApps: sandboxPrograms(settings.selectedApps),
+        strictDns: strictDnsOf(settings),
       }
     : { bypassApps: [], blockedApps: [], routingMode: 'all', selectedApps: [] };
 
@@ -338,13 +349,14 @@ export class VpnManager {
    * query) must not leave the programs online. Rules with no saved selection behind them are kept as a recovery path.
    */
   private async restoreProtection(): Promise<void> {
-    const programs = protectedPrograms(await this.followStoreUpdates(await this.deps.readSettings()));
+    const settings = await this.followStoreUpdates(await this.deps.readSettings());
+    const programs = protectedPrograms(settings);
     const killSwitch = this.deps.killSwitch;
     let failure = '';
     let applied = false;
     if (programs.length && killSwitch) {
       try {
-        await killSwitch.apply(programs, []);
+        await killSwitch.apply(programs, [], { strictDns: strictDnsOf(settings) });
         applied = true;
         this.note(`Запуск: правила kill switch созданы заново для ${programs.length} программ.`);
       } catch (error) {
@@ -397,8 +409,11 @@ export class VpnManager {
     return fail(message);
   }
 
-  private appliedNote(programs: readonly string[]): string {
-    return `Правила kill switch применены: ${programs.length} программ (${names(programs)}).`;
+  private appliedNote(programs: readonly string[], strictDns = false): string {
+    const base = `Правила kill switch применены: ${programs.length} программ (${names(programs)}).`;
+    return strictDns
+      ? `${base} Строгая защита DNS: запросы имён (порты 53 и 853) разрешены только через туннель, без VPN имена не разрешаются ни у одной программы.`
+      : base;
   }
 
   private note(message: string): void {
@@ -612,6 +627,7 @@ export class VpnManager {
       !reconnect &&
       before.length === after.length &&
       before.every((path, i) => path === after[i]) &&
+      strictDnsOf(current) === strictDnsOf(next) &&
       (!after.length || this.killSwitchHeld)
     ) {
       await this.deps.writeSettings(next);
@@ -623,16 +639,19 @@ export class VpnManager {
     const firewall = this.deps.killSwitch;
     if (!this.deps.supported || !firewall) return fail('Для sandbox нужен брандмауэр Windows.');
     try {
-      if (after.length) await firewall.apply(after, []);
+      if (after.length) await firewall.apply(after, [], { strictDns: strictDnsOf(next) });
       else await firewall.clear();
       this.note(
-        after.length ? this.appliedNote(after) : 'Правила kill switch сняты (список защищённых программ пуст).',
+        after.length
+          ? this.appliedNote(after, strictDnsOf(next))
+          : 'Правила kill switch сняты (список защищённых программ пуст).',
       );
       await this.deps.writeSettings(next);
     } catch (error) {
       // Restore the last saved selection if Windows or the preferences write failed.
       try {
-        if (before.length) await firewall.apply(before, live ? tunnelAddresses(live.profile) : []);
+        if (before.length)
+          await firewall.apply(before, live ? tunnelAddresses(live.profile) : [], { strictDns: strictDnsOf(current) });
         else if (!this.killSwitchHeld) await firewall.clear();
       } catch {
         this.killSwitchHeld = await firewall.isActive().catch(() => this.killSwitchHeld);
@@ -683,6 +702,14 @@ export class VpnManager {
     });
   }
 
+  setStrictDns(enabled: boolean): Promise<VpnResult> {
+    return this.serial(async () => {
+      if (typeof enabled !== 'boolean') return fail('Некорректное значение.');
+      if (!CAN_CHANGE.includes(this.phase)) return fail('Сначала отключите VPN.');
+      return this.editApps((s) => ({ ...s, strictDns: enabled }));
+    });
+  }
+
   /** While connected, edited rules apply only after a reconnect; say so instead of pretending. */
   private noteRulesChanged(): void {
     if (this.phase === 'on') {
@@ -725,8 +752,8 @@ export class VpnManager {
       // Before the engine starts, so no program gets through while the tunnel is being set up.
       if (programs.length) {
         if (!this.deps.killSwitch) throw new Error('Kill switch недоступен.');
-        await this.deps.killSwitch.apply(programs, tunnelAddresses(profile));
-        this.note(this.appliedNote(programs));
+        await this.deps.killSwitch.apply(programs, tunnelAddresses(profile), { strictDns: strictDnsOf(settings) });
+        this.note(this.appliedNote(programs, strictDnsOf(settings)));
         this.killSwitchHeld = true;
       } else if (this.killSwitchHeld) throw new Error('Сначала снимите прежнюю блокировку sandbox.');
       if (useFirewall) {
@@ -927,7 +954,9 @@ export class VpnManager {
     const programs = protectedPrograms(settings);
     if (!programs.length || !killSwitch || (await killSwitch.isActive().catch(() => false))) return;
     this.note(`Правила kill switch пропали (после «${reason}»), создаём заново.`);
-    await killSwitch.apply(programs, this.session ? tunnelAddresses(this.session.profile) : []);
+    await killSwitch.apply(programs, this.session ? tunnelAddresses(this.session.profile) : [], {
+      strictDns: strictDnsOf(settings),
+    });
     this.killSwitchHeld = true;
     if (!this.session && this.phase === 'error') await this.emit('blocked', BLOCKED_DETAIL);
   }

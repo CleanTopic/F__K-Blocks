@@ -114,6 +114,7 @@ const VpnChannel = {
   setBlockWithFirewall: 'vpn:set-block-with-firewall',
   setRoutingMode: 'vpn:set-routing-mode',
   setKillSwitch: 'vpn:set-kill-switch',
+  setStrictDns: 'vpn:set-strict-dns',
   connect: 'vpn:connect',
   disconnect: 'vpn:disconnect',
   state: 'vpn:state',
@@ -566,6 +567,7 @@ function registerVpnIpc(): void {
   handle(VpnChannel.setBlockWithFirewall, (_e, enabled) => guard(() => vpn!.setBlockWithFirewall(enabled === true)));
   handle(VpnChannel.setRoutingMode, (_e, mode) => guard(() => vpn!.setRoutingMode(mode as VpnRoutingMode)));
   handle(VpnChannel.setKillSwitch, (_e, enabled) => guard(() => vpn!.setKillSwitch(enabled === true)));
+  handle(VpnChannel.setStrictDns, (_e, enabled) => guard(() => vpn!.setStrictDns(enabled === true)));
   handle(VpnChannel.connect, () => guard(() => vpn!.connect()));
   handle(VpnChannel.disconnect, (_e, unblock) => guard(() => vpn!.disconnect(unblock === true)));
 }

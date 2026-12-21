@@ -46,6 +46,7 @@ export const defaultVpnSettings = (): VpnSettings => ({
   routingMode: 'all',
   selectedApps: [],
   killSwitch: true,
+  strictDns: true,
   bypassApps: [],
   blockedApps: [],
   blockWithFirewall: false,
@@ -122,6 +123,7 @@ export function parseVpnSettings(raw: unknown, knownProfileIds?: ReadonlySet<str
   if (typeof raw.blockWithFirewall === 'boolean') result.blockWithFirewall = raw.blockWithFirewall;
   if (isRoutingMode(raw.routingMode)) result.routingMode = raw.routingMode;
   if (typeof raw.killSwitch === 'boolean') result.killSwitch = raw.killSwitch;
+  if (typeof raw.strictDns === 'boolean') result.strictDns = raw.strictDns;
   result.blockedApps = parseAppList(raw.blockedApps);
   const notBlocked = (path: string) => !result.blockedApps.some((item) => appKey(item) === appKey(path));
   const cisco = parseAppList(raw.ciscoApps).filter(notBlocked);

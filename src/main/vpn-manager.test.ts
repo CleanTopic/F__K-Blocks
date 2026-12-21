@@ -276,6 +276,7 @@ describe('VpnManager', () => {
       blockedApps: ['C:\\b.exe'],
       routingMode: 'all',
       selectedApps: [],
+      strictDns: false,
     });
     expect(h.states.map((state) => state.phase)).toEqual(['starting', 'on']);
     const off = await h.manager.disconnect();
@@ -436,7 +437,7 @@ describe('VpnManager kill switch and watchdog', () => {
     expect(h.killSwitch.apply).not.toHaveBeenCalled();
     const result = await h.manager.applySandbox(apps, () => true);
     expect(result).toMatchObject({ ok: true, state: { phase: 'on', killSwitchActive: true } });
-    expect(h.killSwitch.apply.mock.calls[0]).toEqual([apps, []]);
+    expect(h.killSwitch.apply.mock.calls[0]).toEqual([apps, [], { strictDns: true }]);
     expect(h.killSwitch.clear).not.toHaveBeenCalled();
     expect(h.vless.calls[1].rules).toMatchObject({ routingMode: 'selected', selectedApps: apps });
     h.vless.startError = new Error('vpn error');
@@ -482,7 +483,11 @@ describe('VpnManager kill switch and watchdog', () => {
     };
     const result = await h.manager.connect();
     expect(order).toEqual(['rules', 'engine']);
-    expect(h.killSwitch.apply).toHaveBeenCalledWith(['C:\\Apps\\Chat.exe'], ['172.19.0.1/30', 'fdfe:dcba:9876::1/126']);
+    expect(h.killSwitch.apply).toHaveBeenCalledWith(
+      ['C:\\Apps\\Chat.exe'],
+      ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
+      { strictDns: true },
+    );
     expect(h.vless.calls[0].rules).toMatchObject({ routingMode: 'selected', selectedApps: ['C:\\Apps\\Chat.exe'] });
     expect(result.ok && result.state).toMatchObject({ phase: 'on', killSwitchActive: true });
   });
@@ -490,7 +495,7 @@ describe('VpnManager kill switch and watchdog', () => {
   it('uses the tunnel addresses of an AmneziaWG profile', async () => {
     const h = harness({ settings: { ...selected, activeProfileId: 'vpn-awg00000001' } });
     await h.manager.connect();
-    expect(h.killSwitch.apply).toHaveBeenCalledWith(['C:\\Apps\\Chat.exe'], ['10.8.1.2/32']);
+    expect(h.killSwitch.apply).toHaveBeenCalledWith(['C:\\Apps\\Chat.exe'], ['10.8.1.2/32'], { strictDns: true });
   });
 
   it('installs no rules in the all-traffic mode or with the switch off, and refuses an empty selection', async () => {
@@ -605,6 +610,99 @@ describe('VpnManager kill switch and watchdog', () => {
     expect(retry.ok && retry.state.phase).toBe('off');
   });
 
+  describe('strict DNS', () => {
+    const strictOf = (call: readonly unknown[] | undefined) =>
+      (call?.[2] as { strictDns: boolean } | undefined)?.strictDns;
+
+    it('is on by default with the sandbox, and off when the user switched it off', async () => {
+      const on = harness({ settings: selected });
+      await on.manager.connect();
+      expect(strictOf(on.killSwitch.apply.mock.calls.at(-1))).toBe(true);
+      expect(on.vless.calls[0].rules).toMatchObject({ strictDns: true });
+      expect(on.journal.join('\n')).toContain('Строгая защита DNS');
+      await on.manager.disconnect();
+
+      const off = harness({ settings: { ...selected, strictDns: false } });
+      await off.manager.connect();
+      expect(strictOf(off.killSwitch.apply.mock.calls.at(-1))).toBe(false);
+      expect(off.vless.calls[0].rules).toMatchObject({ strictDns: false });
+      expect(off.journal.join('\n')).not.toContain('Строгая защита DNS');
+      await off.manager.disconnect();
+    });
+
+    it('has nothing to protect without the kill switch or in the all-traffic mode', async () => {
+      for (const settings of [{}, { ...selected, killSwitch: false }]) {
+        const h = harness({ settings });
+        await h.manager.connect();
+        expect(h.vless.calls[0].rules).toMatchObject({ strictDns: false });
+        await h.manager.disconnect();
+      }
+    });
+
+    it('stays in force while the tunnel is down and the engine is being restored', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      h.vless.startError = new Error('нет сети');
+      h.vless.crash();
+      await tick(0);
+      expect(phase(h)).toBe('reconnecting');
+      // the rules were made once, with the connection, and nothing took them away at the drop
+      expect(h.rulesInstalled.value).toBe(true);
+      expect(h.killSwitch.clear).not.toHaveBeenCalled();
+      expect(h.killSwitch.apply).toHaveBeenCalledTimes(1);
+      h.vless.startError = null;
+      await tick(400);
+      expect(phase(h)).toBe('on');
+      expect(h.killSwitch.clear).not.toHaveBeenCalled();
+      await h.manager.disconnect();
+    });
+
+    it('is made again at the start after the app died, with no tunnel address allowed', async () => {
+      const first = harness({ settings: selected });
+      await first.manager.connect();
+      await first.manager.close();
+      const next = harness({ settings: selected, killSwitchActive: false });
+      await next.manager.initialize();
+      expect(next.killSwitch.apply).toHaveBeenCalledWith(selected.selectedApps, [], { strictDns: true });
+      expect(await next.manager.getState()).toMatchObject({ phase: 'blocked', killSwitchActive: true });
+    });
+
+    it('is put back with the other rules when they vanish while the app runs', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      h.rulesInstalled.value = false;
+      await h.manager.recheck('пробуждение');
+      expect(strictOf(h.killSwitch.apply.mock.calls.at(-1))).toBe(true);
+      await h.manager.disconnect();
+    });
+
+    it('goes away only with the explicit unblock', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      await h.manager.disconnect();
+      expect(h.rulesInstalled.value).toBe(true);
+      const result = await h.manager.disconnect(true);
+      expect(result.ok && result.state).toMatchObject({ phase: 'off', killSwitchActive: false });
+      expect(h.rulesInstalled.value).toBe(false);
+    });
+
+    it('can be switched while no tunnel is up: the rules are made again, and not while connected', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      expect((await h.manager.setStrictDns(false)).ok).toBe(false);
+      await h.manager.disconnect();
+      const callsBefore = h.killSwitch.apply.mock.calls.length;
+      const result = await h.manager.setStrictDns(false);
+      expect(result.ok).toBe(true);
+      expect(h.settings().strictDns).toBe(false);
+      expect(h.killSwitch.apply.mock.calls).toHaveLength(callsBefore + 1);
+      expect(strictOf(h.killSwitch.apply.mock.calls.at(-1))).toBe(false);
+      expect(h.rulesInstalled.value).toBe(true);
+      expect((await h.manager.setStrictDns(true)).ok).toBe(true);
+      expect(strictOf(h.killSwitch.apply.mock.calls.at(-1))).toBe(true);
+    });
+  });
+
   it('survives closing the app: rules stay, and the next start offers reconnect or unblock', async () => {
     const first = harness({ settings: selected });
     await first.manager.connect();
@@ -632,7 +730,7 @@ describe('VpnManager kill switch and watchdog', () => {
   it('restores missing kill-switch rules at start instead of leaving the selected programs online', async () => {
     const h = harness({ settings: selected, killSwitchActive: false });
     await h.manager.initialize();
-    expect(h.killSwitch.apply).toHaveBeenCalledWith(selected.selectedApps, []);
+    expect(h.killSwitch.apply).toHaveBeenCalledWith(selected.selectedApps, [], { strictDns: true });
     expect(h.rulesInstalled.value).toBe(true);
     expect(await h.manager.getState()).toMatchObject({ phase: 'blocked', killSwitchActive: true });
   });
@@ -641,7 +739,7 @@ describe('VpnManager kill switch and watchdog', () => {
     const h = harness({ settings: selected, killSwitchActive: true });
     h.killSwitch.isActive.mockRejectedValue(new Error('powershell timeout'));
     await h.manager.initialize();
-    expect(h.killSwitch.apply).toHaveBeenCalledWith(selected.selectedApps, []);
+    expect(h.killSwitch.apply).toHaveBeenCalledWith(selected.selectedApps, [], { strictDns: true });
     expect(await h.manager.getState()).toMatchObject({ phase: 'blocked', killSwitchActive: true });
   });
 
@@ -812,7 +910,11 @@ describe('VpnManager kill switch and watchdog', () => {
       h.rulesInstalled.value = false;
       await h.manager.recheck('пробуждение');
       expect(h.rulesInstalled.value).toBe(true);
-      expect(h.killSwitch.apply).toHaveBeenLastCalledWith(selected.selectedApps, ['172.19.0.1/30', expect.any(String)]);
+      expect(h.killSwitch.apply).toHaveBeenLastCalledWith(
+        selected.selectedApps,
+        ['172.19.0.1/30', expect.any(String)],
+        { strictDns: true },
+      );
       expect(phase(h)).toBe('on');
       await h.manager.disconnect();
     });
@@ -855,7 +957,7 @@ describe('VpnManager kill switch and watchdog', () => {
     await h.manager.initialize();
     expect(h.settings().selectedApps).toEqual([store('2.0.0.0')]);
     expect(h.settings().bypassApps).toEqual([store('2.0.0.0').replace('Chat', 'Tool')]);
-    expect(h.killSwitch.apply).toHaveBeenCalledWith([store('2.0.0.0')], []);
+    expect(h.killSwitch.apply).toHaveBeenCalledWith([store('2.0.0.0')], [], { strictDns: true });
   });
 
   it('follows a Store update that happened while the app was running before it connects', async () => {
@@ -865,7 +967,7 @@ describe('VpnManager kill switch and watchdog', () => {
       missing: [store('1.0.0.0')],
     });
     await h.manager.connect();
-    expect(h.killSwitch.apply).toHaveBeenCalledWith([store('1.1.0.0')], expect.any(Array));
+    expect(h.killSwitch.apply).toHaveBeenCalledWith([store('1.1.0.0')], expect.any(Array), { strictDns: true });
     expect(h.vless.calls[0].rules.selectedApps).toEqual([store('1.1.0.0')]);
     await h.manager.disconnect();
   });
@@ -895,7 +997,7 @@ describe('VpnManager kill switch and watchdog', () => {
     const file = 'C:\\Apps\\Chat.exe';
     const result = await h.manager.addApp('selected', file);
     expect(result.ok && result.state).toMatchObject({ phase: 'blocked', killSwitchActive: true });
-    expect(h.killSwitch.apply).toHaveBeenCalledWith([file], []);
+    expect(h.killSwitch.apply).toHaveBeenCalledWith([file], [], { strictDns: true });
     expect(h.settings()).toMatchObject({ routingMode: 'selected', killSwitch: true, selectedApps: [file] });
     await h.manager.removeApp('selected', file);
     expect(h.rulesInstalled.value).toBe(false);

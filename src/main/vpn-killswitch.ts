@@ -21,9 +21,20 @@ const LOCAL_ONLY = {
   6: ['::1', 'fc00::/7', 'fe80::/10', 'ff00::/8'],
 } as const;
 
+/** Plain DNS and DNS-over-TLS (and QUIC): the ports on which a name leaves the machine in a form the network can read. */
+export const DNS_PORTS = ['53', '853'] as const;
+
 export interface KillSwitchPlan {
   group: string;
   programs: string[];
+  /**
+   * Strict DNS: besides the programs, no program may send a query to a DNS port unless its source address is the
+   * tunnel's. The DNS Client service asks on behalf of every program, so a rule per program cannot catch it.
+   */
+  strictDns: boolean;
+  dnsPorts: string[];
+  dnsRemote4: string[];
+  dnsRemote6: string[];
   /** Block IPv4 connections of the programs whose source address is in `local4` and whose target is in `remote4`. */
   local4: string[];
   remote4: string[];
@@ -37,13 +48,22 @@ export interface KillSwitchPlan {
  * adapters exist, so a network adapter that appears later cannot become a leak. `tunnelAddresses` are the tunnel's
  * own addresses ("172.19.0.1", "10.8.0.2/32"); programs are validated again here because the result goes to PowerShell.
  */
-export function buildKillSwitchPlan(programs: readonly string[], tunnelAddresses: readonly string[]): KillSwitchPlan {
+export function buildKillSwitchPlan(
+  programs: readonly string[],
+  tunnelAddresses: readonly string[],
+  strictDns = false,
+): KillSwitchPlan {
   const checked = checkedPrograms(programs);
   const own = (family: 4 | 6) =>
     tunnelAddresses.filter((address) => familyOf(address) === family).map((address) => address.split('/')[0]);
   return {
     group: KILLSWITCH_GROUP,
     programs: checked,
+    strictDns,
+    dnsPorts: [...DNS_PORTS],
+    // Everything but loopback: a router at 192.168.0.1 forwards the query to the provider just the same.
+    dnsRemote4: complementRanges(['127.0.0.0/8'], 4),
+    dnsRemote6: complementRanges(['::1'], 6),
     local4: complementRanges(own(4), 4),
     remote4: complementRanges(LOCAL_ONLY[4], 4),
     local6: complementRanges(own(6), 6),
@@ -92,10 +112,18 @@ try {
     New-NetFirewallRule -Name "$prefix-$i-v4" -DisplayName "F__K Blocks VPN kill switch (IPv4): $n" -Group $c.group -Direction Outbound -Action Block -Program $p -Profile Any -LocalAddress $c.local4 -RemoteAddress $c.remote4 | Out-Null
     New-NetFirewallRule -Name "$prefix-$i-v6" -DisplayName "F__K Blocks VPN kill switch (IPv6): $n" -Group $c.group -Direction Outbound -Action Block -Program $p -Profile Any -LocalAddress $c.local6 -RemoteAddress $c.remote6 | Out-Null
   }
+  $expected = 2 * $i
+  if ($c.strictDns) {
+    foreach ($proto in 'UDP', 'TCP') {
+      New-NetFirewallRule -Name "$prefix-dns-$proto-v4" -DisplayName "F__K Blocks VPN kill switch (DNS $proto, IPv4)" -Group $c.group -Direction Outbound -Action Block -Protocol $proto -RemotePort $c.dnsPorts -Profile Any -LocalAddress $c.local4 -RemoteAddress $c.dnsRemote4 | Out-Null
+      New-NetFirewallRule -Name "$prefix-dns-$proto-v6" -DisplayName "F__K Blocks VPN kill switch (DNS $proto, IPv6)" -Group $c.group -Direction Outbound -Action Block -Protocol $proto -RemotePort $c.dnsPorts -Profile Any -LocalAddress $c.local6 -RemoteAddress $c.dnsRemote6 | Out-Null
+      $expected += 2
+    }
+  }
   $active = @(Get-NetFirewallRule -PolicyStore ActiveStore -Group $c.group | Where-Object {
     $_.Name -like "$prefix-*" -and $_.Enabled -eq 'True' -and $_.Direction -eq 'Outbound' -and $_.Action -eq 'Block'
   })
-  if ($active.Count -ne 2 * $i) { throw 'incomplete rules' }
+  if ($active.Count -ne $expected) { throw 'incomplete rules' }
 } catch {
   Get-SandboxRules | Where-Object { $_.Name -like "$prefix-*" } | Remove-NetFirewallRule
   throw
@@ -180,8 +208,17 @@ export class VpnKillSwitch {
     });
   }
 
-  async apply(programs: readonly string[], tunnelAddresses: readonly string[]): Promise<void> {
-    const plan = buildKillSwitchPlan(programs, tunnelAddresses);
+  async apply(
+    programs: readonly string[],
+    tunnelAddresses: readonly string[],
+    options: { strictDns?: boolean } = {},
+  ): Promise<void> {
+    // The Cisco guard keeps the corporate DNS working: strict DNS belongs to the VLESS sandbox only.
+    const plan = buildKillSwitchPlan(
+      programs,
+      tunnelAddresses,
+      options.strictDns === true && this.group === KILLSWITCH_GROUP,
+    );
     if (this.group === 'FKB-Cisco-Only') {
       plan.group = this.group;
       // Corporate destinations are often private. Only loopback is exempt.

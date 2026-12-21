@@ -182,6 +182,7 @@ let vpnState = {
     routingMode: 'all',
     selectedApps: [],
     killSwitch: true,
+    strictDns: true,
     bypassApps: [],
     blockedApps: [],
     blockWithFirewall: false,
@@ -358,6 +359,11 @@ const vpn = {
   setKillSwitch: async (enabled) => (
     calls.push(`vpn:setKillSwitch:${enabled}`),
     vpnSettings({ killSwitch: enabled }),
+    vpnOk()
+  ),
+  setStrictDns: async (enabled) => (
+    calls.push(`vpn:setStrictDns:${enabled}`),
+    vpnSettings({ strictDns: enabled }),
     vpnOk()
   ),
   connect: async () => {

@@ -12,6 +12,8 @@ import { CiscoPanel } from './CiscoPanel';
 import { Switch } from './Switch';
 
 const t = strings.vpn;
+/** The DNS rules are re-made with the sandbox rules, which can only be changed while no tunnel is being set up. */
+const CAN_EDIT_DNS: readonly VpnState['phase'][] = ['off', 'error', 'blocked'];
 
 /** Screen "VPN": experimental switch, connection, profiles and the per-program lists. */
 export function VpnPanel({ sandbox = false, onRoutesSaved }: { sandbox?: boolean; onRoutesSaved?: () => void }) {
@@ -166,6 +168,20 @@ export function VpnPanel({ sandbox = false, onRoutesSaved }: { sandbox?: boolean
             />
           </div>
           <p className="section-hint">{selectedMode ? t.killSwitchHint : t.killSwitchNeedsSelected}</p>
+          {selectedMode && state.settings.killSwitch && (
+            <>
+              <div className="vpn-controls">
+                <Switch
+                  checked={state.settings.strictDns}
+                  disabled={busy || !CAN_EDIT_DNS.includes(state.phase)}
+                  onChange={(checked) => void exec((api) => api.setStrictDns(checked))}
+                  label={t.strictDnsLabel}
+                  ariaLabel={t.strictDnsAria}
+                />
+              </div>
+              <p className="section-hint">{t.strictDnsHint}</p>
+            </>
+          )}
         </section>
 
         {awg && (

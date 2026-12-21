@@ -53,7 +53,18 @@ describe('kill switch plan', () => {
 
   it('does not depend on which adapters exist: nothing in the plan names an interface', () => {
     expect(Object.keys(buildKillSwitchPlan(['C:\\a.exe'], TUN)).sort()).toEqual(
-      ['group', 'local4', 'local6', 'programs', 'remote4', 'remote6'].sort(),
+      [
+        'dnsPorts',
+        'dnsRemote4',
+        'dnsRemote6',
+        'group',
+        'local4',
+        'local6',
+        'programs',
+        'remote4',
+        'remote6',
+        'strictDns',
+      ].sort(),
     );
     expect(APPLY_SCRIPT).not.toMatch(/Interface/i);
   });
@@ -123,7 +134,8 @@ describe('kill switch commands', () => {
   });
 
   it('creates rules for both address families before it removes the old ones, in one group', () => {
-    expect(APPLY_SCRIPT.match(/New-NetFirewallRule/g)).toHaveLength(2);
+    // two per program, and four more (UDP and TCP, both families) only when strict DNS asks for them
+    expect(APPLY_SCRIPT.match(/New-NetFirewallRule/g)).toHaveLength(2 + 2);
     expect(APPLY_SCRIPT).toContain('-Group $c.group');
     expect(APPLY_SCRIPT).toContain('-Direction Outbound -Action Block');
     expect(APPLY_SCRIPT.indexOf('New-NetFirewallRule')).toBeLessThan(APPLY_SCRIPT.indexOf('Remove-NetFirewallRule'));
@@ -154,5 +166,52 @@ describe('kill switch commands', () => {
     expect(await new VpnKillSwitch(runner(0, 'present')).isActive()).toBe(true);
     expect(await new VpnKillSwitch(runner(0, 'absent')).isActive()).toBe(false);
     expect(await new VpnKillSwitch(runner(1, 'present')).isActive()).toBe(false);
+  });
+});
+
+describe('strict DNS rules', () => {
+  const runner = () => vi.fn<ScriptRunner>(async () => ({ code: 0, output: '' }));
+
+  it('is off in the plan unless asked for, and then closes the DNS ports to everything outside the tunnel', () => {
+    expect(buildKillSwitchPlan(['C:\\a.exe'], TUN).strictDns).toBe(false);
+    const plan = buildKillSwitchPlan(['C:\\a.exe'], TUN, true);
+    expect(plan.strictDns).toBe(true);
+    expect(plan.dnsPorts).toEqual(['53', '853']);
+    // everything but loopback: a router's address is as good a leak as the provider's
+    expect(plan.dnsRemote4).toEqual(['0.0.0.0-126.255.255.255', '128.0.0.0-255.255.255.255']);
+    expect(plan.dnsRemote6).toHaveLength(2);
+    // the source is checked the same way as for the programs: only the tunnel's own address may send a query
+    expect(plan.local4).toEqual(['0.0.0.0-172.19.0.0', '172.19.0.2-255.255.255.255']);
+    expect(plan.local6).toHaveLength(2);
+  });
+
+  it('closes the DNS ports for every program, not just the selected ones, in the same group as the other rules', () => {
+    const dnsRules = APPLY_SCRIPT.split('\n').filter((line) => line.includes('-RemotePort'));
+    expect(dnsRules).toHaveLength(2);
+    for (const line of dnsRules) {
+      expect(line).toContain('-Group $c.group');
+      expect(line).toContain('-Direction Outbound -Action Block');
+      expect(line).toContain('-RemotePort $c.dnsPorts');
+      expect(line).toContain('-LocalAddress');
+      expect(line).not.toContain('-Program');
+    }
+    expect(APPLY_SCRIPT).toContain('if ($c.strictDns)');
+    expect(APPLY_SCRIPT).toContain("foreach ($proto in 'UDP', 'TCP')");
+    // the check that every rule is active counts the DNS rules too, so a half-made set is rolled back
+    expect(APPLY_SCRIPT).toContain('$expected += 2');
+    expect(APPLY_SCRIPT).toContain('$active.Count -ne $expected');
+  });
+
+  it('is removed together with the rest: one group, one clear', () => {
+    expect(CLEAR_SCRIPT).toContain(`-Group '${KILLSWITCH_GROUP}'`);
+    expect(QUERY_SCRIPT).toContain(`-Group '${KILLSWITCH_GROUP}'`);
+  });
+
+  it('is passed to the script as data and only for the VLESS group', async () => {
+    const run = runner();
+    await new VpnKillSwitch(run).apply(['C:\\a.exe'], TUN, { strictDns: true });
+    await new VpnKillSwitch(run).apply(['C:\\a.exe'], TUN);
+    await new VpnKillSwitch(run, 'FKB-Cisco-Only').apply(['C:\\a.exe'], ['10.0.0.2'], { strictDns: true });
+    expect(run.mock.calls.map(([, plan]) => (plan as { strictDns: boolean }).strictDns)).toEqual([true, false, false]);
   });
 });

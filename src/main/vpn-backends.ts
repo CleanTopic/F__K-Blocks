@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { access, mkdir, rm, writeFile } from 'node:fs/promises';
 import { createServer, isIP } from 'node:net';
 import { lookup } from 'node:dns/promises';
+import { resolveViaDoh, type DohFetch } from './doh-resolve';
 import path from 'node:path';
 import { serializeAwgConfig } from '../vpn/awg';
 import { buildSingBoxConfig, serializeSingBoxConfig } from '../vpn/singbox-config';
@@ -54,6 +55,8 @@ export interface SingBoxBackendOptions {
   /** A free local TCP port for the probe inbound. */
   pickPort?: () => Promise<number>;
   probe?: (proxy: ProbeProxy) => Promise<boolean>;
+  /** DNS-over-HTTPS transport used when strict DNS closes the system resolver; injectable for tests. */
+  dohFetch?: DohFetch;
 }
 
 export const freePort = (): Promise<number> =>
@@ -78,14 +81,17 @@ export function createSingBoxBackend(options: SingBoxBackendOptions): VpnBackend
       if (profile.kind !== 'vless') throw new Error('Этот профиль запускается другим движком.');
       // Resolve before installing TUN routes. Only pin the dial address for this run, preserving TLS SNI.
       const vless = profile.vless;
+      // Strict DNS closes the system resolver, so the name goes over HTTPS to a fixed address instead.
       const host = isIP(vless.host)
         ? vless.host
-        : await lookup(vless.host, { order: 'ipv4first' }).then(
-            ({ address }) => address,
-            () => {
-              throw new Error('Не удалось определить адрес сервера VPN. Проверьте DNS или выберите другой сервер.');
-            },
-          );
+        : rules.strictDns
+          ? await resolveViaDoh(vless.host, options.dohFetch)
+          : await lookup(vless.host, { order: 'ipv4first' }).then(
+              ({ address }) => address,
+              () => {
+                throw new Error('Не удалось определить адрес сервера VPN. Проверьте DNS или выберите другой сервер.');
+              },
+            );
       signal.throwIfAborted();
       proxy = {
         port: await (options.pickPort ?? freePort)(),
