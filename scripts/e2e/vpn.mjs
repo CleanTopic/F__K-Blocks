@@ -551,9 +551,15 @@ try {
     await waitPhase(['off'], 30_000);
     const left = dumpFirewall('vpn-after');
     assert(left.length === 0, `firewall rules left: ${left.map((x) => x.Name).join(', ')}`);
-    for (const exe of [SANDBOX_A, SANDBOX_B])
-      assert(sandboxed(exe, INTERNET).ok, `${exe} has no internet after the unblock`);
     assert(dnsRules().length === 0, 'DNS rules left after the unblock');
+    // The DNS Client needs a moment to drop the servers of the tunnel that is gone; how long is recorded.
+    const unblockedAt = Date.now();
+    for (const exe of [SANDBOX_A, SANDBOX_B])
+      await waitFor(`${exe} to resolve names after the unblock`, () => sandboxed(exe, INTERNET).ok, {
+        timeout: 60_000,
+        interval: 2000,
+      });
+    note('names resolve after the unblock', `${Math.round((Date.now() - unblockedAt) / 1000)} s`);
     assert(
       curl(DIRECT, INTERNET, { maxTime: 20 }).ok,
       'a program outside Sandbox cannot resolve a name after the unblock',
