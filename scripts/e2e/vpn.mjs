@@ -84,7 +84,11 @@ function startServer(singBoxDir) {
   const check = exec(exe, ['check', '-c', file]);
   assert(check.code === 0, 'server config check failed: ' + (check.err || check.out).replace(UUID, '<uuid>'));
   serverProcess = spawn(exe, ['run', '-c', file], { cwd: dir, stdio: 'ignore', windowsHide: true });
-  serverProcess.once('exit', () => (serverProcess = null));
+  serverProcess.once('error', (error) => log(`vless server: ${error}`));
+  serverProcess.once('exit', (code) => {
+    log(`vless server exited with code ${code}`);
+    serverProcess = null;
+  });
   log(`vless server started, pid ${serverProcess.pid}`);
 }
 async function stopServer() {

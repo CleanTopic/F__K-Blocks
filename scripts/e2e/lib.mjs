@@ -102,6 +102,13 @@ export async function waitFor(what, check, { timeout = 30_000, interval = 500 } 
   }
 }
 
+// Whatever escapes a step is logged before the process dies, so a crash never leaves an empty log.
+for (const event of ['uncaughtException', 'unhandledRejection'])
+  process.on(event, (error) => {
+    log(`${event}: ${error instanceof Error ? error.stack : error}`);
+    process.exit(1);
+  });
+
 // ---- PowerShell and processes ---------------------------------------------------------------------------------
 
 function cleanEnv(extra) {
