@@ -16,11 +16,13 @@ import type {
 } from '../shared/contracts';
 import {
   isChatGptPackage,
+  isStorePath,
   MAX_VPN_APPS,
   MAX_VPN_IMPORT_BYTES,
   normalizeAppPath,
   appKey,
   isRoutingMode,
+  movedStorePath,
   withApp,
   withoutApp,
 } from '../shared/vpn';
@@ -104,6 +106,10 @@ export interface VpnManagerDeps {
   ciscoGuard?: VpnKillSwitchLike;
   ciscoStatus?(): Promise<CiscoStatus>;
   timing?: VpnTiming;
+  /** Paths of the installed programs (an up-to-date scan); used to follow a Store package that moved on an update. */
+  installedPaths?(): Promise<readonly string[]>;
+  /** Whether a saved program still exists; defaults to the file system. */
+  fileExists?(file: string): boolean;
   /** Diagnostic journal of the application (what changed and why). */
   log?(message: string): void;
   /** Shows the file dialog for a program; null when the user cancelled. */
@@ -318,7 +324,7 @@ export class VpnManager {
    * query) must not leave the programs online. Rules with no saved selection behind them are kept as a recovery path.
    */
   private async restoreProtection(): Promise<void> {
-    const programs = protectedPrograms(await this.deps.readSettings());
+    const programs = protectedPrograms(await this.followStoreUpdates(await this.deps.readSettings()));
     const killSwitch = this.deps.killSwitch;
     let failure = '';
     let applied = false;
@@ -338,6 +344,38 @@ export class VpnManager {
     } else if (programs.length) {
       await this.emit('error', `Выбранные программы не защищены: ${failure || 'правила брандмауэра не найдены.'}`);
     }
+  }
+
+  /**
+   * An update of a Store package moves its programs to a new folder: rules and routes for the old path would protect
+   * nothing. Saved paths that no longer exist are replaced by the same file of the newer package version.
+   */
+  private async followStoreUpdates(settings: VpnSettings): Promise<VpnSettings> {
+    const exists = this.deps.fileExists ?? existsSync;
+    const fields = ['selectedApps', 'bypassApps', 'blockedApps', 'ciscoApps', 'zapretApps'] as const;
+    const stale = fields.flatMap((field) =>
+      (settings[field] ?? []).filter((file) => isStorePath(file) && !exists(file)),
+    );
+    if (!stale.length || !this.deps.installedPaths) return settings;
+    const known = await this.deps.installedPaths().catch(() => []);
+    const next = { ...settings };
+    let changed = false;
+    for (const field of fields) {
+      const list = settings[field];
+      if (!list) continue;
+      let moved = [...list];
+      for (const file of list) {
+        const target = stale.includes(file) ? movedStorePath(file, known) : null;
+        if (!target) continue;
+        moved = withApp(withoutApp(moved, file), target);
+        this.note(`Программа Microsoft Store обновилась, путь изменён: ${file} → ${target}`);
+        changed = true;
+      }
+      next[field] = moved;
+    }
+    if (!changed) return settings;
+    await this.deps.writeSettings(next);
+    return next;
   }
 
   private note(message: string): void {
@@ -630,7 +668,7 @@ export class VpnManager {
     if (this.phase !== 'off' && this.phase !== 'error' && this.phase !== 'blocked')
       return fail('VPN уже подключён или меняет состояние.');
     if (!this.deps.supported) return fail('VPN доступен только в Windows.');
-    const settings = await this.deps.readSettings();
+    const settings = await this.followStoreUpdates(await this.deps.readSettings());
     if (this.isolation.state().enabled) return fail('Сначала выключите изоляцию Cisco в Sandbox.');
     if (!settings.experimental) return fail('Включите экспериментальный режим.');
     const profile = settings.activeProfileId ? await this.deps.profiles.get(settings.activeProfileId) : null;

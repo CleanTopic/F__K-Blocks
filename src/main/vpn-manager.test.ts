@@ -90,6 +90,9 @@ function harness(
     /** Kill-switch rules left behind by an earlier run of the app. */
     killSwitchActive?: boolean;
     cisco?: boolean;
+    /** What the scan of installed programs finds, and the saved paths that are gone from the disk. */
+    scan?: string[];
+    missing?: string[];
   } = {},
 ) {
   let settings: VpnSettings = {
@@ -152,6 +155,8 @@ function harness(
     backends: { vless, awg },
     firewall,
     killSwitch,
+    installedPaths: async () => overrides.scan ?? [],
+    fileExists: (file) => !(overrides.missing ?? []).includes(file),
     timing: { probeIntervalMs: 1000, probeFailures: 2, backoffMs: [100, 200] },
     pickProgram: async () => picks.shift() ?? null,
     pickConfigFile: async () => null,
@@ -639,6 +644,46 @@ describe('VpnManager kill switch and watchdog', () => {
     await h.manager.initialize();
     expect(await h.manager.getState()).toMatchObject({ phase: 'error', killSwitchActive: false });
     expect((await h.manager.getState()).detail).toContain('Брандмауэр Windows выключен');
+  });
+
+  const store = (version: string) => `C:\\Program Files\\WindowsApps\\Acme.Chat_${version}_x64__abc123\\Chat.exe`;
+
+  it('follows a Store package to its new folder at start and protects the new path', async () => {
+    const h = harness({
+      settings: {
+        ...selected,
+        selectedApps: [store('1.0.0.0')],
+        bypassApps: [store('1.0.0.0').replace('Chat', 'Tool')],
+      },
+      scan: [store('2.0.0.0'), store('2.0.0.0').replace('Chat', 'Tool')],
+      missing: [store('1.0.0.0'), store('1.0.0.0').replace('Chat', 'Tool')],
+    });
+    await h.manager.initialize();
+    expect(h.settings().selectedApps).toEqual([store('2.0.0.0')]);
+    expect(h.settings().bypassApps).toEqual([store('2.0.0.0').replace('Chat', 'Tool')]);
+    expect(h.killSwitch.apply).toHaveBeenCalledWith([store('2.0.0.0')], []);
+  });
+
+  it('follows a Store update that happened while the app was running before it connects', async () => {
+    const h = harness({
+      settings: { ...selected, selectedApps: [store('1.0.0.0')] },
+      scan: [store('1.1.0.0')],
+      missing: [store('1.0.0.0')],
+    });
+    await h.manager.connect();
+    expect(h.killSwitch.apply).toHaveBeenCalledWith([store('1.1.0.0')], expect.any(Array));
+    expect(h.vless.calls[0].rules.selectedApps).toEqual([store('1.1.0.0')]);
+    await h.manager.disconnect();
+  });
+
+  it('keeps a missing Store path when the scan does not know a newer package', async () => {
+    const h = harness({
+      settings: { ...selected, selectedApps: [store('1.0.0.0')] },
+      scan: [],
+      missing: [store('1.0.0.0')],
+    });
+    await h.manager.initialize();
+    expect(h.settings().selectedApps).toEqual([store('1.0.0.0')]);
   });
 
   it('keeps the experimental switch while blocked and prevents disabling the protection', async () => {

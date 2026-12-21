@@ -421,6 +421,7 @@ function createVpnManager(): VpnManager {
       : undefined,
     killSwitch: new VpnKillSwitch(runFirewall),
     log: (message) => appLog?.write(`[vpn] ${message}`),
+    installedPaths: async () => (await catalog.list()).map((item) => item.path),
     readSettings: async () => {
       const { vpn, settings } = await store!.read();
       return { ...vpn, zapretApps: settings.zapretApps ?? [] };
