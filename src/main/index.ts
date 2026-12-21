@@ -62,6 +62,7 @@ import { VpnProfileStore } from './vpn-store';
 import type { VpnAppList, VpnRoutingMode, VpnState } from '../shared/contracts';
 import { normalizeAppPath } from '../shared/vpn';
 import { e2eBuild, e2eRequested, e2eVpnTiming } from './e2e-gate';
+import { WINDOW_READY_TIMEOUT_MS, whenWindowReady } from './window-ready';
 
 /** IPC channel names; must stay in sync with src/preload/index.ts. */
 const Channel = {
@@ -822,7 +823,9 @@ if (!app.requestSingleInstanceLock()) {
       });
     }
     win.once('ready-to-show', () => (startupState = 'window'));
-    startup = new Promise<void>((resolve) => win.once('ready-to-show', () => resolve()))
+    startup = whenWindowReady(win, WINDOW_READY_TIMEOUT_MS, () =>
+      appLog?.write('Окно не подтвердило отрисовку за 15 с: запуск продолжается без ожидания.'),
+    )
       .then(() => updates!.checkBeforeLaunch())
       .catch(() => undefined);
     await startup;
