@@ -158,6 +158,17 @@ const waitPhase = (phases, timeout = 60_000) =>
     { timeout, interval: 700 },
   );
 const ksRules = () => appFirewallRules().filter((r) => r.Group === GROUP);
+// Two blocks per program (IPv4 and IPv6), and with strict DNS (the default) four more: UDP and TCP, both families.
+const PROGRAM_RULES = 4;
+const STRICT_RULES = PROGRAM_RULES + 4;
+/** The DNS rules of the group with the ports and program they are limited to. */
+const dnsRules = () =>
+  psJson(
+    `$r = @(Get-NetFirewallRule -PolicyStore ActiveStore -Group '${GROUP}' | ForEach-Object { $port = $_ | Get-NetFirewallPortFilter; $app = $_ | Get-NetFirewallApplicationFilter; [pscustomobject]@{ name = $_.Name; protocol = [string]$port.Protocol; remotePort = (@($port.RemotePort) -join ','); program = [string]$app.Program } } | Where-Object { $_.remotePort -ne 'Any' }); ConvertTo-Json -InputObject $r -Compress`,
+  ) ?? [];
+// With the tunnel down the system resolver is closed for everyone (strict DNS): "others keep the internet" is shown
+// by an address. The name of a site resolves through the tunnel when it is up.
+const directReaches = () => reached(curl(DIRECT, LITERAL4, { maxTime: 15, extra: NO_REVOKE }));
 
 // DNS: the DNS Client log says which servers a name was sent to; physical servers are those of the non-tunnel adapters.
 function dnsServers() {
@@ -186,11 +197,13 @@ function lookupAndInspect(exe, label) {
   curl(exe, `http://${name}/`, { maxTime: 8 });
   exec(PKTMON, ['stop']);
   let capture = 'unknown';
+  let packets = 0;
   try {
     const raw = readFileSync(etl);
     capture = raw.includes(labelBytes) ? 'seen' : 'not-seen';
     const converted = exec(PKTMON, ['etl2txt', etl, '--out', txt]);
     log(`pktmon etl2txt ${converted.code}: ${(converted.out || converted.err).slice(0, 160)}`);
+    packets = Number(/Events formatted:\s*(\d+)/.exec(converted.out)?.[1] ?? 0);
   } catch (error) {
     log(`pktmon capture unreadable: ${error}`);
   }
@@ -208,7 +221,7 @@ function lookupAndInspect(exe, label) {
         .match(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g) ?? [],
     ),
   ];
-  return { name, capture, events: events.length, asked: seen };
+  return { name, capture, packets, events: events.length, asked: seen };
 }
 
 /** A sing-box of the app's own folder, running on its own, and the pid file the app keeps for its engine. */
@@ -294,7 +307,14 @@ try {
       const s = await waitPhase(['blocked']);
       assert(s.killSwitchActive, 'killSwitchActive is false');
       const rules = ksRules();
-      assert(rules.length === 4, `expected 4 kill switch rules, found ${rules.length}`);
+      assert(rules.length === STRICT_RULES, `expected ${STRICT_RULES} kill switch rules, found ${rules.length}`);
+      const dns = dnsRules();
+      assert(
+        dns.length === 4 &&
+          dns.every((r) => r.remotePort === '53,853' && r.program === 'Any') &&
+          ['UDP', 'TCP'].every((proto) => dns.filter((r) => r.protocol === proto).length === 2),
+        `the DNS rules: ${JSON.stringify(dns)}`,
+      );
       assert(
         rules.every((r) => r.Enabled === 'True' && r.Action === 'Block' && r.Direction === 'Outbound'),
         'rules are not enabled outbound blocks',
@@ -302,7 +322,7 @@ try {
       dumpFirewall('vpn-blocked');
       for (const exe of [SANDBOX_A, SANDBOX_B])
         assert(!sandboxed(exe, INTERNET).ok, `${exe} still reaches the internet`);
-      assert(curl(DIRECT, INTERNET, { maxTime: 15 }).ok, 'a program outside Sandbox lost the internet');
+      assert(directReaches(), 'a program outside Sandbox lost the internet (by address)');
     },
   );
 
@@ -391,17 +411,22 @@ try {
         'a program outside Sandbox by name during the outage',
         byName.ok ? 'works' : `fails (${byName.err.slice(0, 80)})`,
       );
-      assert(ksRules().length === 4, 'the kill switch rules changed during the outage');
+      assert(ksRules().length === STRICT_RULES, 'the kill switch rules changed during the outage');
       const s = await vpnState();
       assert(s.killSwitchActive, 'killSwitchActive false during the outage');
       return `phase ${s.phase}`;
     },
   );
 
-  await step('DNS during the outage (measurement)', () => {
-    const r = lookupAndInspect(SANDBOX_A, 'outage');
-    note('DNS during the outage', `capture ${r.capture}; DNS Client asked ${r.asked.join(', ') || '-'}`);
-  });
+  await step(
+    'strict DNS: during the outage no query for a name of a Sandbox program reaches the physical network',
+    () => {
+      const r = lookupAndInspect(SANDBOX_A, 'outage');
+      note('DNS during the outage', `capture ${r.capture}; DNS Client asked ${r.asked.join(', ') || '-'}`);
+      assert(r.capture === 'not-seen', `the name ${r.name} was seen on a physical adapter during the outage`);
+      return `capture ${r.capture}, ${r.packets} DNS packets of anyone on the adapters`;
+    },
+  );
 
   await step('watchdog: the server returns and the VPN reconnects by itself', async () => {
     startServer(singBoxDir);
@@ -415,6 +440,13 @@ try {
     assert(engine.length === 1, `sing-box processes: ${engine.length}`);
     assert(engine[0].ProcessId !== sandboxPid, 'the engine is the one killed earlier');
     assert(through(SANDBOX_B, URL6), 'IPv6 does not work after the reconnect');
+    // The DNS rules stay: queries leave from the tunnel's own address again, so names resolve through the tunnel.
+    assert(ksRules().length === STRICT_RULES, `rules after the reconnect: ${ksRules().length}`);
+    assert(sandboxed(SANDBOX_A, INTERNET).ok, 'a Sandbox program cannot resolve a name through the restored tunnel');
+    assert(
+      curl(DIRECT, INTERNET, { maxTime: 20 }).ok,
+      'a program outside Sandbox cannot resolve a name after the reconnect',
+    );
     return `reconnected, engine ${engine[0].ProcessId}; ${s.detail}`;
   });
 
@@ -425,7 +457,7 @@ try {
     app.crash();
     await app.waitGone();
     await sleep(3000);
-    assert(ksRules().length === 4, `rules after the kill: ${ksRules().length}`);
+    assert(ksRules().length === STRICT_RULES, `rules after the kill: ${ksRules().length}`);
     const survived = pidAlive(engine.ProcessId);
     note('engine after a crash of the app', survived ? 'it survived as an orphan' : 'it ended together with the app');
     if (survived) killPid(engine.ProcessId);
@@ -440,8 +472,8 @@ try {
       !reached(sandboxed(SANDBOX_A, LITERAL4, { extra: NO_REVOKE })),
       'a Sandbox program reaches an address with no app and no tunnel',
     );
-    assert(curl(DIRECT, INTERNET, { maxTime: 15 }).ok, 'a program outside Sandbox lost the internet');
-    assert(ksRules().length === 4, 'rules disappeared');
+    assert(directReaches(), 'a program outside Sandbox lost the internet (by address)');
+    assert(ksRules().length === STRICT_RULES, 'rules disappeared');
   });
 
   await step('the app starts again: it reports the held block and keeps the rules', async () => {
@@ -449,8 +481,29 @@ try {
     await app.start({ manualInit: true });
     const s = await waitPhase(['blocked'], 30_000);
     assert(s.killSwitchActive, 'killSwitchActive is false after the restart');
-    assert(ksRules().length === 4, 'rules were changed by the start');
+    assert(ksRules().length === STRICT_RULES, 'rules were changed by the start');
     assert(!sandboxed(SANDBOX_A, INTERNET).ok, 'the Sandbox program reaches the internet after the restart');
+  });
+
+  await step('strict DNS with no tunnel: the same lookup does not leak; switched off, it does (control)', async () => {
+    const strict = lookupAndInspect(SANDBOX_A, 'blocked-strict');
+    assert(strict.capture === 'not-seen', `the name ${strict.name} left the machine with no tunnel`);
+    const off = await rpc('vpn.setStrictDns', { args: [false] });
+    assert(off.ok, 'setStrictDns(false): ' + (off.message ?? ''));
+    assert(ksRules().length === PROGRAM_RULES, `rules without strict DNS: ${ksRules().length}`);
+    assert(dnsRules().length === 0, 'DNS rules left after switching strict DNS off');
+    const leaky = lookupAndInspect(SANDBOX_A, 'blocked-leaky');
+    const on = await rpc('vpn.setStrictDns', { args: [true] });
+    assert(on.ok, 'setStrictDns(true): ' + (on.message ?? ''));
+    assert(ksRules().length === STRICT_RULES, `rules with strict DNS: ${ksRules().length}`);
+    // Without it the measurement must see the name: that is what shows the capture can catch a leak at all.
+    assert(leaky.capture === 'seen', `control: the capture did not see the name ${leaky.name} without strict DNS`);
+    const again = lookupAndInspect(SANDBOX_A, 'blocked-strict-again');
+    assert(
+      again.capture === 'not-seen',
+      `the name ${again.name} left the machine after strict DNS was switched on again`,
+    );
+    return `strict: ${strict.capture}; off: ${leaky.capture}; on again: ${again.capture}`;
   });
 
   await step(
@@ -484,9 +537,9 @@ try {
   await step('orderly exit keeps the rules (closing the app is not a disconnect) and stops the engine', async () => {
     await app.quit();
     await waitFor('sing-box to stop', () => appSingBox().length === 0, { timeout: 20_000 });
-    assert(ksRules().length === 4, `rules after the exit: ${ksRules().length}`);
+    assert(ksRules().length === STRICT_RULES, `rules after the exit: ${ksRules().length}`);
     assert(!sandboxed(SANDBOX_A, INTERNET).ok, 'the Sandbox program reaches the internet after the exit');
-    assert(curl(DIRECT, INTERNET, { maxTime: 15 }).ok, 'a program outside Sandbox lost the internet');
+    assert(directReaches(), 'a program outside Sandbox lost the internet (by address)');
   });
 
   await step('an explicit unblock removes the rules; nothing of the app is left in the firewall', async () => {
@@ -500,6 +553,14 @@ try {
     assert(left.length === 0, `firewall rules left: ${left.map((x) => x.Name).join(', ')}`);
     for (const exe of [SANDBOX_A, SANDBOX_B])
       assert(sandboxed(exe, INTERNET).ok, `${exe} has no internet after the unblock`);
+    assert(dnsRules().length === 0, 'DNS rules left after the unblock');
+    assert(
+      curl(DIRECT, INTERNET, { maxTime: 20 }).ok,
+      'a program outside Sandbox cannot resolve a name after the unblock',
+    );
+    // DNS works directly again: the query goes out on the physical adapter.
+    const direct = lookupAndInspect(SANDBOX_A, 'after-unblock');
+    assert(direct.capture === 'seen', `after the unblock the name ${direct.name} did not go out directly`);
     const s = await vpnState();
     assert(!s.killSwitchActive, 'killSwitchActive is still true');
     assert(appSingBox().length === 0, 'sing-box still runs');
