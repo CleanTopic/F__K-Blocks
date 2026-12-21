@@ -51,6 +51,8 @@ const INTERNET = 'https://example.com/';
 const NO_REVOKE = ['--ssl-no-revoke'];
 const LITERAL4 = 'https://1.1.1.1/';
 const LITERAL6 = 'https://[2606:4700:4700::1111]/';
+// These addresses answer with a redirect or an error page: reaching them at all is what is being measured.
+const reached = (r) => r.code === 0 && r.http > 0;
 
 // ---- stand-ins ----------------------------------------------------------------------------------------------------
 const HITS_FILE = path.join(WORK, 'target-hits.txt');
@@ -367,15 +369,21 @@ try {
       await sleep(1500);
       for (const exe of [SANDBOX_A, SANDBOX_B]) {
         assert(!sandboxed(exe, INTERNET).ok, `${exe}: internet during the outage (IPv4 name)`);
-        assert(!sandboxed(exe, LITERAL4, { extra: NO_REVOKE }).ok, `${exe}: internet during the outage (IPv4 literal)`);
-        assert(!sandboxed(exe, LITERAL6, { extra: NO_REVOKE }).ok, `${exe}: internet during the outage (IPv6 literal)`);
+        assert(
+          !reached(sandboxed(exe, LITERAL4, { extra: NO_REVOKE })),
+          `${exe}: internet during the outage (IPv4 literal)`,
+        );
+        assert(
+          !reached(sandboxed(exe, LITERAL6, { extra: NO_REVOKE })),
+          `${exe}: internet during the outage (IPv6 literal)`,
+        );
         assert(!through(exe, URL4) && !through(exe, URL6), `${exe}: got the tunnel page without a server`);
       }
       // Names of every program are resolved through the tunnel (see singbox-config.ts), so with the server gone a name
       // does not resolve for anyone; an address does, and that is what shows the other programs are not cut off.
       const literal = curl(DIRECT, LITERAL4, { maxTime: 20, extra: NO_REVOKE });
       assert(
-        literal.ok,
+        reached(literal),
         `a program outside Sandbox lost the internet (by address) during the outage: curl ${literal.code} ${literal.err.slice(0, 120)}`,
       );
       const byName = curl(DIRECT, INTERNET, { maxTime: 20 });
@@ -429,7 +437,7 @@ try {
     for (const exe of [SANDBOX_A, SANDBOX_B])
       assert(!sandboxed(exe, INTERNET).ok, `${exe} reaches the internet with no app and no tunnel`);
     assert(
-      !sandboxed(SANDBOX_A, LITERAL4, { extra: NO_REVOKE }).ok,
+      !reached(sandboxed(SANDBOX_A, LITERAL4, { extra: NO_REVOKE })),
       'a Sandbox program reaches an address with no app and no tunnel',
     );
     assert(curl(DIRECT, INTERNET, { maxTime: 15 }).ok, 'a program outside Sandbox lost the internet');
