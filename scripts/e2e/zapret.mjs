@@ -1,4 +1,5 @@
 // Windows end-to-end scenarios of zapret (winws2 + WinDivert). Run by .github/workflows/windows-e2e.yml.
+import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -51,6 +52,14 @@ const waitPhase = (phases, timeout = 120_000) =>
     },
     { timeout, interval: 700 },
   );
+/** The window and the launch update check must finish before the app starts zapret on its own. */
+const waitStartup = (timeout = 60_000) =>
+  waitFor('the application startup (window and update check)', async () => (await rpc('info')).startup === 'done', {
+    timeout,
+    interval: 500,
+  }).catch(async (error) => {
+    throw new Error(`${error.message}; startup is "${(await rpc('info').catch(() => ({}))).startup}"`);
+  });
 const windivert = () => ps('sc.exe query WinDivert', { allowFail: true }).out.replace(/\s+/g, ' ');
 
 function sweep(label) {
@@ -78,6 +87,7 @@ try {
   app = new App(exe, userData);
   await step('start the portable build from a Cyrillic folder with a space (manual zapret init)', async () => {
     await app.start({ manualInit: true });
+    await waitStartup();
     const info = await rpc('info');
     assert(info.isPackaged, 'the build under test is not packaged');
     assert(
@@ -89,9 +99,13 @@ try {
   });
 
   let strategies = [];
+  let engineRoot;
+  let sampleArgs;
   await step('list the built-in strategies', async () => {
     const info = await rpc('zapret.strategies');
     strategies = info.strategies;
+    engineRoot = info.root;
+    sampleArgs = strategies.find((x) => x.id === 'flowseal-general').args;
     assert(info.luaInit >= 2, 'no lua init arguments');
     assert(strategies.length >= 10, `only ${strategies.length} strategies`);
     for (const s of strategies) {
@@ -142,7 +156,10 @@ try {
           .filter((r) => !CONTROLS.includes(r.site))
           .map((r) => `${new URL(r.site).hostname}=${r.http || 'x' + r.code}`)
           .join(' ');
-        const broken = all.filter((r) => CONTROLS.includes(r.site) && baseline.includes(r.site) && !r.ok);
+        // A control that fails is asked once more: some of these sites time out now and then even with no engine.
+        const broken = all
+          .filter((r) => CONTROLS.includes(r.site) && baseline.includes(r.site) && !r.ok)
+          .filter((r) => !curl(CURL, r.site, { maxTime: 20, extra: ['-L'] }).ok);
         assert(
           !broken.length,
           `broken through the engine: ${broken.map((r) => r.site + ' ' + (r.http || r.err.slice(0, 80))).join('; ')}`,
@@ -237,41 +254,63 @@ try {
 
   // ---- killing the app ---------------------------------------------------------------------------------------------
   let orphan;
-  await step(
-    'the app is killed: its engine stays, and the next start removes the orphan and resumes the saved strategy',
-    async () => {
-      assert((await state()).phase === 'on', 'not on before the kill');
-      [orphan] = ours(winws2());
-      assert(orphan, 'no engine to orphan');
-      assert(
-        readFileSync(path.join(userData, 'winws2.pid'), 'utf8').trim() === String(orphan.ProcessId),
-        'pid file does not name the engine',
-      );
-      app.crash();
-      await app.waitGone();
-      assert(pidAlive(orphan.ProcessId), 'the engine died with the app (nothing to clean up)');
-      app.saveLogs('zapret-after-crash');
-      app = new App(exe, userData);
-      await app.start();
-      const s = await waitPhase(['on', 'error'], 150_000);
-      assert(s.phase === 'on', `after the restart: ${s.phase} ${s.detail}`);
-      assert(!pidAlive(orphan.ProcessId), `the orphan ${orphan.ProcessId} still runs`);
-      const running = ours(winws2());
-      assert(
-        running.length === 1 && running[0].ProcessId !== orphan.ProcessId,
-        `engines after restart: ${running.map((p) => p.ProcessId)}`,
-      );
-      assert(s.strategy === savedStrategy, `strategy "${s.strategy}" differs from the saved "${savedStrategy}"`);
-      const prefs = JSON.parse(readFileSync(path.join(userData, 'preferences.json'), 'utf8'));
-      return `orphan ${orphan.ProcessId} removed, strategy "${s.strategy}", saved ${prefs.lastStrategy}`;
-    },
-  );
+  await step('the app is killed: note whether its engine lingers; leave an orphan for the next start', async () => {
+    assert((await state()).phase === 'on', 'not on before the kill');
+    const [engine] = ours(winws2());
+    assert(engine, 'no engine to orphan');
+    assert(
+      readFileSync(path.join(userData, 'winws2.pid'), 'utf8').trim() === String(engine.ProcessId),
+      'the pid file does not name the engine',
+    );
+    app.crash();
+    await app.waitGone();
+    await sleep(3000);
+    const survived = pidAlive(engine.ProcessId);
+    note('engine after a crash of the app', survived ? 'it survived as an orphan' : 'it ended together with the app');
+    if (survived) orphan = engine.ProcessId;
+    else {
+      // The engine did not outlive the app. The reaper still has to work for the cases where it does (a stuck pipe,
+      // a hard kill of a busy engine), so make an orphan by hand: the same executable on its own, named by the pid
+      // file the way the app writes it.
+      const child = spawn(path.join(engineRoot, 'winws2.exe'), sampleArgs, {
+        cwd: engineRoot,
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.unref();
+      orphan = child.pid;
+      await sleep(2000);
+      assert(pidAlive(orphan), 'the hand-made orphan did not stay up');
+      writeFileSync(path.join(userData, 'winws2.pid'), `${orphan}\n`);
+    }
+    app.saveLogs('zapret-after-crash');
+    return `orphan ${orphan}`;
+  });
+
+  await step('the next start removes the orphan and resumes the saved strategy', async () => {
+    app = new App(exe, userData);
+    await app.start();
+    await waitStartup();
+    const s = await waitPhase(['on', 'error'], 150_000);
+    assert(s.phase === 'on', `after the restart: ${s.phase} ${s.detail}`);
+    assert(!pidAlive(orphan), `the orphan ${orphan} still runs`);
+    const running = ours(winws2());
+    assert(
+      running.length === 1 && running[0].ProcessId !== orphan,
+      `engines after the restart: ${running.map((p) => p.ProcessId)}`,
+    );
+    assert(s.strategy === savedStrategy, `strategy "${s.strategy}" differs from the saved "${savedStrategy}"`);
+    const prefs = JSON.parse(readFileSync(path.join(userData, 'preferences.json'), 'utf8'));
+    return `orphan ${orphan} removed, strategy "${s.strategy}", saved ${prefs.lastStrategy}`;
+  });
 
   await step('a restart on the saved strategy: quit and start again', async () => {
     const exit = await app.quit();
     await waitFor('engine to stop with the app', () => ours(winws2()).length === 0, { timeout: 15_000 });
     app = new App(exe, userData);
     await app.start();
+    await waitStartup();
     const s = await waitPhase(['on', 'error'], 150_000);
     assert(s.phase === 'on', `after the restart: ${s.phase} ${s.detail}`);
     assert(s.strategy === savedStrategy, `strategy "${s.strategy}" differs from "${savedStrategy}"`);

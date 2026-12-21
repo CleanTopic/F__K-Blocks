@@ -5,7 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
   appendFileSync,
-  cpSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -236,26 +236,22 @@ const APP_ARGS = (process.env.FKB_E2E_APP_ARGS ?? '--disable-gpu --in-process-gp
 export const E2E_TOKEN = randomBytes(16).toString('hex');
 export const E2E_PORT = Number(process.env.FKB_E2E_CONTROL_PORT || 17555);
 
+/** robocopy: Node's cpSync crashed the process on these Cyrillic paths. Exit codes below 8 mean success. */
+export function copyDir(source, target) {
+  mkdirSync(path.dirname(target), { recursive: true });
+  const r = exec(path.join(SYSTEM32, 'robocopy.exe'), [source, target, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP'], {
+    timeout: 300_000,
+  });
+  log(`robocopy ${source} -> ${target}: exit ${r.code}`);
+  assert(r.code !== null && r.code < 8, `robocopy failed (${r.code}): ${r.out.slice(0, 300)} ${r.err.slice(0, 300)}`);
+}
+
 /** Copies the portable build into a Cyrillic folder with a space and returns the path of its exe. */
 export function installApp() {
   const source = process.env.FKB_E2E_RELEASE;
   assert(source && existsSync(source), `FKB_E2E_RELEASE must name the portable build folder (got ${source})`);
   const exe = path.join(APP_HOME, 'F__K Blocks.exe');
-  if (!existsSync(exe)) {
-    mkdirSync(path.dirname(APP_HOME), { recursive: true });
-    log(`copying ${source} -> ${APP_HOME}`);
-    const copied = exec(
-      path.join(SYSTEM32, 'robocopy.exe'),
-      [source, APP_HOME, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP'],
-      { timeout: 300_000 },
-    );
-    // robocopy: codes below 8 mean success.
-    log(`robocopy exit ${copied.code}`);
-    assert(
-      copied.code !== null && copied.code < 8,
-      `robocopy failed (${copied.code}): ${copied.out.slice(0, 300)} ${copied.err.slice(0, 300)}`,
-    );
-  }
+  if (!existsSync(exe)) copyDir(source, APP_HOME);
   assert(
     existsSync(exe),
     `F__K Blocks.exe was not copied; ${APP_HOME} holds: ${listFiles(APP_HOME).slice(0, 15).join(', ')}; source holds: ${listFiles(source).slice(0, 15).join(', ')}`,
@@ -334,7 +330,7 @@ export class App {
     mkdirSync(target, { recursive: true });
     for (const name of ['app.log', 'preferences.json', 'winws2.pid']) {
       try {
-        cpSync(path.join(this.userData, name), path.join(target, name));
+        copyFileSync(path.join(this.userData, name), path.join(target, name));
       } catch {
         /* not there */
       }

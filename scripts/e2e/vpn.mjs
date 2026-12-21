@@ -5,7 +5,7 @@
 // internet) to a small HTTP server on 127.0.0.1. So a program can fetch that page only through the tunnel; a program
 // outside Sandbox gets no answer, and a request that returns the page proves which path it took.
 import { randomBytes, randomUUID } from 'node:crypto';
-import { copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -15,6 +15,7 @@ import {
   ARTIFACTS,
   assert,
   appFirewallRules,
+  copyDir,
   curl,
   dumpFirewall,
   exec,
@@ -60,9 +61,7 @@ let serverLog;
 function startServer(singBoxDir) {
   const dir = path.join(WORK, 'server');
   mkdirSync(dir, { recursive: true });
-  log(`copying ${singBoxDir} -> ${dir}`);
-  cpSync(singBoxDir, dir, { recursive: true });
-  log('copied');
+  copyDir(singBoxDir, dir);
   serverLog = path.join(ARTIFACTS, 'vless-server-singbox.log');
   const config = {
     log: { level: 'debug', timestamp: true, output: serverLog },
