@@ -800,7 +800,17 @@ export class ZapretOrchestrator {
         await this.persistDisabled();
       }
       this.shuttingDown = false;
-      this.publish({ ...this.state, phase: 'off', enabled: false, progress: null, detail: 'Защита выключена.' });
+      // A process that survived the kill must not be reported as stopped.
+      const stuck = this.deps.engine.isRunning();
+      this.publish({
+        ...this.state,
+        phase: stuck ? 'error' : 'off',
+        enabled: false,
+        progress: null,
+        detail: stuck
+          ? 'Не удалось остановить процесс движка. Завершите winws2.exe в диспетчере задач.'
+          : 'Защита выключена.',
+      });
     }
     return this.getState();
   }

@@ -13,8 +13,10 @@ class FakeEngine implements EngineController {
     this.starts++;
     this.running = true;
   }
+  stopFails = false;
   async stop() {
     this.stops++;
+    if (this.stopFails) throw new Error('Не удалось остановить процесс движка.');
     this.running = false;
   }
   async dispose() {
@@ -186,5 +188,17 @@ describe('journal', () => {
     expect(lines.some((line) => line.includes('on → error. Движок неожиданно завершился'))).toBe(true);
     expect(new Set(lines).size).toBe(lines.length);
     expect(lines.every((line) => !/(\w+) → \1\b/.test(line))).toBe(true);
+  });
+});
+
+describe('a switch-off that cannot stop the engine', () => {
+  it('does not claim the protection is off while winws2 still runs', async () => {
+    const h = harness();
+    await h.orchestrator.initialize();
+    h.engine.stopFails = true;
+    await h.orchestrator.setEnabled(false).catch(() => undefined);
+    expect(h.engine.isRunning()).toBe(true);
+    expect(h.orchestrator.getState()).toMatchObject({ phase: 'error', enabled: false });
+    expect(h.orchestrator.getState().detail).toContain('winws2.exe');
   });
 });
