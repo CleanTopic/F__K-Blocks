@@ -39,7 +39,9 @@ next to the binaries (`resources/zapret2/`, `resources/macos/`, `resources/vpn/*
 ## sing-box 1.14.10 (SagerNet) — GPL-3.0-or-later (experimental VPN, downloaded separately)
 
 - Started as a separate process, unmodified; the binary is the official release asset
-  `sing-box-1.14.10-windows-amd64.zip` (SHA-256 d7511909646e200c4e37ca518755d9c111d890eb41db7314e88c92c5f8005a77).
+  `sing-box-1.14.10-windows-amd64.zip` (SHA-256 d7511909646e200c4e37ca518755d9c111d890eb41db7314e88c92c5f8005a77);
+  on macOS `sing-box-1.14.10-darwin-arm64.tar.gz` (SHA-256 6a50c4b429911288d4a204d26d17030f113bd2158d0aa4493960baba52740675)
+  or `sing-box-1.14.10-darwin-amd64.tar.gz` (SHA-256 f76d7c2a27e2034f142d94b59f3fdd986822dc5ed7b970925e2098704731a993).
 - Licence: GPL-3.0-or-later with the additional clause that derivative works may not use the application's name
   or imply association with it without prior consent. https://github.com/SagerNet/sing-box/blob/v1.14.10/LICENSE
 - Corresponding source of this exact version: https://github.com/SagerNet/sing-box/archive/refs/tags/v1.14.10.tar.gz

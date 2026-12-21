@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SettingsUpdateResult } from '../../../shared/contracts';
 import { defaultSettings } from '../../../shared/settings';
-import { serviceVerdict } from '../../../shared/availability';
 import { useSettings } from '../hooks/useSettings';
 import type { SettingsInput } from '../hooks/useSettings';
 import { useUpdates } from '../hooks/useUpdates';
@@ -64,7 +63,6 @@ export function App() {
       : canSelectApps && !!settings?.zapretApps?.length;
   const browserProxy = state.browserProxy;
   const browserProxyBusy = browserProxy?.phase === 'starting' || browserProxy?.phase === 'stopping';
-  const needsYoutubeCheck = state.phase === 'on' && serviceVerdict(state.results, 'youtube') !== 'available';
   const checking = state.phase === 'checking' || state.phase === 'testing' || state.phase === 'generating';
   const canCancel = checking || state.phase === 'on' || state.enabled;
   const stopping = state.phase === 'stopping';
@@ -189,7 +187,7 @@ export function App() {
       />
       {(starting || installing) && <UpdateSplash installing={installing} />}
       <div className="workspace" hidden={starting || installing}>
-        <Sidebar view={view} onNavigate={navigate} />
+        <Sidebar view={view} onNavigate={navigate} hidden={macPort ? ['sandbox'] : []} />
         <main className="main" ref={main} tabIndex={-1}>
           <div className="content">
             <PageHeading view={view} />
@@ -235,7 +233,7 @@ export function App() {
                     <section className="mac-proxy" aria-label={strings.mac.ariaLabel}>
                       <div>
                         <strong>{strings.mac.title}</strong>
-                        <p>{needsYoutubeCheck ? strings.mac.needsCheck : strings.mac.hint}</p>
+                        <p>{strings.mac.hint}</p>
                         <p>
                           {strings.mac.manualHint} <strong>SOCKS5 · 127.0.0.1:{macPort}</strong>
                         </p>
@@ -258,13 +256,7 @@ export function App() {
                         <button
                           type="button"
                           className="btn"
-                          disabled={
-                            state.phase !== 'on' ||
-                            browserProxyBusy ||
-                            pending ||
-                            restartBusy ||
-                            (needsYoutubeCheck && browserProxy?.phase !== 'on')
-                          }
+                          disabled={state.phase !== 'on' || browserProxyBusy || pending || restartBusy}
                           onClick={() => void toggleBrowserProxy()}
                         >
                           {browserProxyBusy
@@ -281,7 +273,7 @@ export function App() {
                           <button
                             type="button"
                             className="btn btn-small"
-                            disabled={state.phase !== 'on' || needsYoutubeCheck || pending || restartBusy}
+                            disabled={state.phase !== 'on' || pending || restartBusy}
                             onClick={() => void toggleBrowserProxy('manual')}
                           >
                             Адрес PAC для браузера

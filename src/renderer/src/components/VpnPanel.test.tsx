@@ -27,6 +27,32 @@ function render(sandbox: boolean, selected = false, active = false, patch: Parti
   return renderToStaticMarkup(<VpnPanel sandbox={sandbox} />);
 }
 
+describe('VpnPanel on macOS', () => {
+  const vless = { kind: 'vless' as const, endpoint: 'server.example:443', summary: 'TLS', name: 'Test' };
+
+  it('explains the password request and what is missing, and shows no Cisco or per-program sections', () => {
+    const html = render(false, false, false, { macos: true, profiles: [{ ...vless, id: 'a' }] });
+    expect(html).toContain('спросит пароль администратора');
+    expect(html).toContain('Sandbox по программам, kill switch, Cisco и AmneziaWG на macOS недоступны');
+    expect(html).not.toContain(t.ciscoTitle);
+  });
+
+  it('refuses AmneziaWG profiles with a clear reason', () => {
+    const html = render(false, false, false, {
+      macos: true,
+      settings: { ...defaultVpnSettings(), experimental: true, activeProfileId: 'b' },
+      profiles: [{ ...vless, id: 'b', kind: 'awg' as const }],
+    });
+    expect(html).toContain(t.macAwg);
+  });
+
+  it('shows an honest note instead of the Sandbox screen', () => {
+    const html = render(true, false, false, { macos: true });
+    expect(html).toContain(t.macSandbox);
+    expect(html).not.toContain(t.blockedTitle);
+  });
+});
+
 describe('VpnPanel', () => {
   it('distinguishes tunnel policy from process selection', () => {
     expect(ciscoMode('Split Include')).toContain('только сети');

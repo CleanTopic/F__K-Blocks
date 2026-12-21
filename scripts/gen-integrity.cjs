@@ -15,7 +15,10 @@ const vpnDir = path.join(root, 'resources', 'vpn');
 // pinned in scripts/fetch-engines.ps1. Absent on a machine without engines -> VPN_HASHES stays empty.
 const pinsFile = path.join(root, 'resources', 'vpn-pins.json');
 const outFile = path.join(root, 'src', 'main', 'integrity.generated.ts');
-const VPN_FILES = { 'sing-box': ['sing-box.exe', 'libcronet.dll'], amneziawg: ['amneziawg.exe'] };
+const VPN_FILES =
+  process.platform === 'darwin'
+    ? { 'sing-box': ['sing-box'] }
+    : { 'sing-box': ['sing-box.exe', 'libcronet.dll'], amneziawg: ['amneziawg.exe'] };
 
 const sha256 = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const sorted = (object) => Object.fromEntries(Object.entries(object).sort(([a], [b]) => (a < b ? -1 : 1)));

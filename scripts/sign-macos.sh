@@ -42,6 +42,9 @@ case "$MODE" in
     done < <(find "$APP/Contents" -type f -print0) | by_depth | while IFS= read -r file; do
       # Executables of bundles (the app, helper apps) are signed with their bundle in step 2.
       case "$file" in *.app/Contents/MacOS/*) continue ;; esac
+      # The VPN engine is signed by package-macos.sh before its SHA-256 is embedded in the app; signing it again would
+      # change the file and the app would refuse to start it.
+      case "$file" in */Contents/Resources/vpn/sing-box/sing-box) continue ;; esac
       echo "sign: ${file#"$APP"/}"
       sign_one "$file"
     done

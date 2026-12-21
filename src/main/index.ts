@@ -35,7 +35,6 @@ import type {
   ZapretState,
 } from '../shared/contracts';
 import { buildServicePlan, type ServicePlan } from '../shared/service-plan';
-import { serviceVerdict } from '../shared/availability';
 import { validateSettings } from '../shared/settings';
 import { isReleaseUrl } from '../shared/updates';
 import { inspectMac, macStrategies } from '../engine/macos';
@@ -52,7 +51,8 @@ import { PreferencesStore } from './preferences-store';
 import { fetchGitHub, prepareUpdate } from './windows-update';
 import { UpdateChecker } from './updates';
 import { isProcessElevated } from './elevation';
-import { createAwgBackend, createSingBoxBackend, runCommand } from './vpn-backends';
+import { createAwgBackend, createSingBoxBackend, runCommand, SINGBOX_EXECUTABLE } from './vpn-backends';
+import { createMacTunEngine } from './vpn-mac-engine';
 import { installedAppCatalog, scanInstalledApps } from './installed-apps';
 import { VpnFirewall } from './vpn-firewall';
 import { powerShellArgs, VpnKillSwitch, type ScriptRunner } from './vpn-killswitch';
@@ -166,6 +166,7 @@ async function loadPlan(): Promise<ServicePlan> {
   if (process.platform === 'darwin') {
     plan.tlsDomains = [...new Set([...plan.tlsDomains, ...YOUTUBE_DOMAINS])];
     activeExclusions = plan.excludeDomains;
+    activePacDomains = plan.tlsDomains;
   }
   activeHostlists = await writeHostlists(hostlistsDirectory(), plan);
   return plan;
@@ -253,6 +254,8 @@ function createUpdateChecker(): UpdateChecker {
 let appLog: AppLog | null = null;
 let browsers: BrowserProxy | undefined;
 let activeExclusions: readonly string[] = [];
+/** Domains the macOS PAC sends to tpws: every bypassed service, not only YouTube. */
+let activePacDomains: readonly string[] = [];
 let mainWindow: BrowserWindow | null = null;
 let orchestrator: ZapretOrchestrator | null = null;
 let domainMemory: DomainMemory | undefined;
@@ -355,11 +358,12 @@ function createEngineProcessLazy(domainSearch?: DomainSearch): EngineProcess {
 
 function createVpnManager(): VpnManager {
   const windows = process.platform === 'win32';
+  const mac = process.platform === 'darwin';
   const runDirectory = path.join(vpnDirectory(), 'run');
   const system32 = path.join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32');
   const elevated = () => isProcessElevated();
-  const engineFor = (name: string) =>
-    createVpnEngineProcess(vpnEngineRoot(name), {
+  const engineFor = (name: string) => {
+    const unprivileged = createVpnEngineProcess(vpnEngineRoot(name), {
       pidFile: path.join(runDirectory, `${name}.pid`),
       ensureElevated: elevated,
       verify: (directory, executable) => {
@@ -368,6 +372,16 @@ function createVpnManager(): VpnManager {
         return verifyPinnedFiles(directory, pins, [executable]);
       },
     });
+    // macOS: a TUN device needs root. The engine is started through the system password dialog by a supervisor that
+    // stops it again on disconnect or when the app disappears; only `sing-box check` runs unprivileged.
+    if (!mac || name !== 'sing-box') return unprivileged;
+    return createMacTunEngine({
+      engineRoot: vpnEngineRoot(name),
+      runDirectory,
+      sha256: () => VPN_HASHES[name]?.[SINGBOX_EXECUTABLE],
+      checker: unprivileged,
+    });
+  };
   const journalFile = path.join(vpnDirectory(), 'firewall-journal.json');
   const firewall = new VpnFirewall(
     (args) =>
@@ -402,8 +416,9 @@ function createVpnManager(): VpnManager {
   return new VpnManager({
     timing: e2eVpnTiming(),
     ciscoStatus,
-    ciscoGuard: new VpnKillSwitch(runFirewall, 'FKB-Cisco-Only'),
-    supported: windows,
+    ciscoGuard: windows ? new VpnKillSwitch(runFirewall, 'FKB-Cisco-Only') : undefined,
+    supported: windows || mac,
+    macos: mac,
     cisco: windows
       ? {
           installed: async () => !!(await findCiscoClient()),
@@ -424,7 +439,7 @@ function createVpnManager(): VpnManager {
           },
         }
       : undefined,
-    killSwitch: new VpnKillSwitch(runFirewall),
+    killSwitch: windows ? new VpnKillSwitch(runFirewall) : undefined,
     log: (message) => appLog?.write(`[vpn] ${message}`),
     installedPaths: async () => (await catalog.list()).map((item) => item.path),
     readSettings: async () => {
@@ -456,7 +471,7 @@ function createVpnManager(): VpnManager {
         engine: engineFor('amneziawg'),
       }),
     },
-    firewall,
+    firewall: windows ? firewall : undefined,
     pickProgram: async () => {
       if (!mainWindow) return null;
       const result = await dialog.showOpenDialog(mainWindow, {
@@ -624,9 +639,7 @@ function registerIpc(): void {
       const state = orchestrator?.getState();
       if (shutdown || stoppingBrowsers || state?.phase !== 'on' || !engine?.isRunning())
         throw new Error('Сначала включите локальный прокси.');
-      if (serviceVerdict(state.results, 'youtube') !== 'available')
-        throw new Error('Включите проверку YouTube и повторите подбор.');
-      void browsers.connect(activeExclusions, mode === 'manual');
+      void browsers.connect(activeExclusions, mode === 'manual', activePacDomains);
     } else await browsers.stop();
     return withBrowserState(orchestrator!.getState());
   });

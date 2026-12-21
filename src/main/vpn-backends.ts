@@ -12,7 +12,7 @@ import type { StoredProfile } from './vpn-store';
 import { probeTunnel, type ProbeProxy } from './vpn-probe';
 import type { VpnEngineProcess } from './vpn-process';
 
-export const SINGBOX_EXECUTABLE = 'sing-box.exe';
+export const SINGBOX_EXECUTABLE = process.platform === 'win32' ? 'sing-box.exe' : 'sing-box';
 export const AWG_EXECUTABLE = 'amneziawg.exe';
 /** Name of the AmneziaWG tunnel: the service becomes `AmneziaWGTunnel$fkb-vpn`. */
 export const AWG_TUNNEL_NAME = 'fkb-vpn';

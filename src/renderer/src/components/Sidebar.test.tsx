@@ -25,3 +25,13 @@ it('shows zapret, VPN and sandbox first and marks the active page', () => {
   ]);
   expect(html).toMatch(/aria-current="page"[^]*?<span>sandbox<\/span>/);
 });
+
+it('hides the screens that do not exist on this system', () => {
+  const html = renderToStaticMarkup(<Sidebar view="vpn" onNavigate={() => {}} hidden={['sandbox']} />);
+  expect([...html.matchAll(/<span>(.*?)<\/span>/g)].map((match) => match[1])).toEqual([
+    'zapret',
+    'VPN',
+    'Настройки',
+    'Сервисы и исключения',
+  ]);
+});

@@ -39,6 +39,8 @@ export interface VpnRules {
   selectedApps: readonly string[];
   /** Strict DNS is on: the engine must not need a DNS query to reach the server (see `resolveServer`). */
   strictDns?: boolean;
+  /** macOS: the whole machine goes through the tunnel; no per-program rules, no kill switch. */
+  macos?: boolean;
 }
 
 /** One way to run a profile (sing-box for VLESS, the AmneziaWG tunnel service for AWG). */
@@ -105,8 +107,10 @@ export interface VpnProfiles {
 }
 
 export interface VpnManagerDeps {
-  /** False outside Windows. */
+  /** False outside Windows and macOS. */
   supported: boolean;
+  /** macOS: TUN through the elevated engine only (no AmneziaWG, Sandbox, kill switch or Cisco). */
+  macos?: boolean;
   cisco?: { installed(): Promise<boolean>; open(): Promise<boolean> };
   readSettings(): Promise<VpnSettings>;
   writeSettings(settings: VpnSettings): Promise<void>;
@@ -163,16 +167,18 @@ const tunnelAddresses = (profile: StoredProfile): readonly string[] =>
   profile.kind === 'vless' ? TUN_ADDRESS : profile.awg.addresses;
 
 /** AmneziaWG has no per-program routing; the program lists only matter to the kill switch there. */
-const rulesFor = (profile: StoredProfile, settings: VpnSettings): VpnRules =>
-  profile.kind === 'vless'
-    ? {
-        bypassApps: sandboxPrograms([...settings.bypassApps, ...(settings.zapretApps ?? [])]),
-        blockedApps: settings.blockedApps,
-        routingMode: settings.routingMode,
-        selectedApps: sandboxPrograms(settings.selectedApps),
-        strictDns: strictDnsOf(settings),
-      }
-    : { bypassApps: [], blockedApps: [], routingMode: 'all', selectedApps: [] };
+const rulesFor = (profile: StoredProfile, settings: VpnSettings, macos = false): VpnRules =>
+  macos
+    ? { bypassApps: [], blockedApps: [], routingMode: 'all', selectedApps: [], macos: true }
+    : profile.kind === 'vless'
+      ? {
+          bypassApps: sandboxPrograms([...settings.bypassApps, ...(settings.zapretApps ?? [])]),
+          blockedApps: settings.blockedApps,
+          routingMode: settings.routingMode,
+          selectedApps: sandboxPrograms(settings.selectedApps),
+          strictDns: strictDnsOf(settings),
+        }
+      : { bypassApps: [], blockedApps: [], routingMode: 'all', selectedApps: [] };
 
 /**
  * State machine of the experimental VPN. Commands are serialised and every failure is mapped to a short Russian
@@ -327,7 +333,27 @@ export class VpnManager {
   private probing = false;
   private readonly timing: VpnTiming;
 
-  constructor(private readonly deps: VpnManagerDeps) {
+  private readonly deps: VpnManagerDeps;
+
+  constructor(deps: VpnManagerDeps) {
+    // macOS has no Sandbox, kill switch or Cisco support: whatever a copied settings file says, the whole machine goes
+    // through the tunnel and no program list or firewall rule is ever applied.
+    this.deps = deps.macos
+      ? {
+          ...deps,
+          readSettings: async () => ({
+            ...(await deps.readSettings()),
+            routingMode: 'all',
+            bypassApps: [],
+            blockedApps: [],
+            selectedApps: [],
+            ciscoApps: [],
+            blockWithFirewall: false,
+            killSwitch: false,
+            zapretApps: [],
+          }),
+        }
+      : deps;
     this.timing = deps.timing ?? DEFAULT_VPN_TIMING;
   }
 
@@ -431,6 +457,7 @@ export class VpnManager {
       phase: this.phase,
       detail: this.detail,
       supported: this.deps.supported,
+      ...(this.deps.macos ? { macos: true } : {}),
       ciscoInstalled: this.deps.supported && !!(await this.deps.cisco?.installed()),
       engineInstalled: this.deps.supported ? await (this.deps.backends[kind] ?? backend).isInstalled() : false,
       killSwitchActive: this.killSwitchHeld,
@@ -735,6 +762,8 @@ export class VpnManager {
     if (settings.routingMode === 'selected' && !settings.selectedApps.length)
       return fail('Добавьте программы, которые должны работать через VPN.');
     const backend = this.deps.backends[profile.kind];
+    if (this.deps.macos && profile.kind === 'awg')
+      return fail('AmneziaWG на macOS не поддерживается. Выберите профиль VLESS.');
     if (profile.kind === 'awg' && settings.ciscoApps?.length)
       return this.refuse('AmneziaWG не работает вместе с назначениями Cisco: сначала снимите их в Sandbox.');
     if (!(await backend.isInstalled())) return fail('Движок VPN не установлен.');
@@ -796,7 +825,7 @@ export class VpnManager {
     settings: VpnSettings,
     signal: AbortSignal,
   ): Promise<void> {
-    const rules = rulesFor(profile, settings);
+    const rules = rulesFor(profile, settings, this.deps.macos === true);
     this.boundAdapter = undefined;
     if (profile.kind === 'vless' && settings.ciscoApps?.length) {
       const status = await this.deps.ciscoStatus?.();
@@ -877,6 +906,7 @@ export class VpnManager {
     this.stopTimers();
     this.offExit?.();
     this.offExit = null;
+    if (this.deps.macos) return void this.giveUpMac(reason);
     void this.emit('reconnecting', reason);
     if (this.killSwitchHeld && this.session) {
       const programs = protectedPrograms(this.session.settings);
@@ -884,6 +914,27 @@ export class VpnManager {
       void this.deps.killSwitch?.requestClose(programs).catch(() => undefined);
     }
     this.scheduleRetry();
+  }
+
+  /**
+   * macOS starts the engine through the system password dialog, so it is never restarted behind the user's back:
+   * the engine is stopped and the user decides when to connect again.
+   */
+  private async giveUpMac(reason: string): Promise<void> {
+    this.wantConnected = false;
+    const kind = this.activeKind;
+    if (kind) {
+      this.lastLogLines = this.deps.backends[kind].getLog().slice(-50);
+      await this.deps.backends[kind].stop().catch(() => undefined);
+    }
+    this.session = null;
+    this.activeKind = null;
+    this.abort = null;
+    this.note(reason);
+    await this.emit(
+      'error',
+      'VPN остановился или перестал отвечать. Подключите его заново: macOS снова спросит пароль администратора.',
+    );
   }
 
   private scheduleRetry(): void {
@@ -940,7 +991,7 @@ export class VpnManager {
         this.attempts = 0;
         this.retryTimer = setTimeout(() => void this.retry(), 0);
         this.retryTimer.unref();
-      } else if ((this.phase === 'blocked' || this.phase === 'error') && this.wantConnected) {
+      } else if ((this.phase === 'blocked' || this.phase === 'error') && this.wantConnected && !this.deps.macos) {
         this.note('Подключение не удалось раньше, пробуем снова.');
         await this.startConnection();
       }

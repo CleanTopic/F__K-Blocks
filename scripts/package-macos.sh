@@ -15,6 +15,19 @@ CPU="${ARCH/x64/x86_64}"
 lipo "$ELECTRON/Contents/MacOS/Electron" -verify_arch "$CPU"
 lipo "$ENGINE/tpws" -verify_arch "$CPU"
 
+# VPN engine (sing-box, official release, pinned archive SHA-256). It is signed before its hash is embedded in the build:
+# the app refuses to start a TUN engine whose file differs from that hash, and nothing may re-sign it afterwards
+# (scripts/sign-macos.sh skips it).
+VPN="resources/vpn/sing-box"
+FKB_MAC_ARCH="$ARCH" node scripts/fetch-engines.cjs --force
+[[ -x "$VPN/sing-box" ]] || { echo 'Missing executable resources/vpn/sing-box/sing-box' >&2; exit 1; }
+lipo "$VPN/sing-box" -verify_arch "$CPU"
+if [[ -n "${MACOS_SIGN_IDENTITY:-}" ]]; then
+  vpn_args=(--force --sign "$MACOS_SIGN_IDENTITY" --options runtime "${MACOS_SIGN_TIMESTAMP:---timestamp}")
+  [[ -z "${MACOS_KEYCHAIN:-}" ]] || vpn_args+=(--keychain "$MACOS_KEYCHAIN")
+  codesign "${vpn_args[@]}" "$VPN/sing-box"
+fi
+node scripts/gen-integrity.cjs --pin-vpn
 npm run build
 node scripts/build-mac-helper.cjs
 node scripts/build-mac-icon.cjs
@@ -24,7 +37,7 @@ STAGE="$(mktemp -d "$PWD/release/.mac-build.XXXXXX")"
 APP="$STAGE/$NAME.app"
 ditto "$ELECTRON" "$APP"
 RES="$APP/Contents/Resources"
-mkdir -p "$RES/app" "$RES/macos"
+mkdir -p "$RES/app" "$RES/macos" "$RES/vpn/sing-box"
 mkdir -p "$RES/app/out"
 cp -R out/main out/preload out/renderer "$RES/app/out/"
 cp out/macos/browser-proxy "$RES/macos/browser-proxy"
@@ -34,6 +47,7 @@ cp out/macos/icon.icns "$RES/icon.icns"
 rm "$RES/electron.icns"
 cp LICENSE THIRD_PARTY_NOTICES.md "$RES/"
 cp "$ENGINE/tpws" "$ENGINE/LICENSE.txt" "$ENGINE/provenance.json" "$RES/macos/"
+cp "$VPN/sing-box" "$VPN/LICENSE.txt" "$VPN/provenance.json" "$RES/vpn/sing-box/"
 cat > "$RES/app/package.json" <<JSON
 {"name":"f-k-blocks","productName":"F__K Blocks","version":"$VERSION","type":"module","main":"out/main/index.js"}
 JSON

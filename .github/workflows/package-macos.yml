@@ -46,6 +46,7 @@ jobs:
           src/diagnostics/mac-probes.test.ts src/main/mac-session.test.ts
           src/main/orchestrator.test.ts src/main/orphan-process.test.ts
           src/main/browser-proxy.test.ts src/main/youtube-pac.test.ts
+          src/main/vpn-mac-engine.test.ts src/main/vpn-manager.test.ts src/vpn/singbox-config.test.ts
       # Secrets are only read into the environment of this one step; none of them is printed.
       - name: Prepare Apple signing
         id: apple

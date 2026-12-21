@@ -16,6 +16,26 @@ const reality: VlessProfile = link(
 type Rule = Record<string, unknown>;
 const route = (config: Record<string, unknown>) => (config.route as { rules: Rule[] }).rules;
 
+describe('buildSingBoxConfig on macOS', () => {
+  const mac = { bypassApps: ['C:\\x.exe'], blockedApps: ['C:\\y.exe'], routingMode: 'selected', macos: true } as const;
+
+  it('lets the system name the tunnel device and does not use strict routing', () => {
+    const tun = (buildSingBoxConfig(reality, mac).inbounds as Rule[])[0];
+    expect(tun).toMatchObject({ type: 'tun', auto_route: true, strict_route: false });
+    expect(tun).not.toHaveProperty('interface_name');
+    expect(buildSingBoxConfig(reality, { bypassApps: [], blockedApps: [] }).inbounds).toMatchObject([
+      { interface_name: TUN_INTERFACE_NAME },
+    ]);
+  });
+
+  it('sends everything to the VLESS server: no per-program rules even if some were passed', () => {
+    const config = buildSingBoxConfig(reality, mac);
+    expect(config.route).toMatchObject({ final: 'proxy', find_process: false });
+    expect(JSON.stringify(config)).not.toContain('process_path');
+    expect(route(config).map((rule) => rule.action)).toEqual(['hijack-dns', 'sniff', 'hijack-dns', 'route']);
+  });
+});
+
 describe('buildSingBoxConfig', () => {
   it('binds Cisco apps before private destinations and bypass, while preserving the block list', () => {
     const app = 'C:\\Work (IT)\\Chat.exe';

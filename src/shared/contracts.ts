@@ -246,8 +246,10 @@ export interface VpnState {
   ciscoInstalled?: boolean;
   phase: VpnPhase;
   detail: string;
-  /** False outside Windows: the prototype only runs there. */
+  /** False outside Windows and macOS. */
   supported: boolean;
+  /** macOS: only VLESS through a TUN started with administrator rights; no Sandbox, kill switch, Cisco or AmneziaWG. */
+  macos?: boolean;
   /** Whether the engine binary of the active profile is installed (see scripts/fetch-engines). */
   engineInstalled: boolean;
   /** Kill-switch firewall rules are installed right now (they outlive the app until explicitly unblocked). */

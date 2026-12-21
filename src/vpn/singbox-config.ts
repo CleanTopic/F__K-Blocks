@@ -25,6 +25,11 @@ export interface SingBoxRules {
   selectedApps?: readonly string[];
   ciscoApps?: readonly string[];
   ciscoAdapter?: string;
+  /**
+   * macOS: the tunnel device is named by the system (utunN), strict routing and per-program rules do not exist there,
+   * so the whole machine goes through the tunnel and nothing else is configured.
+   */
+  macos?: boolean;
 }
 
 /** A password-protected local HTTP proxy the watchdog uses to test the tunnel; it always routes to the VLESS outbound. */
@@ -77,12 +82,13 @@ function transportSettings(profile: VlessProfile): Json | undefined {
 }
 
 export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, probe?: SingBoxProbe): Json {
-  const selectedMode = rules.routingMode === 'selected';
-  const blocked = pathVariants(rules.blockedApps);
+  const macos = rules.macos === true;
+  const selectedMode = !macos && rules.routingMode === 'selected';
+  const blocked = macos ? [] : pathVariants(rules.blockedApps);
   // Only the list of the current mode takes part: `bypass` is meaningless when everything else is direct anyway.
-  const bypass = selectedMode ? [] : pathVariants(rules.bypassApps);
+  const bypass = selectedMode || macos ? [] : pathVariants(rules.bypassApps);
   const selected = selectedMode ? processPatterns(rules.selectedApps) : [];
-  const cisco = processPatterns(rules.ciscoApps);
+  const cisco = macos ? [] : processPatterns(rules.ciscoApps);
   const adapter = cisco.length ? rules.ciscoAdapter?.trim() : undefined;
   const hasProcessRules = blocked.length > 0 || bypass.length > 0 || selected.length > 0 || cisco.length > 0;
 
@@ -140,7 +146,7 @@ export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, p
       {
         type: 'tun',
         tag: 'tun-in',
-        interface_name: TUN_INTERFACE_NAME,
+        ...(macos ? {} : { interface_name: TUN_INTERFACE_NAME }),
         address: [...TUN_ADDRESS],
         mtu: 1400,
         auto_route: true,

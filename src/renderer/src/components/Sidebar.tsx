@@ -9,6 +9,8 @@ export type View = 'status' | 'services' | 'vpn' | 'sandbox' | 'settings';
 interface SidebarProps {
   view: View;
   onNavigate: (view: View) => void;
+  /** Screens that do not exist on this system (Sandbox on macOS). */
+  hidden?: readonly View[];
 }
 
 const ITEMS: readonly { view: View; label: string; Icon: LucideIcon }[] = [
@@ -19,13 +21,13 @@ const ITEMS: readonly { view: View; label: string; Icon: LucideIcon }[] = [
   { view: 'services', label: strings.sidebar.navServices, Icon: ListChecks },
 ];
 
-export function Sidebar({ view, onNavigate }: SidebarProps) {
+export function Sidebar({ view, onNavigate, hidden = [] }: SidebarProps) {
   const t = strings.sidebar;
   return (
     <aside className="sidebar">
       <nav aria-label={t.navLabel}>
         <ul className="nav-list">
-          {ITEMS.map(({ view: id, label, Icon }) => (
+          {ITEMS.filter(({ view: id }) => !hidden.includes(id)).map(({ view: id, label, Icon }) => (
             <li key={id}>
               <button
                 type="button"

@@ -62,9 +62,8 @@ export const strings = {
   mac: {
     webAvailable: 'Сайт отвечает',
     ariaLabel: 'Прокси для браузеров macOS',
-    title: 'YouTube в браузерах',
-    hint: 'Временное правило macOS только для YouTube. После нового подбора подключите браузеры заново.',
-    needsCheck: 'Включите проверку YouTube в «Сервисах» и повторите подбор.',
+    title: 'Сервисы в браузерах',
+    hint: 'Временное правило macOS: YouTube, Discord и другие выбранные сервисы идут через локальный прокси. После нового подбора подключите браузеры заново.',
     manualHint: 'Вручную для других клиентов —',
     connect: 'Подключить браузеры',
     disconnect: 'Отключить браузеры',
@@ -239,10 +238,15 @@ export const strings = {
     retry: 'Повторить',
     title: 'VPN',
     badge: 'экспериментально',
-    hint: 'Подключение по VLESS (sing-box) или AmneziaWG в Windows. Настройте доступ программ к сети и Kill switch на вкладке «sandbox».',
+    hint: 'Подключение по VLESS (sing-box) или AmneziaWG в Windows, по VLESS в macOS. В Windows настройте доступ программ к сети и Kill switch на вкладке «sandbox».',
     experimentalLabel: 'Экспериментальный режим',
     experimentalAria: 'Включить экспериментальный режим VPN',
-    unsupported: 'VPN доступен только в Windows. На этом компьютере его включить нельзя.',
+    unsupported: 'VPN доступен только в Windows и macOS. На этом компьютере его включить нельзя.',
+    macNotice:
+      'На macOS VPN поднимает туннель для всего компьютера (VLESS, sing-box). При подключении macOS один раз спросит пароль администратора: без него сетевой туннель создать нельзя. Отключение пароля не требует; если приложение закроется аварийно, туннель останавливается сам. Sandbox по программам, kill switch, Cisco и AmneziaWG на macOS недоступны.',
+    macSandbox:
+      'Sandbox по программам и kill switch на macOS недоступны: VPN на этом компьютере работает для всех программ сразу.',
+    macAwg: 'AmneziaWG на macOS не поддерживается: выберите профиль VLESS.',
     engineMissing:
       'Движок VPN не установлен. Скачайте его командой npm run fetch-engines (в готовой сборке он лежит рядом с приложением).',
     needsProfile: 'Сначала добавьте профиль.',

@@ -89,6 +89,7 @@ function harness(
   overrides: {
     settings?: Partial<VpnSettings>;
     supported?: boolean;
+    macos?: boolean;
     installed?: boolean;
     picks?: Array<string | null>;
     /** Kill-switch rules left behind by an earlier run of the app. */
@@ -152,6 +153,7 @@ function harness(
     }),
     cisco,
     supported: overrides.supported ?? true,
+    macos: overrides.macos,
     readSettings: async () => structuredClone(settings),
     writeSettings: async (next) => {
       settings = structuredClone(next);
@@ -183,6 +185,65 @@ function harness(
     settings: () => settings,
   };
 }
+
+describe('VpnManager on macOS', () => {
+  const settings = {
+    routingMode: 'selected' as const,
+    selectedApps: ['/Applications/App.app'],
+    killSwitch: true,
+    bypassApps: ['/bin/ls'],
+  };
+
+  it('reports macOS in the state and sends the engine whole-machine rules without per-program lists', async () => {
+    const h = harness({ macos: true, settings });
+    const result = await h.manager.connect();
+    expect(result.ok && result.state).toMatchObject({ phase: 'on', macos: true, supported: true });
+    expect(h.vless.calls[0].rules).toEqual({
+      bypassApps: [],
+      blockedApps: [],
+      routingMode: 'all',
+      selectedApps: [],
+      macos: true,
+    });
+    // Never Windows firewall or kill-switch machinery, whatever the saved settings say.
+    expect(h.killSwitch.apply).not.toHaveBeenCalled();
+    expect(h.firewall.apply).not.toHaveBeenCalled();
+    await h.manager.close();
+  });
+
+  it('does not start AmneziaWG', async () => {
+    const h = harness({ macos: true, settings: { activeProfileId: 'vpn-awg00000001' } });
+    const result = await h.manager.connect();
+    expect(!result.ok && result.message).toContain('AmneziaWG на macOS');
+    expect(h.awg.calls).toHaveLength(0);
+    expect((await h.manager.getState()).phase).toBe('off');
+  });
+
+  it('stops the engine and waits for the user when the engine exits by itself, instead of asking for a password again', async () => {
+    const h = harness({ macos: true });
+    await h.manager.connect();
+    h.vless.crash();
+    await vi.waitFor(async () => expect((await h.manager.getState()).phase).toBe('error'));
+    expect((await h.manager.getState()).detail).toContain('Подключите его заново');
+    expect(h.vless.stopped).toBeGreaterThan(0);
+    expect(h.vless.calls).toHaveLength(1);
+    // A later network change must not start it again either.
+    await h.manager.recheck('смена сети');
+    expect(h.vless.calls).toHaveLength(1);
+    expect((await h.manager.getState()).phase).toBe('error');
+    await h.manager.close();
+  });
+
+  it('can be connected again by the user after such a stop', async () => {
+    const h = harness({ macos: true });
+    await h.manager.connect();
+    h.vless.crash();
+    await vi.waitFor(async () => expect((await h.manager.getState()).phase).toBe('error'));
+    const again = await h.manager.connect();
+    expect(again.ok && again.state.phase).toBe('on');
+    await h.manager.close();
+  });
+});
 
 describe('VpnManager', () => {
   it('does not start Windows cleanup commands on macOS', async () => {

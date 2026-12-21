@@ -61,9 +61,11 @@ export function VpnPanel({ sandbox = false, onRoutesSaved }: { sandbox?: boolean
         ? t.engineMissing
         : !active
           ? t.needsProfile
-          : null;
+          : state.macos && active.kind === 'awg'
+            ? t.macAwg
+            : null;
   const awg = active?.kind === 'awg';
-  const cisco = state.supported && (
+  const cisco = state.supported && !state.macos && (
     <CiscoPanel
       installed={!!state.ciscoInstalled}
       assignments={
@@ -78,6 +80,23 @@ export function VpnPanel({ sandbox = false, onRoutesSaved }: { sandbox?: boolean
     />
   );
   const routes = state.supported && !awg ? state.appRoutes : undefined;
+
+  if (sandbox && state.macos) {
+    return (
+      <div className="services-screen vpn-screen">
+        <section className="block" aria-labelledby="sandbox-title">
+          <div className="section-head">
+            <h2 id="sandbox-title" tabIndex={-1}>
+              {strings.sidebar.navSandbox}
+            </h2>
+          </div>
+          <div className="notice notice-warning" role="status">
+            <p>{t.macSandbox}</p>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   if (sandbox) {
     return (
@@ -246,6 +265,16 @@ export function VpnPanel({ sandbox = false, onRoutesSaved }: { sandbox?: boolean
         {!state.supported && (
           <div className="notice notice-warning" role="status">
             <p>{t.unsupported}</p>
+          </div>
+        )}
+        {state.macos && (
+          <div className="notice notice-warning" role="status">
+            <p>{t.macNotice}</p>
+          </div>
+        )}
+        {state.macos && awg && (
+          <div className="notice notice-warning" role="alert">
+            <p>{t.macAwg}</p>
           </div>
         )}
         {state.supported && !state.engineInstalled && (
