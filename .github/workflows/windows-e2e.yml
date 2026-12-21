@@ -52,9 +52,9 @@ jobs:
 
       # The finished package is cached on everything it is built from, so a change to the scenario scripts alone
       # does not rebuild it.
-      - name: Cache the package
+      - name: Restore the package
         id: package
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: release
           key: e2e-package-${{ runner.os }}-${{ hashFiles('src/**', 'resources/zapret2/provenance.json', 'package-lock.json', 'electron.vite.config.ts', 'scripts/*.ps1', 'scripts/*.cjs', 'build/**') }}
@@ -87,6 +87,14 @@ jobs:
         if: steps.package.outputs.cache-hit != 'true'
         run: npm run package:windows
         shell: pwsh
+
+      # Saved here and not by a post step: the run may fail later, and the package is still good.
+      - name: Save the package
+        if: steps.package.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: release
+          key: ${{ steps.package.outputs.cache-primary-key }}
 
       - name: Machine facts
         shell: pwsh
