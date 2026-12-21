@@ -55,6 +55,18 @@ describe('installed programs', () => {
     expect(catalog.accepts(app.path + ' --run')).toBe(false);
     await catalog.list();
     expect(catalog.accepts(app.path)).toBe(false);
-    await expect(catalog.list()).resolves.toEqual([]);
+    await expect(catalog.list()).rejects.toThrow('timeout');
+  });
+
+  it('keeps the previous results and reports the error when a scan fails', async () => {
+    const scan = vi.fn().mockResolvedValueOnce([app]).mockRejectedValueOnce(new Error('timeout'));
+    const onError = vi.fn();
+    const catalog = installedAppCatalog(scan, onError);
+    await catalog.list();
+    await expect(catalog.list()).rejects.toThrow('timeout');
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(catalog.accepts(app.path)).toBe(true);
+    expect(catalog.paths()).toEqual([app.path]);
+    expect(catalog.cached()).toEqual([app]);
   });
 });

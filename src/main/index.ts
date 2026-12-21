@@ -143,7 +143,9 @@ const vpnEngineRoot = (name: string): string => path.join(resourcesDirectory(), 
 
 /** Hostlists of the current run; written by loadPlan() right before the engine is started. */
 let activeHostlists: HostlistFiles | null = null;
-const catalog = installedAppCatalog(scanInstalledApps);
+const catalog = installedAppCatalog(scanInstalledApps, (error) =>
+  appLog?.write(`[программы] не удалось обновить список: ${error instanceof Error ? error.message : 'ошибка'}`),
+);
 const currentHostlists = (): HostlistFiles => {
   if (!activeHostlists) throw new Error('Списки доменов для движка не подготовлены.');
   return activeHostlists;
@@ -441,7 +443,7 @@ function createVpnManager(): VpnManager {
       : undefined,
     killSwitch: windows ? new VpnKillSwitch(runFirewall) : undefined,
     log: (message) => appLog?.write(`[vpn] ${message}`),
-    installedPaths: async () => (await catalog.list()).map((item) => item.path),
+    installedPaths: async () => (await catalog.list().catch(() => catalog.cached())).map((item) => item.path),
     readSettings: async () => {
       const { vpn, settings } = await store!.read();
       return { ...vpn, zapretApps: settings.zapretApps ?? [] };

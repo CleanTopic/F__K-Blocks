@@ -96,14 +96,14 @@ describe('buildSingBoxConfig', () => {
     });
     const rules = route(config);
     expect(rules[0]).toEqual({
-      process_path: ['C:\\Tools\\Spy.exe', 'c:\\tools\\spy.exe'],
+      process_path_regex: ['(?i)^C:\\\\Tools\\\\Spy\\.exe$'],
       action: 'reject',
     });
     expect(rules[1]).toEqual({ port: 53, action: 'hijack-dns' });
     expect(rules[2]).toEqual({ action: 'sniff', sniffer: ['dns'] });
     expect(rules[3]).toEqual({ protocol: 'dns', action: 'hijack-dns' });
     expect(rules[4]).toEqual({
-      process_path: ['C:\\Games\\Game.exe', 'c:\\games\\game.exe'],
+      process_path_regex: ['(?i)^C:\\\\Games\\\\Game\\.exe$'],
       action: 'route',
       outbound: 'direct',
     });
@@ -119,20 +119,32 @@ describe('buildSingBoxConfig', () => {
     const dns = config.dns as { rules: Rule[]; final: string };
     expect(dns.rules[0]).toMatchObject({
       action: 'reject',
-      process_path: expect.arrayContaining(['C:\\Tools\\Spy.exe']),
+      process_path_regex: ['(?i)^C:\\\\Tools\\\\Spy\\.exe$'],
     });
     expect(dns.rules).toContainEqual({ domain: ['vpn.example.com'], action: 'route', server: 'dns-direct' });
     expect(dns.rules).toContainEqual({
-      process_path: ['C:\\Games\\Game.exe', 'c:\\games\\game.exe'],
+      process_path_regex: ['(?i)^C:\\\\Games\\\\Game\\.exe$'],
       action: 'route',
       server: 'dns-direct',
     });
     expect(dns.final).toBe('dns-remote');
   });
 
+  it('matches blocked programs whatever the casing of their folders', () => {
+    const config = buildSingBoxConfig(reality, {
+      bypassApps: [],
+      blockedApps: ['C:\\Program Files\\Spy (x64)\\Spy.exe'],
+    });
+    const [blocked] = route(config)[0].process_path_regex as string[];
+    expect(blocked.startsWith('(?i)^')).toBe(true);
+    const matcher = new RegExp(blocked.slice(4), 'i');
+    expect(matcher.test('c:\\PROGRAM FILES\\spy (X64)\\SPY.EXE')).toBe(true);
+    expect(matcher.test('C:\\Program Files\\Spy (x64)\\Spy.exe.bak')).toBe(false);
+  });
+
   it('adds no process rules when both lists are empty', () => {
     const rules = route(buildSingBoxConfig(reality, { bypassApps: [], blockedApps: [] }));
-    expect(rules.some((rule) => 'process_path' in rule)).toBe(false);
+    expect(rules.some((rule) => 'process_path_regex' in rule)).toBe(false);
   });
 
   it('keeps hostile-looking path text as inert JSON data', () => {
@@ -140,7 +152,10 @@ describe('buildSingBoxConfig', () => {
     const text = serializeSingBoxConfig(buildSingBoxConfig(reality, { bypassApps: [], blockedApps: [evil] }));
     const parsed = JSON.parse(text) as { route: { rules: Rule[] } };
     expect(parsed.route.rules[0].action).toBe('reject');
-    expect(parsed.route.rules[0].process_path).toContain(evil);
+    const [pattern] = parsed.route.rules[0].process_path_regex as string[];
+    const matcher = new RegExp(pattern.slice(4), 'i');
+    expect(matcher.test(evil)).toBe(true);
+    expect(matcher.test(evil + '.exe')).toBe(false);
   });
 
   it('maps TLS + websocket and grpc transports', () => {
@@ -175,7 +190,7 @@ describe('buildSingBoxConfig', () => {
 
     it('sends only the selected programs to the proxy and everything else direct', () => {
       expect(route(config)).toEqual([
-        { process_path: ['C:\\Tools\\Spy.exe', 'c:\\tools\\spy.exe'], action: 'reject' },
+        { process_path_regex: ['(?i)^C:\\\\Tools\\\\Spy\\.exe$'], action: 'reject' },
         { port: 53, action: 'hijack-dns' },
         { action: 'sniff', sniffer: ['dns'] },
         { protocol: 'dns', action: 'hijack-dns' },

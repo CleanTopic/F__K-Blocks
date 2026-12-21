@@ -158,6 +158,22 @@ export function sandboxPrograms(paths: readonly string[], installed = existsSync
 const protectedPrograms = (settings: VpnSettings): readonly string[] =>
   settings.killSwitch && settings.routingMode === 'selected' ? sandboxPrograms(settings.selectedApps) : [];
 
+const PATH_FIELDS = ['selectedApps', 'bypassApps', 'blockedApps', 'ciscoApps', 'zapretApps'] as const;
+
+/** `settings` with every moved Store path replaced in all program lists (a program stays in the list it was in). */
+function applyMoves(settings: VpnSettings, moves: ReadonlyMap<string, string>): VpnSettings {
+  const next = { ...settings };
+  for (const field of PATH_FIELDS) {
+    const list = settings[field];
+    if (!list) continue;
+    next[field] = list.reduce(
+      (moved, file) => (moves.has(file) ? withApp(withoutApp(moved, file), moves.get(file)!) : moved),
+      [...list],
+    );
+  }
+  return next;
+}
+
 /** Strict DNS only makes sense together with the rules it belongs to; it is on unless the user switched it off. */
 const strictDnsOf = (settings: VpnSettings): boolean =>
   settings.strictDns !== false && protectedPrograms(settings).length > 0;
@@ -308,8 +324,13 @@ export class VpnManager {
         const filter = await this.isolation.apply(status, sandboxPrograms(groups.cisco));
         if (filter.enabled && !filter.active) return fail('Маршруты сохранены. ' + filter.message);
       }
-      if (status && !result.ok)
-        await this.guardCisco(current.ciscoApps ?? [], status, !!this.session && this.boundAdapter === status.adapter);
+      if (status && !result.ok) {
+        try {
+          await this.guardCisco(current.ciscoApps ?? [], status, !!this.session && this.boundAdapter === status.adapter);
+        } catch (error) {
+          return fail(error instanceof Error ? error.message : 'Ошибка брандмауэра Cisco.');
+        }
+      }
 
       return result;
     });
@@ -403,31 +424,51 @@ export class VpnManager {
    * nothing. Saved paths that no longer exist are replaced by the same file of the newer package version.
    */
   private async followStoreUpdates(settings: VpnSettings): Promise<VpnSettings> {
-    const exists = this.deps.fileExists ?? existsSync;
-    const fields = ['selectedApps', 'bypassApps', 'blockedApps', 'ciscoApps', 'zapretApps'] as const;
-    const stale = fields.flatMap((field) =>
-      (settings[field] ?? []).filter((file) => isStorePath(file) && !exists(file)),
-    );
-    if (!stale.length || !this.deps.installedPaths) return settings;
-    const known = await this.deps.installedPaths().catch(() => []);
-    const next = { ...settings };
-    let changed = false;
-    for (const field of fields) {
-      const list = settings[field];
-      if (!list) continue;
-      let moved = [...list];
-      for (const file of list) {
-        const target = stale.includes(file) ? movedStorePath(file, known) : null;
-        if (!target) continue;
-        moved = withApp(withoutApp(moved, file), target);
-        this.note(`Программа Microsoft Store обновилась, путь изменён: ${file} → ${target}`);
-        changed = true;
-      }
-      next[field] = moved;
-    }
-    if (!changed) return settings;
+    const moves = await this.storeMoves(settings);
+    if (!moves.size) return settings;
+    const next = applyMoves(settings, moves);
     await this.deps.writeSettings(next);
     return next;
+  }
+
+  /** Old path -> path of the same file in the newer package version, for every saved Store path that no longer exists. */
+  private async storeMoves(settings: VpnSettings): Promise<Map<string, string>> {
+    const exists = this.deps.fileExists ?? existsSync;
+    const stale = new Set(
+      PATH_FIELDS.flatMap((field) => (settings[field] ?? []).filter((file) => isStorePath(file) && !exists(file))),
+    );
+    const moves = new Map<string, string>();
+    if (!stale.size || !this.deps.installedPaths) return moves;
+    const known = await this.deps.installedPaths().catch(() => []);
+    for (const file of stale) {
+      const target = movedStorePath(file, known);
+      if (!target) continue;
+      moves.set(file, target);
+      this.note(`Программа Microsoft Store обновилась, путь изменён: ${file} → ${target}`);
+    }
+    return moves;
+  }
+
+  /**
+   * The same repair for a running connection (after sleep, a network change or before a retry): the new path goes into
+   * the saved settings, the kill switch rules and the session, so the next engine start uses it. Returns true when a
+   * path moved and a running engine therefore has to be restarted to pick it up.
+   */
+  private async followStoreInSession(): Promise<boolean> {
+    const session = this.session;
+    if (!session || this.deps.macos) return false;
+    const moves = await this.storeMoves(session.settings);
+    if (!moves.size || session !== this.session) return false;
+    const stored = await this.deps.readSettings();
+    await this.deps.writeSettings(applyMoves(stored, moves));
+    const before = protectedPrograms(session.settings);
+    session.settings = applyMoves(session.settings, moves);
+    const after = protectedPrograms(session.settings);
+    if (this.deps.killSwitch && after.length && after.join('|') !== before.join('|'))
+      await this.deps.killSwitch.apply(after, tunnelAddresses(session.profile), {
+        strictDns: strictDnsOf(session.settings),
+      });
+    return true;
   }
 
   private refuse(message: string): VpnResult {
@@ -955,6 +996,7 @@ export class VpnManager {
       this.abort = controller;
       try {
         await backend.stop().catch(() => undefined);
+        await this.followStoreInSession().catch(() => false);
         await this.startBackend(backend, session.profile, session.settings, controller.signal);
         this.attempts = 0;
         this.watch();
@@ -977,9 +1019,12 @@ export class VpnManager {
     return this.serial(async () => {
       if (this.closed || !this.deps.supported) return;
       this.note(`Проверка после события «${reason}»: состояние ${this.phase}.`);
+      const moved = await this.followStoreInSession().catch(() => false);
       await this.restoreRules(reason).catch(() => undefined);
       const session = this.session;
-      if (this.phase === 'on' && session) {
+      if (this.phase === 'on' && session && moved) {
+        this.beginReconnect('Путь программы Microsoft Store изменился, перезапускаем движок с новым путём…');
+      } else if (this.phase === 'on' && session) {
         const backend = this.deps.backends[session.profile.kind];
         const alive = backend.isRunning() && (await backend.probe().catch(() => false));
         if (this.phase !== 'on' || session !== this.session) return;

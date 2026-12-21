@@ -122,30 +122,42 @@ export async function scanInstalledApps(): Promise<InstalledApp[]> {
   const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const { stdout } = await execute(powershell, ['-NoProfile', '-NonInteractive', '-Command', discover], {
     windowsHide: true,
-    timeout: 15000,
+    // shortcut: one 60 s scan budget for a cold machine with a slow disk or antivirus; show progress or stream results if it is still too short.
+    timeout: 60000,
     maxBuffer: 4 * 1024 * 1024,
     encoding: 'utf8',
   });
   return parseInstalledApps(stdout);
 }
 
-/** Only an exact path from the latest results can be added without opening the native file chooser. */
-export function installedAppCatalog(scan: () => Promise<InstalledApp[]>) {
+/**
+ * Only an exact path from the latest results can be added without opening the native file chooser. A failed scan
+ * (timeout, PowerShell error) keeps the previous results and is reported to the caller: an empty answer would make
+ * Sandbox refuse every program and stop `followStoreUpdates` from repairing Store paths.
+ */
+export function installedAppCatalog(scan: () => Promise<InstalledApp[]>, onError?: (error: unknown) => void) {
   let allowed = new Set<string>();
+  let latest: InstalledApp[] = [];
   let pending: Promise<InstalledApp[]> | undefined;
   return {
     list() {
       pending ??= scan()
-        .catch(() => [])
         .then((apps) => {
+          latest = apps;
           allowed = new Set(apps.map((item) => item.path));
           return apps;
+        })
+        .catch((error: unknown) => {
+          onError?.(error);
+          throw error;
         })
         .finally(() => {
           pending = undefined;
         });
       return pending;
     },
+    /** The last successful results, for callers that can work with a stale list. */
+    cached: () => latest,
     paths: () => [...allowed],
     accepts(value: unknown): value is string {
       return typeof value === 'string' && allowed.has(value);

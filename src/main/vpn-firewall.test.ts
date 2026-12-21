@@ -86,6 +86,29 @@ describe('VpnFirewall', () => {
     expect(saved()).toEqual([]);
   });
 
+  it('removes the outbound rule when the inbound rule cannot be added', async () => {
+    const { firewall, calls, saved } = harness((args) => args[2] === 'add' && args.includes('dir=in'));
+    await expect(firewall.apply([A])).rejects.toThrow('netsh failed');
+    expect(calls.some((args) => args[2] === 'delete' && args.includes(`name=${firewallRuleName(A)}`))).toBe(true);
+    expect(saved()).toEqual([]);
+  });
+
+  it('journals a program before its first rule is added, so a crash leaves it findable', async () => {
+    let saved: string[] = [];
+    const firewall = new VpnFirewall(
+      async (args) => {
+        if (args[2] === 'add') expect(saved).toEqual([A]);
+      },
+      {
+        load: async () => [...saved],
+        save: async (paths) => {
+          saved = [...paths];
+        },
+      },
+    );
+    await firewall.apply([A]);
+  });
+
   it('reports a failed removal and keeps the path journaled for the next attempt', async () => {
     const { firewall, saved } = harness((args) => args[2] === 'delete');
     await firewall.apply([A]);

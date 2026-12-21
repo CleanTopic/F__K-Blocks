@@ -182,6 +182,7 @@ function harness(
     rulesInstalled,
     states,
     journal,
+    overrides,
     settings: () => settings,
   };
 }
@@ -1031,6 +1032,49 @@ describe('VpnManager kill switch and watchdog', () => {
     expect(h.killSwitch.apply).toHaveBeenCalledWith([store('1.1.0.0')], expect.any(Array), { strictDns: true });
     expect(h.vless.calls[0].rules.selectedApps).toEqual([store('1.1.0.0')]);
     await h.manager.disconnect();
+  });
+
+  it('moves a Store path into the kill switch and the engine rules after a recheck, without a manual reconnect', async () => {
+    const h = harness({ settings: { ...selected, selectedApps: [store('1.0.0.0')] }, scan: [] });
+    await h.manager.connect();
+    h.overrides.scan = [store('1.1.0.0')];
+    h.overrides.missing = [store('1.0.0.0')];
+    await h.manager.recheck('пробуждение');
+    expect(h.settings().selectedApps).toEqual([store('1.1.0.0')]);
+    expect(h.killSwitch.apply).toHaveBeenLastCalledWith([store('1.1.0.0')], expect.any(Array), { strictDns: true });
+    await tick(100);
+    expect(phase(h)).toBe('on');
+    expect(h.vless.calls.at(-1)?.rules.selectedApps).toEqual([store('1.1.0.0')]);
+    await h.manager.disconnect();
+  });
+
+  it('uses the new Store path when a retry restarts the engine', async () => {
+    const h = harness({ settings: { ...selected, selectedApps: [store('1.0.0.0')] }, scan: [] });
+    await h.manager.connect();
+    h.vless.crash();
+    h.overrides.scan = [store('1.1.0.0')];
+    h.overrides.missing = [store('1.0.0.0')];
+    await tick(0);
+    await tick(100);
+    expect(phase(h)).toBe('on');
+    expect(h.vless.calls.at(-1)?.rules.selectedApps).toEqual([store('1.1.0.0')]);
+    expect(h.killSwitch.apply).toHaveBeenLastCalledWith([store('1.1.0.0')], expect.any(Array), { strictDns: true });
+    await h.manager.disconnect();
+  });
+
+  it('returns an error result, not an exception, when the Cisco rollback fails after a failed route change', async () => {
+    const h = harness({ settings: { ...selected, selectedApps: [] }, cisco: true });
+    h.killSwitch.apply.mockRejectedValueOnce(new Error('netsh не ответил'));
+    h.ciscoGuard.clear.mockRejectedValueOnce(new Error('брандмауэр Cisco недоступен'));
+    const result = await h.manager.applyRoutes(
+      [
+        { path: 'C:\\Apps\\Chat.exe', route: 'vless' },
+        { path: 'C:\\Apps\\Other.exe', route: 'cisco' },
+      ],
+      () => true,
+    );
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.message).toContain('Cisco');
   });
 
   it('keeps a missing Store path when the scan does not know a newer package', async () => {

@@ -129,8 +129,10 @@ const serverUp = () =>
 const SANDBOX_A = path.join(WORK, 'sandbox', 'fkb-sandbox-curl.exe');
 const SANDBOX_B = 'C:\\Песочница тест\\программа-curl.exe';
 const DIRECT = path.join(WORK, 'direct', 'direct-curl.exe');
+// Denied the network through the VPN rules, but saved with different folder casing than the file on disk.
+const DENIED = path.join(WORK, 'denied', 'denied-curl.exe');
 function makePrograms() {
-  for (const file of [SANDBOX_A, SANDBOX_B, DIRECT]) {
+  for (const file of [SANDBOX_A, SANDBOX_B, DIRECT, DENIED]) {
     mkdirSync(path.dirname(file), { recursive: true });
     copyFileSync(CURL, file);
   }
@@ -338,6 +340,14 @@ try {
     },
   );
 
+  await step('a program denied the network with other path casing: reaches the internet until it is listed', async () => {
+    assert(curl(DENIED, INTERNET, { maxTime: 15 }).ok, 'the control program has no internet before it is denied');
+    const r = await rpc('vpn.addApp', { args: ['blocked', DENIED.toUpperCase()] });
+    assert(r.ok, `addApp blocked: ${r.message}`);
+    const s = await vpnState();
+    assert(s.settings.blockedApps.length === 1, 'the denied program was not stored');
+  });
+
   await step('connect: the tunnel comes up', async () => {
     const r = await rpc('vpn.connect');
     assert(r.ok, 'connect: ' + (r.message ?? ''));
@@ -370,6 +380,13 @@ try {
       sandboxPid = appSingBox()[0]?.ProcessId;
     },
   );
+
+  await step('a denied program (path saved in another casing) gets no network, others keep it', () => {
+    const denied = curl(DENIED, INTERNET, { maxTime: 8 });
+    assert(!denied.ok, 'the denied program reached the internet although its path matches case-insensitively');
+    assert(!reached(curl(DENIED, LITERAL4, { maxTime: 8, extra: NO_REVOKE })), 'the denied program reached an address');
+    assert(curl(DIRECT, INTERNET, { maxTime: 15 }).ok, 'a program outside the list lost the internet');
+  });
 
   await step('IPv6: the same through the tunnel', async () => {
     const before = targetHits();

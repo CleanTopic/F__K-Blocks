@@ -57,11 +57,12 @@ export class VpnFirewall {
     const added: string[] = [];
     try {
       for (const appPath of paths) {
-        await this.run(addRuleArgs(appPath, 'out'));
-        await this.run(addRuleArgs(appPath, 'in'));
+        // Journal first: if `in` fails or the app dies between the two rules, `clear` still finds the `out` rule.
         added.push(appPath);
         this.applied = [...added];
         await this.journal.save(this.applied);
+        await this.run(addRuleArgs(appPath, 'out'));
+        await this.run(addRuleArgs(appPath, 'in'));
       }
     } catch (error) {
       await this.clear();

@@ -1,17 +1,16 @@
 /**
  * Builds the sing-box configuration (schema of sing-box 1.12+) for a VLESS profile with per-program rules.
  *
- * - `blockedApps`  -> `action: reject` by `process_path` (first rule: a blocked program gets nothing, not even DNS);
- * - `bypassApps`   -> `outbound: direct` by `process_path`, and its DNS goes through the system resolver;
+ * - `blockedApps`  -> `action: reject` by `process_path_regex` (first rule: a blocked program gets nothing, not even DNS);
+ * - `bypassApps`   -> `outbound: direct` by `process_path_regex`, and its DNS goes through the system resolver;
  * - mode `all`: everything else goes to the VLESS outbound; private networks stay direct;
  * - mode `selected`: only `selectedApps` go to the VLESS outbound, the rest (and private networks) is direct. All DNS
  *   goes through the tunnel: Windows resolves names in the DNS Client service (svchost.exe), not in the program, so
  *   DNS cannot be split by program without leaking the names of the selected ones.
  *
- * Paths come from `normalizeAppPath` and are matched exactly. Windows paths are case-insensitive, so both the
- * stored spelling and a lower-cased one are listed (sing-box compares the strings as they are).
+ * Paths come from `normalizeAppPath` and are matched as whole-path, escaped, case-insensitive regular expressions
+ * (`(?i)^...$`): Windows paths are case-insensitive, and an exact `process_path` would miss a different folder casing.
  */
-import { appKey } from '../shared/vpn';
 import type { VlessProfile } from './vless';
 
 export const TUN_INTERFACE_NAME = 'fkb-vpn';
@@ -40,12 +39,6 @@ export interface SingBoxProbe {
 }
 
 type Json = Record<string, unknown>;
-
-function pathVariants(paths: readonly string[]): string[] {
-  const out: string[] = [];
-  for (const path of paths) for (const variant of [path, appKey(path)]) if (!out.includes(variant)) out.push(variant);
-  return out;
-}
 
 // Match the complete Windows path, including any variation in drive or folder casing.
 function processPatterns(paths: readonly string[] = []): string[] {
@@ -84,9 +77,9 @@ function transportSettings(profile: VlessProfile): Json | undefined {
 export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, probe?: SingBoxProbe): Json {
   const macos = rules.macos === true;
   const selectedMode = !macos && rules.routingMode === 'selected';
-  const blocked = macos ? [] : pathVariants(rules.blockedApps);
+  const blocked = macos ? [] : processPatterns(rules.blockedApps);
   // Only the list of the current mode takes part: `bypass` is meaningless when everything else is direct anyway.
-  const bypass = selectedMode || macos ? [] : pathVariants(rules.bypassApps);
+  const bypass = selectedMode || macos ? [] : processPatterns(rules.bypassApps);
   const selected = selectedMode ? processPatterns(rules.selectedApps) : [];
   const cisco = macos ? [] : processPatterns(rules.ciscoApps);
   const adapter = cisco.length ? rules.ciscoAdapter?.trim() : undefined;
@@ -107,12 +100,12 @@ export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, p
   if (transport) outbound.transport = transport;
 
   const dnsRules: Json[] = [{ domain: [profile.host], action: 'route', server: 'dns-direct' }];
-  if (blocked.length) dnsRules.unshift({ process_path: blocked, action: 'reject' });
-  if (bypass.length) dnsRules.push({ process_path: bypass, action: 'route', server: 'dns-direct' });
+  if (blocked.length) dnsRules.unshift({ process_path_regex: blocked, action: 'reject' });
+  if (bypass.length) dnsRules.push({ process_path_regex: bypass, action: 'route', server: 'dns-direct' });
 
   const routeRules: Json[] = [];
   // Blocked programs first: nothing of theirs may reach the sniffing, DNS or proxy rules below.
-  if (blocked.length) routeRules.push({ process_path: blocked, action: 'reject' });
+  if (blocked.length) routeRules.push({ process_path_regex: blocked, action: 'reject' });
   if (probe) routeRules.push({ inbound: ['probe-in'], action: 'route', outbound: 'proxy' });
   // Corporate destinations are often private. Never fall through to direct/VLESS without a live adapter.
   if (cisco.length)
@@ -127,7 +120,7 @@ export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, p
     { action: 'sniff', sniffer: ['dns'] },
     { protocol: 'dns', action: 'hijack-dns' },
   );
-  if (bypass.length) routeRules.push({ process_path: bypass, action: 'route', outbound: 'direct' });
+  if (bypass.length) routeRules.push({ process_path_regex: bypass, action: 'route', outbound: 'direct' });
   routeRules.push({ ip_is_private: true, action: 'route', outbound: 'direct' });
   if (selected.length) routeRules.push({ process_path_regex: selected, action: 'route', outbound: 'proxy' });
 

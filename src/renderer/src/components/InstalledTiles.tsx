@@ -114,15 +114,20 @@ export function ProgramPicker({ apps, busy, titleId, onToggle, routeControl, chi
   const [query, setQuery] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     let current = true;
     const load = async () => {
       try {
         const rows = await window.zapret.vpn.listInstalledApps();
-        if (current) setInstalled(rows);
+        if (current) {
+          setInstalled(rows);
+          setFailed(false);
+        }
       } catch {
-        if (current) setInstalled([]);
+        // A failed scan keeps the previous list on screen.
+        if (current) setFailed(true);
       } finally {
         if (current) setLoading(false);
       }
@@ -207,7 +212,9 @@ export function ProgramPicker({ apps, busy, titleId, onToggle, routeControl, chi
           Выбрано {apps.length}.{' '}
           {loading
             ? 'Ищем программы…'
-            : !installed.length
+            : failed
+              ? 'Не удалось обновить список программ. Показан прежний, попробуйте ещё раз.'
+              : !installed.length
               ? 'Список недоступен. Попробуйте обновить его.'
               : !tiles.length
                 ? 'Совпадений нет.'
