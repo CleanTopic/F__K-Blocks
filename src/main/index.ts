@@ -61,6 +61,7 @@ import { VPN_HASHES } from './integrity.generated';
 import { VpnProfileStore } from './vpn-store';
 import type { VpnAppList, VpnRoutingMode, VpnState } from '../shared/contracts';
 import { normalizeAppPath } from '../shared/vpn';
+import { e2eBuild, e2eRequested, e2eVpnTiming } from './e2e-gate';
 
 /** IPC channel names; must stay in sync with src/preload/index.ts. */
 const Channel = {
@@ -396,6 +397,7 @@ function createVpnManager(): VpnManager {
       data ? { FKB_KILLSWITCH: JSON.stringify(data) } : undefined,
     );
   return new VpnManager({
+    timing: e2eVpnTiming(),
     ciscoStatus,
     ciscoGuard: new VpnKillSwitch(runFirewall, 'FKB-Cisco-Only'),
     supported: windows,
@@ -734,6 +736,9 @@ function shutdownOnce(): Promise<unknown> {
   return shutdown.run();
 }
 
+// Windows end-to-end run only (a build made with FKB_E2E_BUILD=1): a fixed data folder, so a killed app can be restarted on it.
+if (e2eRequested() && process.env.FKB_E2E_USERDATA) app.setPath('userData', process.env.FKB_E2E_USERDATA);
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -803,7 +808,22 @@ if (!app.requestSingleInstanceLock()) {
       .catch(() => undefined);
     await startup;
     if (shutdown || win.isDestroyed()) return;
-    void orchestrator.initialize().catch(() => undefined);
+    if (e2eBuild() && e2eRequested()) {
+      const { startE2eControl } = await import('./e2e-control');
+      await startE2eControl({
+        userData: app.getPath('userData'),
+        isPackaged: app.isPackaged,
+        orchestrator: () => orchestrator,
+        vpn: () => vpn,
+        engine: () => engine,
+        loadPlan,
+        inspect: inspectBundled,
+        hostlists: currentHostlists,
+        appLog: () => appLog?.text() ?? '',
+        quit: () => app.quit(),
+      });
+    }
+    if (!(e2eRequested() && process.env.FKB_E2E_MANUAL_INIT)) void orchestrator.initialize().catch(() => undefined);
     updateTimer = setInterval(() => void updates?.checkIfDue().catch(() => undefined), 60 * 60 * 1000);
     updateTimer.unref();
   });

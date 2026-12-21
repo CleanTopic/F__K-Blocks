@@ -8,6 +8,8 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
+    // The Windows end-to-end test entry point (src/main/e2e-control.ts) is compiled in only when this is set.
+    define: { __FKB_E2E__: JSON.stringify(process.env.FKB_E2E_BUILD === '1') },
     resolve: {
       alias: {
         '@shared': path.resolve(root, 'src/shared'),
