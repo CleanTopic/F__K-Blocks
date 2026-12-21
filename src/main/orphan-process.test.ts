@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { isOurTpws, reapOrphan, reapOrphanImage } from './orphan-process';
+import { IMAGE_OF_SCRIPT, isOurTpws, reapOrphan, reapOrphanImage } from './orphan-process';
 
 const ours =
   '/Applications/F__K Blocks.app/Contents/Resources/macos/tpws --tlsrec=midsld --socks --bind-addr=127.0.0.1 --port=19876 --hostlist=/x/include-tls.txt';
@@ -115,5 +115,27 @@ describe('orphaned winws2', () => {
     }
     expect(await reapOrphanImage('/nonexistent/winws2.pid', image, async () => image, kill)).toBe(false);
     expect(kill).not.toHaveBeenCalled();
+  });
+});
+
+describe('image lookup on Windows', () => {
+  it('prints the path as UTF-8, so a Cyrillic install folder still matches', () => {
+    expect(IMAGE_OF_SCRIPT).toMatch(/OutputEncoding\s*=\s*\[System\.Text\.UTF8Encoding\]::new\(\$false\)/);
+    expect(IMAGE_OF_SCRIPT.indexOf('OutputEncoding')).toBeLessThan(IMAGE_OF_SCRIPT.indexOf('$p.Path'));
+  });
+
+  it('ends an orphan that runs from a Cyrillic folder with different letter case', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'fkb-orphan-'));
+    const pidFile = path.join(root, 'winws2.pid');
+    await writeFile(pidFile, '4242\n');
+    const kill = vi.fn(async () => undefined);
+    let alive = true;
+    const imageOf = async () => (alive ? 'C:\\Тест Блоки\\resources\\winws2.exe' : null);
+    kill.mockImplementation(async () => {
+      alive = false;
+    });
+    expect(await reapOrphanImage(pidFile, 'c:\\тест блоки\\Resources\\WINWS2.EXE', imageOf, kill)).toBe(true);
+    expect(kill).toHaveBeenCalledWith(4242);
+    await rm(root, { recursive: true, force: true });
   });
 });

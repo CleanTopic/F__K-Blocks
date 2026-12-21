@@ -69,6 +69,14 @@ export async function reapOrphan(
 export type ImageOf = (pid: number) => Promise<string | null>;
 
 /**
+ * Without the UTF-8 output encoding PowerShell prints a path in the OEM code page, so an install folder with
+ * Cyrillic letters never matched the expected image and its orphaned engine was never ended.
+ */
+export const IMAGE_OF_SCRIPT =
+  '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); ' +
+  '$p = Get-Process -Id ([int]$env:FKB_ORPHAN_PID) -ErrorAction SilentlyContinue; if ($p) { $p.Path }';
+
+/**
  * The pid goes through the environment, never into the script text, so nothing can be injected into the command.
  */
 export function windowsImageOf(pid: number): Promise<string | null> {
@@ -76,13 +84,13 @@ export function windowsImageOf(pid: number): Promise<string | null> {
     const root = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
     execFile(
       path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        '$p = Get-Process -Id ([int]$env:FKB_ORPHAN_PID) -ErrorAction SilentlyContinue; if ($p) { $p.Path }',
-      ],
-      { timeout: 10_000, windowsHide: true, env: { ...process.env, FKB_ORPHAN_PID: String(pid) } },
+      ['-NoProfile', '-NonInteractive', '-Command', IMAGE_OF_SCRIPT],
+      {
+        timeout: 10_000,
+        windowsHide: true,
+        encoding: 'utf8',
+        env: { ...process.env, FKB_ORPHAN_PID: String(pid) },
+      },
       (error, stdout) => {
         const text = String(stdout).trim();
         resolve(error || !text ? null : text);
