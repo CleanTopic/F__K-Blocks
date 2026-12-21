@@ -1,0 +1,127 @@
+# End-to-end run of zapret, the VPN, Sandbox and the kill switch on a real Windows machine (windows-latest has
+# administrator rights and the Windows Firewall on). It builds the portable package with the test entry point
+# (FKB_E2E_BUILD=1; src/main/e2e-control.ts, absent from release builds), copies it to a Cyrillic folder with a space,
+# and drives it with scripts/e2e/*.mjs. The VPN server is a local sing-box; its keys are generated per run.
+#
+# Runs on workflow_dispatch and on pushes to e2e/** branches only. DPI bypass itself cannot be judged here
+# (the runner is not behind a censor): the scenarios prove that the engine starts, does not break traffic and cleans up.
+
+name: Windows E2E
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'e2e/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NPM_CONFIG_FUND: 'false'
+  NPM_CONFIG_AUDIT: 'false'
+  FKB_E2E_BUILD: '1'
+  FKB_E2E_ARTIFACTS: ${{ github.workspace }}\e2e-artifacts
+
+jobs:
+  e2e:
+    name: e2e
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+
+      # node_modules (with the Electron binary downloaded below) is cached on the lock file.
+      - name: Cache node_modules
+        id: modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules
+          key: e2e-modules-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
+        run: npm ci --ignore-scripts
+
+      - name: Install Electron binary
+        run: |
+          node node_modules/electron/install.js
+          if (-not (Test-Path -LiteralPath 'node_modules/electron/dist/electron.exe')) { throw 'electron.exe was not downloaded' }
+        shell: pwsh
+
+      - name: Fetch VPN engines
+        run: npm run fetch-engines
+        shell: pwsh
+
+      - name: Pin VPN engine hashes
+        run: npm run pin:vpn
+        shell: pwsh
+
+      - name: Build (with the test entry point)
+        run: npm run build
+
+      - name: Package Windows portable build
+        run: npm run package:windows
+        shell: pwsh
+
+      - name: Machine facts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:FKB_E2E_ARTIFACTS | Out-Null
+          $out = Join-Path $env:FKB_E2E_ARTIFACTS 'machine.txt'
+          & {
+            'whoami /groups (integrity):'; whoami /groups | Select-String 'Mandatory Label'
+            'OS:'; [Environment]::OSVersion.VersionString; (Get-CimInstance Win32_OperatingSystem).Caption
+            'Firewall profiles:'; Get-NetFirewallProfile | Format-Table Name, Enabled, AllowLocalFirewallRules -AutoSize | Out-String
+            'Adapters:'; Get-NetAdapter | Format-Table Name, InterfaceDescription, Status -AutoSize | Out-String
+            'IPv6:'; Get-NetIPAddress -AddressFamily IPv6 | Format-Table InterfaceAlias, IPAddress -AutoSize | Out-String
+            'WinDivert service:'; sc.exe query WinDivert
+            'curl:'; & "$env:SystemRoot\System32\curl.exe" --version
+          } *>&1 | Out-File -Encoding utf8 $out
+          Get-Content $out
+
+      - name: Locate the package
+        shell: pwsh
+        run: |
+          $dir = (Get-ChildItem -LiteralPath release -Directory | Select-Object -First 1).FullName
+          if (-not (Test-Path -LiteralPath (Join-Path $dir 'F__K Blocks.exe'))) { throw "No portable build in release: $dir" }
+          "FKB_E2E_RELEASE=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: zapret
+        id: zapret
+        timeout-minutes: 15
+        run: node scripts/e2e/zapret.mjs
+
+      - name: VPN, Sandbox and kill switch
+        if: always() && steps.zapret.conclusion != 'cancelled'
+        timeout-minutes: 15
+        run: node scripts/e2e/vpn.mjs
+
+      # Leftovers would only matter on a reused machine, but the run proves the cleanup: nothing of the app may remain.
+      - name: Final firewall state
+        if: always()
+        shell: pwsh
+        run: |
+          $left = Get-NetFirewallRule -PolicyStore ActiveStore | Where-Object { $_.Name -like 'FKB-*' -or $_.Group -like 'FKB-*' -or $_.DisplayName -like 'F__K*' }
+          $left | Format-Table Name, DisplayName, Group -AutoSize | Out-String | Tee-Object -FilePath (Join-Path $env:FKB_E2E_ARTIFACTS 'firewall-final.txt')
+          Get-Process winws2, sing-box -ErrorAction SilentlyContinue | Format-Table Id, ProcessName, Path -AutoSize | Out-String
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-e2e-logs
+          path: e2e-artifacts/
+          retention-days: 14
+          if-no-files-found: warn
