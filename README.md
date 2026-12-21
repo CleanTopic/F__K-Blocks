@@ -36,13 +36,13 @@ F__K Blocks подбирает стратегию zapret для **YouTube, Disco
 
 ## Как выглядит приложение
 
-Интерфейс Windows версии 0.7.5 с демонстрационными данными. Нажмите на снимок, чтобы открыть его в полном размере.
+Интерфейс версии 0.7.8 с демонстрационными данными: серверы, программы и результаты проверок выдуманы. Нажмите на снимок, чтобы открыть его в полном размере.
 
 | zapret · Стратегия и доступность сервисов | VPN · Подключение и выбор сервера |
 | :---: | :---: |
 | [![zapret включён, Discord и YouTube доступны](.github/screenshots/zapret.png)](.github/screenshots/zapret.png) | [![VPN подключён к Амстердаму, в подписке три сервера](.github/screenshots/vpn.png)](.github/screenshots/vpn.png) |
 | **Sandbox · Выбор приложений** | **Настройки · Обновления и автоподбор** |
-| [![В Sandbox выбраны ChatGPT и Firefox, включён Kill Switch](.github/screenshots/sandbox.png)](.github/screenshots/sandbox.png) | [![Настройки проверки обновлений, найденная стратегия и журнал](.github/screenshots/settings.png)](.github/screenshots/settings.png) |
+| [![В Sandbox ChatGPT и Firefox направлены через VLESS](.github/screenshots/sandbox.png)](.github/screenshots/sandbox.png) | [![Проверка обновлений и найденная стратегия в настройках](.github/screenshots/settings.png)](.github/screenshots/settings.png) |
 
 ## Установка и запуск (portable)
 
