@@ -176,3 +176,15 @@ describe('ZapretOrchestrator.recheck', () => {
     expect(h.engine.starts).toBe(1);
   });
 });
+
+describe('journal', () => {
+  it('records every phase change with its explanation, once', async () => {
+    const h = harness();
+    await h.orchestrator.initialize();
+    h.engine.crash();
+    const lines = h.logs.filter((line) => line.startsWith('Состояние zapret:'));
+    expect(lines.some((line) => line.includes('on → error. Движок неожиданно завершился'))).toBe(true);
+    expect(new Set(lines).size).toBe(lines.length);
+    expect(lines.every((line) => !/(\w+) → \1\b/.test(line))).toBe(true);
+  });
+});

@@ -120,6 +120,7 @@ function harness(
     isActive: vi.fn(async () => rulesInstalled.value),
   };
   const states: VpnState[] = [];
+  const journal: string[] = [];
   const picks = [...(overrides.picks ?? [])];
   const profiles = {
     list: async () => Object.values(stored).map((profile) => profile.info),
@@ -159,6 +160,7 @@ function harness(
     backends: { vless, awg },
     firewall,
     killSwitch,
+    log: (message: string) => journal.push(message),
     installedPaths: async () => overrides.scan ?? [],
     fileExists: (file) => !(overrides.missing ?? []).includes(file),
     timing: { probeIntervalMs: 1000, probeFailures: 2, backoffMs: [100, 200] },
@@ -177,6 +179,7 @@ function harness(
     killSwitch,
     rulesInstalled,
     states,
+    journal,
     settings: () => settings,
   };
 }
@@ -648,6 +651,39 @@ describe('VpnManager kill switch and watchdog', () => {
     await h.manager.initialize();
     expect(await h.manager.getState()).toMatchObject({ phase: 'error', killSwitchActive: false });
     expect((await h.manager.getState()).detail).toContain('Брандмауэр Windows выключен');
+  });
+
+  describe('journal', () => {
+    it('explains state changes, the reason for a reconnect and every rule change', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      h.vless.startError = new Error('нет сети');
+      h.vless.crash();
+      await tick(0);
+      h.vless.startError = null;
+      await tick(100);
+      await h.manager.disconnect();
+      await h.manager.disconnect(true);
+      const text = h.journal.join('\n');
+      expect(text).toContain('Состояние VPN: off → starting');
+      expect(text).toContain('Правила kill switch применены: 1 программ (Chat.exe)');
+      expect(text).toContain('starting → on');
+      expect(text).toContain('on → reconnecting. VPN остановился сам');
+      expect(text).toContain('Просим закрыть окна программ: Chat.exe');
+      expect(text).toContain('reconnecting → on');
+      expect(text).toContain('on → stopping');
+      expect(text).toContain('Правила kill switch сняты');
+      expect(text).not.toContain('vpn.example.com');
+    });
+
+    it('names the program lists that conflict with Cisco', async () => {
+      const h = harness({ settings: { ...selected, ciscoApps: ['C:\\Apps\\Chat.exe'] }, cisco: true });
+      const result = await h.manager.connect();
+      expect(result.ok).toBe(true);
+      await h.manager.addApp('selected', 'C:\\Apps\\Chat.exe');
+      expect(h.journal.join('\n')).toMatch(/Chat\.exe.*Cisco/);
+      await h.manager.disconnect();
+    });
   });
 
   describe('after sleep or a network change', () => {

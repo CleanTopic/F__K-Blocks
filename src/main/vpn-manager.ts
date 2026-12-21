@@ -20,6 +20,7 @@ import {
   MAX_VPN_APPS,
   MAX_VPN_IMPORT_BYTES,
   normalizeAppPath,
+  appFileName,
   appKey,
   isRoutingMode,
   movedStorePath,
@@ -120,6 +121,8 @@ export interface VpnManagerDeps {
 }
 
 const fail = (message: string): VpnResult => ({ ok: false, message });
+/** File names only: the journal is pasted into bug reports and folders name the user. */
+const names = (paths: readonly string[]): string => paths.slice(0, 10).map(appFileName).join(', ');
 
 const BLOCKED_DETAIL = 'Интернет для выбранных программ заблокирован: VPN не подключён.';
 const CAN_CHANGE: readonly VpnPhase[] = ['off', 'error', 'blocked'];
@@ -203,8 +206,13 @@ export class VpnManager {
     const addresses = status.connected && status.adapter ? [...status.addresses, ...(tun ? TUN_ADDRESS : [])] : [];
     const key = JSON.stringify([paths, addresses]);
     if (key === this.ciscoKey) return;
-    if (paths.length) await guard.apply(sandboxPrograms(paths), addresses);
-    else await guard.clear();
+    if (paths.length) {
+      await guard.apply(sandboxPrograms(paths), addresses);
+      this.note(`Cisco: сеть разрешена только через адаптер Cisco для ${names(paths)}${tun ? ' и туннель VPN' : ''}.`);
+    } else {
+      await guard.clear();
+      this.note('Cisco: ограничения сети сняты.');
+    }
     this.tunnelGuard = tun && status.connected ? { paths, status } : undefined;
     this.ciscoKey = key;
   }
@@ -380,6 +388,15 @@ export class VpnManager {
     return next;
   }
 
+  private refuse(message: string): VpnResult {
+    this.note(`Отказ: ${message}`);
+    return fail(message);
+  }
+
+  private appliedNote(programs: readonly string[]): string {
+    return `Правила kill switch применены: ${programs.length} программ (${names(programs)}).`;
+  }
+
   private note(message: string): void {
     this.deps.log?.(message);
   }
@@ -414,6 +431,8 @@ export class VpnManager {
   }
 
   private async emit(phase: VpnPhase, detail: string): Promise<void> {
+    if (phase !== this.phase || detail !== this.detail)
+      this.note(`Состояние VPN: ${this.phase} → ${phase}${detail ? `. ${detail}` : ''}`);
     this.phase = phase;
     this.detail = detail;
     if (this.closed) return;
@@ -573,8 +592,11 @@ export class VpnManager {
     const current = await this.deps.readSettings();
     const next = change(current);
     const reserved = new Set([...(next.ciscoApps ?? []), ...(next.zapretApps ?? [])].map(appKey));
-    if ([...next.selectedApps, ...next.bypassApps, ...next.blockedApps].some((p) => reserved.has(appKey(p))))
+    const clash = [...next.selectedApps, ...next.bypassApps, ...next.blockedApps].find((p) => reserved.has(appKey(p)));
+    if (clash) {
+      this.note(`Отказ: ${appFileName(clash)} уже назначена на маршрут Cisco или zapret в Sandbox.`);
       return fail('Сначала измените назначение программы в маршрутах Sandbox.');
+    }
     if (next.selectedApps.length > MAX_VPN_APPS) return fail('Можно выбрать до ' + MAX_VPN_APPS + ' программ.');
     const live = reconnect ? this.session : null;
     const signal = this.abort?.signal;
@@ -599,6 +621,9 @@ export class VpnManager {
     try {
       if (after.length) await firewall.apply(after, []);
       else await firewall.clear();
+      this.note(
+        after.length ? this.appliedNote(after) : 'Правила kill switch сняты (список защищённых программ пуст).',
+      );
       await this.deps.writeSettings(next);
     } catch (error) {
       // Restore the last saved selection if Windows or the preferences write failed.
@@ -672,7 +697,7 @@ export class VpnManager {
       return fail('VPN уже подключён или меняет состояние.');
     if (!this.deps.supported) return fail('VPN доступен только в Windows.');
     const settings = await this.followStoreUpdates(await this.deps.readSettings());
-    if (this.isolation.state().enabled) return fail('Сначала выключите изоляцию Cisco в Sandbox.');
+    if (this.isolation.state().enabled) return this.refuse('Сначала выключите изоляцию Cisco в Sandbox.');
     if (!settings.experimental) return fail('Включите экспериментальный режим.');
     const profile = settings.activeProfileId ? await this.deps.profiles.get(settings.activeProfileId) : null;
     if (!profile) return fail('Выберите профиль.');
@@ -680,7 +705,7 @@ export class VpnManager {
       return fail('Добавьте программы, которые должны работать через VPN.');
     const backend = this.deps.backends[profile.kind];
     if (profile.kind === 'awg' && settings.ciscoApps?.length)
-      return fail('Сначала снимите назначения Cisco в Sandbox.');
+      return this.refuse('AmneziaWG не работает вместе с назначениями Cisco: сначала снимите их в Sandbox.');
     if (!(await backend.isInstalled())) return fail('Движок VPN не установлен.');
 
     // Rules of an earlier run stay in force while we try again: a failed retry leaves the programs blocked.
@@ -697,9 +722,13 @@ export class VpnManager {
       if (programs.length) {
         if (!this.deps.killSwitch) throw new Error('Kill switch недоступен.');
         await this.deps.killSwitch.apply(programs, tunnelAddresses(profile));
+        this.note(this.appliedNote(programs));
         this.killSwitchHeld = true;
       } else if (this.killSwitchHeld) throw new Error('Сначала снимите прежнюю блокировку sandbox.');
-      if (useFirewall) await this.deps.firewall?.apply(settings.blockedApps);
+      if (useFirewall) {
+        await this.deps.firewall?.apply(settings.blockedApps);
+        this.note(`Правила «запретить сеть» применены: ${names(settings.blockedApps)}.`);
+      }
       await this.startBackend(backend, profile, settings, controller.signal);
       this.session = { profile, settings };
       this.watch();
@@ -752,6 +781,7 @@ export class VpnManager {
   private async releaseKillSwitch(): Promise<void> {
     await this.deps.killSwitch?.clear();
     this.killSwitchHeld = false;
+    this.note('Правила kill switch сняты по явной команде пользователя.');
   }
 
   private async onBackendExit(backend: VpnBackend, kind: VpnProfileKind): Promise<void> {
@@ -794,7 +824,9 @@ export class VpnManager {
     this.offExit = null;
     void this.emit('reconnecting', reason);
     if (this.killSwitchHeld && this.session) {
-      void this.deps.killSwitch?.requestClose(protectedPrograms(this.session.settings)).catch(() => undefined);
+      const programs = protectedPrograms(this.session.settings);
+      this.note(`Просим закрыть окна программ: ${names(programs)}. Интернет для них остаётся заблокирован.`);
+      void this.deps.killSwitch?.requestClose(programs).catch(() => undefined);
     }
     this.scheduleRetry();
   }

@@ -150,8 +150,12 @@ async function loadPlan(): Promise<ServicePlan> {
   const { settings, vpn } = await store!.read();
   const plan = buildServicePlan(settings);
   const excluded = [...vpn.bypassApps, ...(vpn.ciscoApps ?? [])];
-  if (process.platform === 'win32' && !plan.zapretApps && excluded.length)
+  if (process.platform === 'win32' && !plan.zapretApps && excluded.length) {
     plan.zapretExcludedApps = sandboxPrograms([...excluded, path.join(vpnEngineRoot('sing-box'), 'sing-box.exe')]);
+    appLog?.write(
+      `[zapret] исключены из обработки (маршруты Sandbox «мимо VPN»/Cisco): ${plan.zapretExcludedApps.map((file) => path.win32.basename(file)).join(', ')}`,
+    );
+  }
   if (plan.zapretApps) {
     if (process.platform !== 'win32') throw new Error('Выбор приложений zapret доступен только в Windows.');
     plan.zapretApps = sandboxPrograms(plan.zapretApps);

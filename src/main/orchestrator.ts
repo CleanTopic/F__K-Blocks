@@ -172,6 +172,8 @@ export class ZapretOrchestrator {
     return structuredClone(this.state);
   }
   private publish(state: ZapretState): void {
+    if (state.phase !== this.state.phase)
+      this.log(`Состояние zapret: ${this.state.phase} → ${state.phase}${state.detail ? `. ${state.detail}` : ''}`);
     this.state = state;
     this.deps.onState?.(this.getState());
   }
