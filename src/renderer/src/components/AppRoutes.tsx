@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { AppRoute, AppRule, RouteReport } from '../../../shared/contracts';
-import { appKey } from '../../../shared/vpn';
+import { appKey, localMacSandbox } from '../../../shared/vpn';
 import type { VpnHandle } from '../hooks/useVpn';
 import { ProgramPicker } from './InstalledTiles';
 
@@ -51,7 +51,7 @@ export function AppRoutes({ macos, fullMac, canConnect, saved, busy, exec, onSav
             disabled={busy || dirty || (!fullMac && !rules.length)}
             onClick={() => void exec((api) => api.connect())}
           >
-            {fullMac ? 'Подключить VPN для всего Mac' : 'Подключить VPN'}
+            {fullMac ? 'Подключить VPN для всего Mac' : localMacSandbox(rules) ? 'Запустить Sandbox' : 'Подключить VPN'}
           </button>
         )}
         {!macos && vless && (
@@ -68,7 +68,7 @@ export function AppRoutes({ macos, fullMac, canConnect, saved, busy, exec, onSav
       {macos ? (
         <p className="section-hint" id="program-protection">
           {fullMac
-            ? 'Включён Kill Switch для всего Mac. Весь разрешённый трафик пойдёт через VPN.'
+            ? 'Включён Kill Switch для всего Mac. Для раздельных маршрутов сначала выключите его. Сейчас весь разрешённый трафик пойдёт через VPN.'
             : !rules.length
               ? 'Выберите приложения. Для полного VPN без правил откройте вкладку VPN.'
               : rules.some((r) => r.route === 'cisco')

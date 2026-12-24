@@ -22,6 +22,7 @@ import {
   MAX_VPN_IMPORT_BYTES,
   normalizeAppPath,
   macAppRules,
+  localMacSandbox,
   appFileName,
   appKey,
   isRoutingMode,
@@ -31,6 +32,10 @@ import {
 } from '../shared/vpn';
 import { TUN_ADDRESS } from '../vpn/singbox-config';
 import type { StoredProfile, ImportResult } from './vpn-store';
+
+// A macOS Sandbox without VLESS assignments runs the same TUN engine, without a remote profile.
+export type BackendProfile = StoredProfile | { kind: 'sandbox' };
+const engineKind = (profile: BackendProfile) => (profile.kind === 'sandbox' ? 'vless' : profile.kind);
 
 export interface VpnRules {
   ciscoApps?: readonly string[];
@@ -51,7 +56,7 @@ export interface VpnBackend {
   /** Whether the engine files are installed (see scripts/fetch-engines). */
   isInstalled(): Promise<boolean>;
   /** Starts the tunnel; resolves when it is up. Rejects with a user-readable Russian message. */
-  start(profile: StoredProfile, rules: VpnRules, signal: AbortSignal): Promise<void>;
+  start(profile: BackendProfile, rules: VpnRules, signal: AbortSignal): Promise<void>;
   stop(): Promise<void>;
   isRunning(): boolean;
   /** Synchronous last resort for a hung shutdown; the engine process is killed without waiting. */
@@ -187,11 +192,11 @@ const strictDnsOf = (settings: VpnSettings): boolean =>
   settings.strictDns !== false && protectedPrograms(settings).length > 0;
 
 /** The tunnel's own addresses: the kill switch lets a program out only from one of them. */
-const tunnelAddresses = (profile: StoredProfile): readonly string[] =>
-  profile.kind === 'vless' ? TUN_ADDRESS : profile.awg.addresses;
+const tunnelAddresses = (profile: BackendProfile): readonly string[] =>
+  profile.kind === 'awg' ? profile.awg.addresses : TUN_ADDRESS;
 
 /** AmneziaWG has no per-program routing; the program lists only matter to the kill switch there. */
-const rulesFor = (profile: StoredProfile, settings: VpnSettings, macos = false): VpnRules =>
+const rulesFor = (profile: BackendProfile, settings: VpnSettings, macos = false): VpnRules =>
   macos
     ? {
         bypassApps: settings.bypassApps,
@@ -383,7 +388,7 @@ export class VpnManager {
   private offExit: (() => void) | null = null;
   private closed = false;
   /** The profile and settings of the running connection, reused by reconnects. */
-  private session: { profile: StoredProfile; settings: VpnSettings } | null = null;
+  private session: { profile: BackendProfile; settings: VpnSettings } | null = null;
   private killSwitchHeld = false;
   /** The user asked to be connected (and has not disconnected): a returning network may bring the tunnel back. */
   private wantConnected = false;
@@ -556,8 +561,7 @@ export class VpnManager {
     const settings = await this.deps.readSettings();
     const profiles = await this.deps.profiles.list();
     const active = profiles.find((profile) => profile.id === settings.activeProfileId) ?? null;
-    const backend = active ? this.deps.backends[active.kind] : this.deps.backends.vless;
-    const kind = this.activeKind ?? active?.kind ?? 'vless';
+    const kind = this.activeKind ?? (this.deps.macos ? 'vless' : active?.kind) ?? 'vless';
     return {
       appRoutes: this.deps.macos ? settings.macRoutes : appRules(settings),
       phase: this.phase,
@@ -566,7 +570,7 @@ export class VpnManager {
       ...(this.deps.macos ? { macos: true } : {}),
       ...(this.needsMacRecovery() ? { macRecovery: true } : {}),
       ciscoInstalled: this.deps.supported && !!(await this.deps.cisco?.installed()),
-      engineInstalled: this.deps.supported ? await (this.deps.backends[kind] ?? backend).isInstalled() : false,
+      engineInstalled: this.deps.supported ? await this.deps.backends[kind].isInstalled() : false,
       killSwitchActive: this.killSwitchHeld || !!(this.deps.macos && this.session?.settings.macKillSwitch),
       settings: { ...settings, activeProfileId: active ? active.id : null },
       profiles,
@@ -885,7 +889,12 @@ export class VpnManager {
     const settings = await this.followStoreUpdates(await this.deps.readSettings());
     if (this.isolation.state().enabled) return this.refuse('Сначала выключите изоляцию Cisco в Sandbox.');
     if (!settings.experimental) return fail('Включите экспериментальный режим.');
-    const profile = settings.activeProfileId ? await this.deps.profiles.get(settings.activeProfileId) : null;
+    const local = this.deps.macos && localMacSandbox(settings.macRoutes, settings.macKillSwitch);
+    const profile: BackendProfile | null = local
+      ? { kind: 'sandbox' }
+      : settings.activeProfileId
+        ? await this.deps.profiles.get(settings.activeProfileId)
+        : null;
     if (!profile) return fail('Выберите профиль.');
     if (!this.deps.macos && settings.routingMode === 'selected' && !settings.selectedApps.length)
       return fail('Добавьте программы, которые должны работать через VPN.');
@@ -897,7 +906,7 @@ export class VpnManager {
       return fail('Kill Switch требует полного VPN.');
     if (this.deps.macos && settings.macRoutes?.some((r) => !(this.deps.fileExists ?? existsSync)(r.path)))
       return fail('Приложение перемещено или удалено. Обновите маршруты Sandbox.');
-    const backend = this.deps.backends[profile.kind];
+    const backend = this.deps.backends[engineKind(profile)];
     if (this.deps.macos && profile.kind === 'awg')
       return fail('AmneziaWG на macOS не поддерживается. Выберите профиль VLESS.');
     if (profile.kind === 'awg' && settings.ciscoApps?.length)
@@ -912,7 +921,7 @@ export class VpnManager {
 
     const controller = new AbortController();
     this.abort = controller;
-    this.activeKind = profile.kind;
+    this.activeKind = engineKind(profile);
     this.attempts = 0;
     await this.emit('starting', 'Подключаем…');
     const useFirewall = settings.blockWithFirewall && settings.blockedApps.length > 0;
@@ -954,7 +963,7 @@ export class VpnManager {
     return this.result();
   }
 
-  private connectedDetail(profile: StoredProfile, settings: VpnSettings): string {
+  private connectedDetail(profile: BackendProfile, settings: VpnSettings): string {
     if (this.deps.macos && settings.macKillSwitch) return 'Подключено. Kill Switch для всего Mac включён.';
     if (this.deps.macos && settings.ciscoApps?.length)
       return 'Sandbox включён. Для приложений Cisco действуют маршруты корпоративного VPN.';
@@ -971,14 +980,14 @@ export class VpnManager {
 
   private async startBackend(
     backend: VpnBackend,
-    profile: StoredProfile,
+    profile: BackendProfile,
     settings: VpnSettings,
     signal: AbortSignal,
   ): Promise<void> {
     const rules = rulesFor(profile, settings, this.deps.macos === true);
     this.boundAdapter = undefined;
     this.boundCiscoAddress = undefined;
-    if (profile.kind === 'vless' && settings.ciscoApps?.length) {
+    if (profile.kind !== 'awg' && settings.ciscoApps?.length) {
       const status = await this.deps.ciscoStatus?.();
       if (!status) throw new Error('Не удалось проверить Cisco.');
       if (this.deps.macos && (!status.connected || !status.adapter || !/^utun[0-9]+$/.test(status.adapter)))
@@ -996,7 +1005,7 @@ export class VpnManager {
     await backend.start(profile, rules, signal);
     if (signal.aborted) throw new Error('Подключение отменено.');
     this.offExit?.();
-    this.offExit = backend.onExit(() => void this.onBackendExit(backend, profile.kind));
+    this.offExit = backend.onExit(() => void this.onBackendExit(backend, engineKind(profile)));
     await this.confirmTunnel(backend, signal);
   }
 
@@ -1064,7 +1073,7 @@ export class VpnManager {
       this.probing = false;
       return;
     }
-    const ok = await this.deps.backends[session.profile.kind].probe().catch(() => false);
+    const ok = await this.deps.backends[engineKind(session.profile)].probe().catch(() => false);
     this.probing = false;
     if (this.phase !== 'on' || session !== this.session) return;
     this.failures = ok ? 0 : this.failures + 1;
@@ -1143,7 +1152,7 @@ export class VpnManager {
     return this.serial(async () => {
       const session = this.session;
       if (this.phase !== 'reconnecting' || !session || this.closed) return;
-      const backend = this.deps.backends[session.profile.kind];
+      const backend = this.deps.backends[engineKind(session.profile)];
       const controller = new AbortController();
       this.abort = controller;
       try {
@@ -1178,7 +1187,7 @@ export class VpnManager {
         this.beginReconnect('Путь программы Microsoft Store изменился, перезапускаем движок с новым путём…');
       } else if (this.phase === 'on' && session) {
         if (this.deps.macos && session.settings.ciscoApps?.length && !(await this.checkMacCisco(session))) return;
-        const backend = this.deps.backends[session.profile.kind];
+        const backend = this.deps.backends[engineKind(session.profile)];
         const alive = backend.isRunning() && (await backend.probe().catch(() => false));
         if (this.phase !== 'on' || session !== this.session) return;
         if (alive) this.failures = 0;

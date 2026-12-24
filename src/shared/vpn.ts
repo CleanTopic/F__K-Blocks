@@ -114,6 +114,10 @@ export function isMacBundle(path: unknown): path is string {
   );
 }
 
+export function localMacSandbox(routes?: readonly AppRule[], fullMac = false): boolean {
+  return !fullMac && !!routes?.length && !routes.some((r) => r.route === 'vless');
+}
+
 export function macAppRules(raw: unknown): AppRule[] | null {
   if (!Array.isArray(raw) || raw.length > MAX_VPN_APPS) return null;
   const seen = new Set<string>();

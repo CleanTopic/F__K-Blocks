@@ -2,7 +2,7 @@ import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { VpnAppList, VpnProfileInfo, VpnState } from '../../../shared/contracts';
-import { appFileName } from '../../../shared/vpn';
+import { appFileName, localMacSandbox } from '../../../shared/vpn';
 import { useVpn } from '../hooks/useVpn';
 import type { VpnHandle } from '../hooks/useVpn';
 import { strings } from '../strings';
@@ -54,17 +54,20 @@ export function VpnPanel({ sandbox = false, onRoutesSaved }: { sandbox?: boolean
   const connected = held || state.phase === 'on' || state.phase === 'starting' || state.phase === 'reconnecting';
   const blocked = state.phase === 'blocked';
   const selectedMode = state.settings.routingMode === 'selected';
+  const local = state.macos && localMacSandbox(state.appRoutes, state.settings.macKillSwitch);
   const blockReason = !state.supported
     ? t.unsupported
     : !state.settings.experimental
       ? t.needsExperimental
       : !state.engineInstalled
         ? t.engineMissing
-        : !active
-          ? t.needsProfile
-          : state.macos && active.kind === 'awg'
-            ? t.macAwg
-            : null;
+        : local
+          ? null
+          : !active
+            ? t.needsProfile
+            : state.macos && active.kind === 'awg'
+              ? t.macAwg
+              : null;
   const awg = active?.kind === 'awg';
   const cisco = state.supported && (!state.macos || sandbox) && (
     <CiscoPanel
@@ -96,11 +99,13 @@ export function VpnPanel({ sandbox = false, onRoutesSaved }: { sandbox?: boolean
             <p>{t.macSandbox}</p>
           </div>
           <p role="status">
-            {t.phase[state.phase]}.{' '}
+            {local && state.phase === 'on' ? 'Sandbox включён' : t.phase[state.phase]}.{' '}
             {connected
-              ? 'Чтобы изменить правила, отключите VPN.'
+              ? local
+                ? 'Чтобы изменить правила, остановите Sandbox.'
+                : 'Чтобы изменить правила, отключите VPN.'
               : (blockReason ?? 'Сохраните изменения перед подключением.')}
-            {active?.kind === 'vless' && <strong> Профиль VLESS · {active.name}</strong>}
+            {!local && active?.kind === 'vless' && <strong> Профиль VLESS · {active.name}</strong>}
           </p>
           <Switch
             label="Kill Switch для всего Mac"
@@ -140,7 +145,7 @@ export function VpnPanel({ sandbox = false, onRoutesSaved }: { sandbox?: boolean
               disabled={busy || switching}
               onClick={() => void exec((api) => api.disconnect())}
             >
-              {held ? 'Снять блокировку' : 'Отключить VPN'}
+              {held ? 'Снять блокировку' : local ? 'Остановить Sandbox' : 'Отключить VPN'}
             </button>
           )}
           {(message || state.phase === 'error') && (
@@ -352,7 +357,7 @@ export function VpnPanel({ sandbox = false, onRoutesSaved }: { sandbox?: boolean
 
       <section className={`block vpn-status ${state.phase}`} aria-labelledby="vpn-status-title">
         <div className="section-head">
-          <h2 id="vpn-status-title">{t.phase[state.phase]}</h2>
+          <h2 id="vpn-status-title">{local && connected ? 'Sandbox' : t.phase[state.phase]}</h2>
           <div className="vpn-controls">
             <button
               type="button"
@@ -366,11 +371,15 @@ export function VpnPanel({ sandbox = false, onRoutesSaved }: { sandbox?: boolean
                   ? t.disconnecting
                   : held
                     ? 'Снять блокировку'
-                    : connected
-                      ? t.disconnect
-                      : blocked
-                        ? t.reconnect
-                        : t.connect}
+                    : local
+                      ? connected
+                        ? 'Остановить Sandbox'
+                        : 'Запустить Sandbox'
+                      : connected
+                        ? t.disconnect
+                        : blocked
+                          ? t.reconnect
+                          : t.connect}
             </button>
             {blocked && !state.macos && (
               <button

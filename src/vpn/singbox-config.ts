@@ -88,21 +88,7 @@ function transportSettings(profile: VlessProfile): Json | undefined {
   }
 }
 
-export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, probe?: SingBoxProbe): Json {
-  const macos = rules.macos === true;
-  const selected = rules.routingMode === 'selected' ? processPatterns(rules.selectedApps, macos) : [];
-  const selectedMode = rules.routingMode === 'selected';
-  const systemDns = macos && selectedMode;
-  const blocked = processPatterns(rules.blockedApps, macos);
-  const bypass = selectedMode ? [] : processPatterns(rules.bypassApps, macos);
-  const cisco = processPatterns(rules.ciscoApps, macos);
-  const macCisco =
-    /^utun[0-9]+$/.test(rules.ciscoAdapter ?? '') &&
-    isIPv4(rules.ciscoAddress ?? '') &&
-    rules.ciscoAddress !== '0.0.0.0';
-  const adapter = cisco.length && (!macos || macCisco) ? rules.ciscoAdapter?.trim() : undefined;
-  const hasProcessRules = blocked.length > 0 || bypass.length > 0 || selected.length > 0 || cisco.length > 0;
-
+function vlessOutbound(profile: VlessProfile): Json {
   const outbound: Json = {
     type: 'vless',
     tag: 'proxy',
@@ -117,7 +103,28 @@ export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, p
   const transport = transportSettings(profile);
   if (transport) outbound.transport = transport;
 
-  const dnsRules: Json[] = [{ domain: [profile.host], action: 'route', server: 'dns-direct' }];
+  return outbound;
+}
+
+export function buildSingBoxConfig(profile: VlessProfile | null, rules: SingBoxRules, probe?: SingBoxProbe): Json {
+  const macos = rules.macos === true;
+  const selected = rules.routingMode === 'selected' ? processPatterns(rules.selectedApps, macos) : [];
+  const selectedMode = rules.routingMode === 'selected';
+  const systemDns = macos && selectedMode;
+  const blocked = processPatterns(rules.blockedApps, macos);
+  const bypass = selectedMode ? [] : processPatterns(rules.bypassApps, macos);
+  const cisco = processPatterns(rules.ciscoApps, macos);
+  const macCisco =
+    /^utun[0-9]+$/.test(rules.ciscoAdapter ?? '') &&
+    isIPv4(rules.ciscoAddress ?? '') &&
+    rules.ciscoAddress !== '0.0.0.0';
+  const adapter = cisco.length && (!macos || macCisco) ? rules.ciscoAdapter?.trim() : undefined;
+  const hasProcessRules = blocked.length > 0 || bypass.length > 0 || selected.length > 0 || cisco.length > 0;
+
+  if (!profile && (!systemDns || rules.selectedApps?.length || probe))
+    throw new Error('Без профиля доступны только локальные правила Sandbox на Mac.');
+  const outbound = profile ? vlessOutbound(profile) : null;
+  const dnsRules: Json[] = profile ? [{ domain: [profile.host], action: 'route', server: 'dns-direct' }] : [];
   if (blocked.length) dnsRules.unshift({ process_path_regex: blocked, action: 'reject' });
   if (bypass.length) dnsRules.push({ process_path_regex: bypass, action: 'route', server: 'dns-direct' });
 
@@ -151,7 +158,7 @@ export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, p
     log: { level: 'warn', timestamp: true },
     dns: {
       servers: [
-        { type: 'https', tag: 'dns-remote', server: '1.1.1.1', detour: 'proxy' },
+        ...(profile ? [{ type: 'https', tag: 'dns-remote', server: '1.1.1.1', detour: 'proxy' }] : []),
         { type: 'local', tag: 'dns-direct' },
       ],
       rules: dnsRules,
@@ -184,7 +191,7 @@ export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, p
         : []),
     ],
     outbounds: [
-      outbound,
+      ...(outbound ? [outbound] : []),
       { type: 'direct', tag: 'direct' },
       ...(adapter
         ? [

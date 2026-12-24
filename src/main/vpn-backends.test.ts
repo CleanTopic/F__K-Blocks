@@ -116,6 +116,47 @@ describe('sing-box backend probe', () => {
       expect(engine.start).toHaveBeenCalledOnce();
     }
   });
+  it('runs standalone Mac Cisco without remote DNS, a probe listener or VLESS', async () => {
+    const { files, written } = fakeFiles();
+    const { engine } = fakeEngine();
+    const probe = vi.fn(async () => false);
+    const pickPort = vi.fn(async () => 40123);
+    const backend = createSingBoxBackend({
+      engineRoot: '/test',
+      runDirectory: '/run',
+      files,
+      engine,
+      probe,
+      pickPort,
+      routeCommand: async () => ({ code: 0, output: 'interface: en0' }),
+    });
+    const rules = {
+      ...noRules,
+      macos: true,
+      routingMode: 'selected' as const,
+      ciscoApps: ['/Applications/Work.app'],
+      ciscoAdapter: 'utun4',
+      ciscoAddress: '10.0.0.2',
+    };
+    await backend.start({ kind: 'sandbox' }, rules, new AbortController().signal);
+    const json = [...written.values()][0];
+    const config = JSON.parse(json);
+    expect(config.inbounds).toMatchObject([{ type: 'tun', dns_mode: 'disabled' }]);
+    expect(config.outbounds).toMatchObject([{ tag: 'direct' }, { tag: 'cisco', bind_interface: 'utun4' }]);
+    expect(config.route.final).toBe('direct');
+    expect(json).not.toMatch(/proxy|vless|dns-remote/);
+    expect(await backend.probe()).toBe(true);
+    expect(probe).not.toHaveBeenCalled();
+    expect(pickPort).not.toHaveBeenCalled();
+    await backend.stop();
+    expect(await backend.probe()).toBe(false);
+    await expect(
+      backend.start({ kind: 'sandbox' }, { ...rules, macos: false }, new AbortController().signal),
+    ).rejects.toThrow();
+    await expect(
+      backend.start({ kind: 'sandbox' }, { ...rules, macKillSwitch: true }, new AbortController().signal),
+    ).rejects.toThrow();
+  });
   it('starts a local probe proxy with fresh credentials, keeps them out of the log, and probes through it', async () => {
     const { files, written } = fakeFiles();
     const { engine } = fakeEngine();

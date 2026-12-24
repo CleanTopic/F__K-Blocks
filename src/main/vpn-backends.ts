@@ -7,8 +7,7 @@ import { resolveViaDoh, type DohFetch } from './doh-resolve';
 import path from 'node:path';
 import { serializeAwgConfig } from '../vpn/awg';
 import { buildSingBoxConfig, serializeSingBoxConfig } from '../vpn/singbox-config';
-import type { VpnBackend, VpnRules } from './vpn-manager';
-import type { StoredProfile } from './vpn-store';
+import type { VpnBackend } from './vpn-manager';
 import { probeTunnel, type ProbeProxy } from './vpn-probe';
 import type { VpnEngineProcess } from './vpn-process';
 
@@ -76,10 +75,11 @@ export function createSingBoxBackend(options: SingBoxBackendOptions): VpnBackend
   const configFile = path.join(options.runDirectory, 'sing-box.json');
   const engine = options.engine;
   let proxy: ProbeProxy | null = null;
+  let local = false;
   return {
     isInstalled: () => files.exists(path.join(options.engineRoot, SINGBOX_EXECUTABLE)),
-    async start(profile: StoredProfile, rules: VpnRules, signal) {
-      if (profile.kind !== 'vless') throw new Error('Этот профиль запускается другим движком.');
+    async start(profile, rules, signal) {
+      if (profile.kind === 'awg') throw new Error('Этот профиль запускается другим движком.');
       // Resolve before installing TUN routes. Only pin the dial address for this run, preserving TLS SNI.
       if (rules.macos && rules.routingMode === 'selected') {
         // Sample both IPv4 halves. An idle utun or a private corporate route alone is harmless.
@@ -95,26 +95,36 @@ export function createSingBoxBackend(options: SingBoxBackendOptions): VpnBackend
             'Другой VPN уже направляет интернет через туннель. Отключите его перед запуском Sandbox, чтобы сохранить доступ к сети.',
           );
       }
-      const vless = profile.vless;
+      if (
+        profile.kind === 'sandbox' &&
+        (rules.macKillSwitch || !rules.macos || rules.routingMode !== 'selected' || rules.selectedApps.length)
+      )
+        throw new Error('Для этого режима требуется VLESS.');
+      const vless = profile.kind === 'vless' ? profile.vless : null;
       // Strict DNS closes the system resolver, so the name goes over HTTPS to a fixed address instead.
-      const host = isIP(vless.host)
-        ? vless.host
-        : rules.strictDns
-          ? await resolveViaDoh(vless.host, options.dohFetch)
-          : await lookup(vless.host, { order: 'ipv4first' }).then(
-              ({ address }) => address,
-              () => {
-                throw new Error('Не удалось определить адрес сервера VPN. Проверьте DNS или выберите другой сервер.');
-              },
-            );
+      const host = !vless
+        ? ''
+        : isIP(vless.host)
+          ? vless.host
+          : rules.strictDns
+            ? await resolveViaDoh(vless.host, options.dohFetch)
+            : await lookup(vless.host, { order: 'ipv4first' }).then(
+                ({ address }) => address,
+                () => {
+                  throw new Error('Не удалось определить адрес сервера VPN. Проверьте DNS или выберите другой сервер.');
+                },
+              );
       signal.throwIfAborted();
-      proxy = {
-        port: await (options.pickPort ?? freePort)(),
-        username: randomBytes(8).toString('hex'),
-        password: randomBytes(16).toString('hex'),
-      };
-      const secrets = [vless.uuid, vless.publicKey ?? '', vless.shortId, proxy.username, proxy.password];
-      const config = buildSingBoxConfig({ ...vless, host }, rules, proxy);
+      proxy = vless
+        ? {
+            port: await (options.pickPort ?? freePort)(),
+            username: randomBytes(8).toString('hex'),
+            password: randomBytes(16).toString('hex'),
+          }
+        : null;
+      const secrets =
+        vless && proxy ? [vless.uuid, vless.publicKey ?? '', vless.shortId, proxy.username, proxy.password] : [];
+      const config = buildSingBoxConfig(vless ? { ...vless, host } : null, rules, proxy ?? undefined);
       // Level "info" prints the "started" marker; everything but warnings is dropped by SINGBOX_KEEP.
       (config.log as Record<string, unknown>).level = 'info';
       await files.write(configFile, serializeSingBoxConfig(config));
@@ -131,26 +141,33 @@ export function createSingBoxBackend(options: SingBoxBackendOptions): VpnBackend
           {
             executable: SINGBOX_EXECUTABLE,
             args: ['run', '-c', configFile, '--disable-color'],
-            ...(rules.macos && rules.macKillSwitch ? { macKillSwitch: { host, port: vless.port } } : {}),
+            ...(vless && rules.macos && rules.macKillSwitch ? { macKillSwitch: { host, port: vless.port } } : {}),
             readyPattern: SINGBOX_READY,
             keepPattern: SINGBOX_KEEP,
             secrets,
           },
           signal,
         );
+        local = !vless;
       } catch (error) {
         await files.remove(configFile).catch(() => undefined);
         throw error;
       }
     },
     async stop() {
+      local = false;
       proxy = null;
       await engine.stop();
       await files.remove(configFile).catch(() => undefined);
     },
     isRunning: () => engine.isRunning(),
     killNow: () => engine.killNow?.(),
-    probe: () => (proxy ? (options.probe ?? probeTunnel)(proxy) : Promise.resolve(false)),
+    probe: () =>
+      local
+        ? Promise.resolve(engine.isRunning())
+        : proxy
+          ? (options.probe ?? probeTunnel)(proxy)
+          : Promise.resolve(false),
     onExit: (listener) => engine.onExit(() => listener()),
     getLog: () => engine.getLog(),
     async cleanup() {
@@ -243,7 +260,7 @@ export function createAwgBackend(options: AwgBackendOptions): VpnBackend {
 
   return {
     isInstalled: () => files.exists(path.join(options.engineRoot, AWG_EXECUTABLE)),
-    async start(profile: StoredProfile, _rules, signal) {
+    async start(profile, _rules, signal) {
       if (profile.kind !== 'awg') throw new Error('Этот профиль запускается другим движком.');
       await uninstall().catch(() => undefined); // a leftover service of a crashed run
       await files.write(confFile, serializeAwgConfig(profile.awg));

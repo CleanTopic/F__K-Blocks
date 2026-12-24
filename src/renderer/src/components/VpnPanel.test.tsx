@@ -98,6 +98,17 @@ describe('VpnPanel on macOS', () => {
     expect(html).toContain('не гарантированы');
   });
 
+  it('starts standalone Cisco from Mac Sandbox without an imported VLESS profile', () => {
+    const state: Partial<VpnState> = {
+      macos: true,
+      settings: { ...defaultVpnSettings(), experimental: true },
+      appRoutes: [{ path: '/Applications/Work.app', route: 'cisco' }],
+    };
+    const off = render(true, false, false, state);
+    expect(off).toContain('Запустить Sandbox');
+    expect(off).not.toContain(t.needsProfile);
+    expect(render(true, false, true, state)).toContain('Остановить Sandbox');
+  });
   it('offers status and opening the native Cisco client, but not Windows isolation or credentials', () => {
     const html = render(true, false, false, {
       macos: true,

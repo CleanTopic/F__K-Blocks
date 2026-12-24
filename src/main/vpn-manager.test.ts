@@ -232,6 +232,34 @@ describe('VpnManager on macOS', () => {
     expect((await h.manager.getState()).settings.routingMode).toBe('all');
     await h.manager.close();
   });
+  it.each(['cisco', 'block', 'direct'] as const)(
+    'starts Mac %s without reading or testing a VLESS profile',
+    async (route) => {
+      const h = harness({
+        macos: true,
+        cisco: true,
+        settings: { activeProfileId: null, macRoutes: [{ path: '/Applications/Test.app', route }] },
+      });
+      const get = vi.spyOn(h.profiles, 'get');
+      const start = vi.spyOn(h.vless, 'start');
+      const result = await h.manager.connect();
+      expect(result.ok && result.state.phase).toBe('on');
+      expect(get).not.toHaveBeenCalled();
+      expect(start.mock.calls[0][0]).toEqual({ kind: 'sandbox' });
+      await h.manager.disconnect();
+      expect(h.vless.isRunning()).toBe(false);
+      await h.manager.close();
+    },
+  );
+  it('does not silently replace a missing VLESS profile with direct access', async () => {
+    const h = harness({
+      macos: true,
+      settings: { activeProfileId: null, macRoutes: [{ path: '/Applications/Test.app', route: 'vless' }] },
+    });
+    expect((await h.manager.connect()).ok).toBe(false);
+    expect(h.vless.calls).toHaveLength(0);
+    await h.manager.close();
+  });
   it('routes Mac bundles to the verified Cisco tunnel without Windows firewall rules', async () => {
     const path = '/Applications/Work.app';
     const routes = [{ path, route: 'cisco' }];
