@@ -2,7 +2,7 @@
  * VPN settings: validation of the program lists and of the stored VPN preferences.
  * Pure module (no Node/Electron imports); the main process is the only authority that persists it.
  */
-import type { VpnRoutingMode, VpnSettings } from './contracts';
+import type { AppRule, VpnRoutingMode, VpnSettings } from './contracts';
 
 export const isChatGptPackage = (file: string): boolean =>
   /[\\/]WindowsApps[\\/]OpenAI\.Codex_[^\\/]+[\\/]app[\\/]ChatGPT\.exe$/i.test(file);
@@ -90,7 +90,8 @@ export const isRoutingMode = (value: unknown): value is VpnRoutingMode => value 
 export const appKey = (path: string): string => path.toLowerCase();
 
 /** The file name of a validated path, for display. */
-export const appFileName = (path: string): string => path.slice(path.lastIndexOf('\\') + 1);
+export const appFileName = (path: string): string =>
+  path.slice(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1);
 
 /** Adds `path` to `list` unless an equal one exists; returns the new list. */
 export function withApp(list: readonly string[], path: string): string[] {
@@ -99,6 +100,32 @@ export function withApp(list: readonly string[], path: string): string[] {
 
 export function withoutApp(list: readonly string[], path: string): string[] {
   return list.filter((item) => appKey(item) !== appKey(path));
+}
+
+export function isMacBundle(path: unknown): path is string {
+  return (
+    typeof path === 'string' &&
+    path.length <= 1024 &&
+    /^\/(?:System\/(?:Volumes\/Preboot\/Cryptexes\/App\/System\/)?|Users\/[^/]+\/)?Applications\/(?:[^/]+\/){0,2}[^/]+\.app$/.test(
+      path,
+    ) &&
+    !/\p{Cc}/u.test(path) &&
+    !path.split('/').some((part) => part === '.' || part === '..')
+  );
+}
+
+export function macAppRules(raw: unknown): AppRule[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_VPN_APPS) return null;
+  const seen = new Set<string>();
+  const rules: AppRule[] = [];
+  for (const item of raw) {
+    if (!isRecord(item) || !isMacBundle(item.path) || seen.has(appKey(item.path))) return null;
+    const route = item.route;
+    if (route !== 'direct' && route !== 'block' && route !== 'vless') return null;
+    seen.add(appKey(item.path));
+    rules.push({ path: item.path, route });
+  }
+  return rules;
 }
 
 export function parseAppList(raw: unknown): string[] {
@@ -124,6 +151,9 @@ export function parseVpnSettings(raw: unknown, knownProfileIds?: ReadonlySet<str
   if (isRoutingMode(raw.routingMode)) result.routingMode = raw.routingMode;
   if (typeof raw.killSwitch === 'boolean') result.killSwitch = raw.killSwitch;
   if (typeof raw.strictDns === 'boolean') result.strictDns = raw.strictDns;
+  if (raw.macKillSwitch === true) result.macKillSwitch = true;
+  const macRoutes = macAppRules(raw.macRoutes);
+  if (macRoutes?.length) result.macRoutes = macRoutes;
   result.blockedApps = parseAppList(raw.blockedApps);
   const notBlocked = (path: string) => !result.blockedApps.some((item) => appKey(item) === appKey(path));
   const cisco = parseAppList(raw.ciscoApps).filter(notBlocked);

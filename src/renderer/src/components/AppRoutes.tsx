@@ -5,6 +5,7 @@ import type { VpnHandle } from '../hooks/useVpn';
 import { ProgramPicker } from './InstalledTiles';
 
 const labels: Record<AppRoute, string> = {
+  block: 'Запретить',
   cisco: 'Cisco',
   vless: 'VLESS',
   zapret: 'zapret',
@@ -19,6 +20,9 @@ export function assignRoute(rules: AppRule[], path: string, route: AppRoute | ''
 }
 
 interface Props {
+  macos?: boolean;
+  canConnect?: boolean;
+  fullMac?: boolean;
   saved: AppRule[];
   busy: boolean;
   live: boolean;
@@ -27,9 +31,10 @@ interface Props {
   exec: (command: Parameters<VpnHandle['run']>[0]) => Promise<boolean>;
 }
 
-export function AppRoutes({ saved, busy, exec, onSaved, live, vless }: Props) {
+export function AppRoutes({ macos, fullMac, canConnect, saved, busy, exec, onSaved, live, vless }: Props) {
   const [draft, setDraft] = useState<AppRule[] | null>(null);
   const [report, setReport] = useState<RouteReport>();
+  const safari = macos && (draft ?? saved).find((r) => r.path.endsWith('/Safari.app'));
   const samples = new Map(report?.apps.map((sample) => [appKey(sample.path), sample]));
   const rules = draft ?? saved;
   const removesLast = saved.some((rule) => rule.route === 'vless') && !rules.some((rule) => rule.route === 'vless');
@@ -39,7 +44,17 @@ export function AppRoutes({ saved, busy, exec, onSaved, live, vless }: Props) {
     <section className="block installed-programs" aria-labelledby="app-routes">
       <div className="section-head">
         <h2 id="app-routes">Маршруты приложений</h2>
-        {vless && (
+        {macos && canConnect && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy || dirty || (!fullMac && !rules.length)}
+            onClick={() => void exec((api) => api.connect())}
+          >
+            {fullMac ? 'Подключить VPN для всего Mac' : 'Подключить VPN'}
+          </button>
+        )}
+        {!macos && vless && (
           <button
             type="button"
             className="btn"
@@ -50,19 +65,44 @@ export function AppRoutes({ saved, busy, exec, onSaved, live, vless }: Props) {
           </button>
         )}
       </div>
-      <p className="section-hint" id="program-protection">
-        Выберите маршрут под значком программы. «По умолчанию» снимает назначение. Для отдельных сетевых процессов
-        добавьте свои правила.
-      </p>
-      <p className="section-hint">
-        Для Cisco нужен подключённый адаптер и разрешение шлюза. Блокировка других адресов для программы сохраняется
-        после отключения Cisco. Для VLESS выберите и подключите профиль VLESS. Назначение включает Kill switch и режим
-        «Только выбранные программы». Для zapret отключите встроенный VPN и включите zapret на прямом соединении.
-        «Напрямую» следует маршрутам Windows. Для некоторых сайтов Cisco может направлять через VPN даже программы без
-        назначения.
-      </p>
-      <RouteDiagnostics report={report} update={setReport} busy={busy} />
+      {macos ? (
+        <p className="section-hint" id="program-protection">
+          {fullMac
+            ? 'Включён Kill Switch для всего Mac. Весь разрешённый трафик пойдёт через VPN.'
+            : !rules.length
+              ? 'Выберите приложения. Для полного VPN без правил откройте вкладку VPN.'
+              : rules.some((r) => r.route === 'vless')
+                ? 'Через VPN пойдут только приложения с меткой VLESS. Остальные выйдут напрямую, кроме запрещённых.'
+                : 'Все приложения, кроме запрещённых, выйдут напрямую.'}{' '}
+          «По умолчанию» снимает назначение.{' '}
+          {!fullMac &&
+            'DNS остаётся системным, включая запросы выбранных приложений. Имена сайтов могут быть видны DNS-серверу сети.'}{' '}
+          {safari && (
+            <strong>
+              {safari.path === '/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app'
+                ? 'Правило Safari охватывает его отдельный сетевой процесс WebKit. Для проверки откройте новое соединение.'
+                : 'Safari может открывать соединения через общий процесс WebKit. Для вкладок маршрут и запрет не гарантированы.'}
+            </strong>
+          )}
+        </p>
+      ) : (
+        <>
+          <p className="section-hint" id="program-protection">
+            Выберите маршрут под значком программы. «По умолчанию» снимает назначение. Для отдельных сетевых процессов
+            добавьте свои правила.
+          </p>
+          <p className="section-hint">
+            Для Cisco нужен подключённый адаптер и разрешение шлюза. Блокировка других адресов для программы сохраняется
+            после отключения Cisco. Для VLESS выберите и подключите профиль VLESS. Назначение включает Kill switch и
+            режим «Только выбранные программы». Для zapret отключите встроенный VPN и включите zapret на прямом
+            соединении. «Напрямую» следует маршрутам Windows. Для некоторых сайтов Cisco может направлять через VPN даже
+            программы без назначения.
+          </p>
+          <RouteDiagnostics report={report} update={setReport} busy={busy} />
+        </>
+      )}
       <ProgramPicker
+        macos={macos}
         titleId="app-routes"
         busy={busy}
         apps={rules.map(({ path }) => path)}
@@ -77,11 +117,17 @@ export function AppRoutes({ saved, busy, exec, onSaved, live, vless }: Props) {
                 onChange={(event) => setDraft(assignRoute(rules, path, event.target.value as AppRoute | ''))}
               >
                 <option value="">По умолчанию</option>
-                {Object.entries(labels).map(([route, label]) => (
-                  <option key={route} value={route} disabled={route === 'vless' && !vless}>
-                    {label}
-                  </option>
-                ))}
+                {Object.entries(labels)
+                  .filter(([id]) => (macos ? id !== 'cisco' && id !== 'zapret' : id !== 'block'))
+                  .map(([route, label]) => (
+                    <option
+                      key={route}
+                      value={route}
+                      disabled={(route === 'vless' && !vless) || (fullMac && route !== 'block')}
+                    >
+                      {label}
+                    </option>
+                  ))}
               </select>
               {sample && (
                 <small className="tcp-sample">
@@ -95,16 +141,21 @@ export function AppRoutes({ saved, busy, exec, onSaved, live, vless }: Props) {
         {() =>
           dirty && (
             <div className="sandbox-draft">
-              <p role="status">
-                Назначения заменят конфликтующие правила выбранных программ. VLESS может переподключиться, а zapret —
-                перезапуститься.
-              </p>
-              {removesLast && (
-                <p role="alert">
-                  Вы снимаете последнее назначение VLESS. Активный VLESS отключится. Режим «Только выбранные программы»
-                  сохранится.
+              {!macos && (
+                <p role="status">
+                  Назначения заменят конфликтующие правила выбранных программ. VLESS может переподключиться, а zapret —
+                  перезапуститься.
                 </p>
               )}
+              {removesLast &&
+                (macos ? (
+                  <p role="alert">После сохранения ни одно приложение не будет направлено через VLESS из Sandbox.</p>
+                ) : (
+                  <p role="alert">
+                    Вы снимаете последнее назначение VLESS. Активный VLESS отключится. Режим «Только выбранные
+                    программы» сохранится.
+                  </p>
+                ))}
               <div className="vpn-controls">
                 <button
                   type="button"

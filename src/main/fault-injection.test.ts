@@ -64,6 +64,7 @@ class World {
     }
   }
   killSwitch = {
+    clearDns: async () => undefined,
     requestClose: async () => undefined,
     apply: async (programs: readonly string[]) => {
       this.firewallCall();

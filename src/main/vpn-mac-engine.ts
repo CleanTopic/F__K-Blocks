@@ -1,3 +1,4 @@
+import { macKillSwitchRelease, macKillSwitchScript } from './mac-kill-switch';
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { chmod, copyFile, mkdir, open, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -19,7 +20,8 @@ import type { RunOnceResult, VpnEngineProcess, VpnEngineSpec } from './vpn-proce
  *      process disappears (crash, force quit) or when sing-box exits.
  * So disconnecting needs no second password and a crash of the app never leaves the tunnel up.
  */
-export const MAC_TUN_SCRIPT = `
+function supervisorScript(guard?: VpnEngineSpec['macKillSwitch']) {
+  return `
 APPPID="$1"; STOP="$2"; LOG="$3"; PIDF="$4"; EXITF="$5"; SRC="$6"; SHA="$7"; CFG="$8"
 set -u
 umask 077
@@ -32,7 +34,11 @@ done
 exec >> "$LOG" 2>&1
 echo "fkb-supervisor: start uid=$(/usr/bin/id -u) pid=$$"
 DIR="$(/usr/bin/mktemp -d /var/run/fkb-vpn.XXXXXXXX)" || { echo "fkb-supervisor: mktemp failed"; exit 70; }
-finish() { /bin/rm -rf "$DIR"; }
+FKB_OWNS_PF=no
+finish() {
+${guard ? macKillSwitchRelease : ''}
+  /bin/rm -rf "$DIR"
+}
 echo "$$" > "$PIDF"
 /bin/chmod 644 "$PIDF" 2>/dev/null
 if ! /bin/cp "$SRC" "$DIR/sing-box" || ! /bin/cp "$CFG" "$DIR/config.json"; then
@@ -47,8 +53,10 @@ fi
 /usr/bin/xattr -c "$DIR/sing-box" 2>/dev/null
 /bin/chmod 700 "$DIR/sing-box"
 cd "$DIR" || exit 74
+${guard ? macKillSwitchScript(guard.host, guard.port) : ''}
 "$DIR/sing-box" run -c "$DIR/config.json" --disable-color &
 CHILD=$!
+${guard ? 'fkb_allow_tun "$CHILD" || { /bin/kill -TERM "$CHILD"; wait "$CHILD"; finish; exit 74; }' : ''}
 while /bin/kill -0 "$CHILD" 2>/dev/null && /bin/kill -0 "$APPPID" 2>/dev/null && [ ! -e "$STOP" ]; do
   /bin/sleep 1
 done
@@ -61,9 +69,12 @@ fi
 wait "$CHILD" 2>/dev/null
 echo "$?" > "$EXITF"
 /bin/chmod 644 "$EXITF" 2>/dev/null
+${guard ? `while /bin/kill -0 "$APPPID" 2>/dev/null && [ ! -e "$STOP" ]; do /bin/sleep 1; done` : ''}
 finish
 exit 0
 `;
+}
+export const MAC_TUN_SCRIPT = supervisorScript();
 
 export const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
 
@@ -72,10 +83,10 @@ export const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\
  * privileges` does not let a background job outlive the call, so the osascript process lives as long as the VPN and
  * its end is the end of the supervisor.
  */
-export function buildSupervisorCommand(args: readonly string[]): string {
+export function buildSupervisorCommand(args: readonly string[], guard?: VpnEngineSpec['macKillSwitch']): string {
   if (args.length !== 8 || args.some((arg) => arg.includes('\0') || arg.includes('\n')))
     throw new TypeError('Invalid supervisor arguments.');
-  return `/bin/sh -c ${shellQuote(MAC_TUN_SCRIPT)} fkb-vpn ${args.map(shellQuote).join(' ')}`;
+  return `/bin/sh -c ${shellQuote(supervisorScript(guard))} fkb-vpn ${args.map(shellQuote).join(' ')}`;
 }
 
 export interface ElevatedRun {
@@ -219,6 +230,7 @@ export function createMacTunEngine(options: MacTunEngineOptions): VpnEngineProce
   async function readNew(offset: number, spec: Pick<VpnEngineSpec, 'keepPattern' | 'secrets' | 'readyPattern'>) {
     let handle;
     let ready = false;
+    let protectedReady = false;
     try {
       handle = await open(files.log, 'r');
       const { size } = await handle.stat();
@@ -232,10 +244,11 @@ export function createMacTunEngine(options: MacTunEngineOptions): VpnEngineProce
       for (const raw of text.slice(0, end).split(/\r\n|\n|\r/)) {
         if (!raw) continue;
         if (spec.readyPattern?.test(raw)) ready = true;
+        if (raw === 'fkb-supervisor: protected') protectedReady = true;
         if (spec.keepPattern && !spec.keepPattern.test(raw) && !/^(fkb-supervisor:|ERROR )/.test(raw)) continue;
         log.write('stderr', `${redactSecrets(raw, spec.secrets ?? [])}\n`);
       }
-      return { offset: offset + Buffer.byteLength(text.slice(0, end + 1)), ready };
+      return { offset: offset + Buffer.byteLength(text.slice(0, end + 1)), ready, protectedReady };
     } catch {
       return { offset, ready };
     } finally {
@@ -259,6 +272,7 @@ export function createMacTunEngine(options: MacTunEngineOptions): VpnEngineProce
           while (alive(pid) && Date.now() < second) await sleep(150);
         }
       }
+      if (alive(pid)) throw new Error('Служба VPN ещё работает. Повторите отключение.');
       await rm(files.engine, { force: true }).catch(() => undefined);
       if (supervisor === pid) supervisor = null;
       if (monitor) clearInterval(monitor);
@@ -291,17 +305,25 @@ export function createMacTunEngine(options: MacTunEngineOptions): VpnEngineProce
         await writeFile(files.log, '', { mode: 0o600 });
         if (signal.aborted) throw stopped();
         log.note('--- запуск VPN ---');
-        const command = buildSupervisorCommand([
-          String(options.appPid ?? process.pid),
-          files.stop,
-          files.log,
-          files.pid,
-          files.exit,
-          files.engine,
-          sha,
-          config,
-        ]);
-        const elevation = elevate(command, 'F__K Blocks включит VPN: создаст сетевой туннель.');
+        const command = buildSupervisorCommand(
+          [
+            String(options.appPid ?? process.pid),
+            files.stop,
+            files.log,
+            files.pid,
+            files.exit,
+            files.engine,
+            sha,
+            config,
+          ],
+          spec.macKillSwitch,
+        );
+        const elevation = elevate(
+          command,
+          spec.macKillSwitch
+            ? 'F__K Blocks включит VPN и Kill Switch для всего Mac. Прямой доступ к сети будет ограничен.'
+            : 'F__K Blocks включит VPN: создаст сетевой туннель.',
+        );
         let ended: { code: number | null; output: string } | null = null;
         void elevation.done.then((result) => (ended = result));
         // The password dialog is open until the user answers; the supervisor writes its pid first thing after that.
@@ -312,7 +334,11 @@ export function createMacTunEngine(options: MacTunEngineOptions): VpnEngineProce
           if (pid === null) await sleep(100);
         }
         if (pid === null) pid = await readPid();
-        if (pid === null || signal.aborted) {
+        if (pid !== null && signal.aborted) {
+          supervisor = pid;
+          throw stopped();
+        }
+        if (pid === null) {
           elevation.cancel?.();
           const finished = ended as { code: number | null; output: string } | null;
           const tail = (await readFile(files.log, 'utf8').catch(() => '')).trim().split('\n').slice(-5).join(' | ');
@@ -332,6 +358,9 @@ export function createMacTunEngine(options: MacTunEngineOptions): VpnEngineProce
 
         await new Promise<void>((resolve, reject) => {
           let settled = false;
+          let engineReady = false,
+            filterReady = !spec.macKillSwitch,
+            reportedCrash = false;
           let offset = 0;
           let busy = false;
           const began = Date.now();
@@ -342,7 +371,7 @@ export function createMacTunEngine(options: MacTunEngineOptions): VpnEngineProce
             if (error) reject(error);
             else resolve();
           };
-          const onAbort = () => void stop().finally(() => finish(stopped()));
+          const onAbort = () => void stop().then(() => finish(stopped()), finish);
           signal.addEventListener('abort', onAbort, { once: true });
           const tick = async () => {
             if (busy) return;
@@ -353,10 +382,29 @@ export function createMacTunEngine(options: MacTunEngineOptions): VpnEngineProce
               busy = false;
             }
           };
+          const notifyExit = (code: number | null) => {
+            for (const listener of exits) {
+              try {
+                listener(code);
+              } catch {
+                /* listener errors must not affect cleanup */
+              }
+            }
+          };
           const poll = async () => {
             const next = await readNew(offset, spec);
             offset = next.offset;
-            if (next.ready) {
+            engineReady ||= next.ready;
+            filterReady ||= !!next.protectedReady;
+            const exitCode =
+              spec.macKillSwitch && !reportedCrash && !stopping && alive(pid) ? await readExitCode() : null;
+            if (exitCode !== null) {
+              reportedCrash = true;
+              if (!settled) finish(new Error('VPN остановился во время запуска Kill Switch.'));
+              else notifyExit(exitCode);
+              return;
+            }
+            if (!settled && engineReady && filterReady && alive(pid)) {
               await rm(files.engine, { force: true });
               finish();
             }
@@ -368,15 +416,16 @@ export function createMacTunEngine(options: MacTunEngineOptions): VpnEngineProce
               log.flush();
               log.note(`--- VPN остановлен, код ${code === null ? 'нет' : code} ---`);
               await clearControlFiles();
-              for (const listener of exits) {
-                try {
-                  listener(code);
-                } catch {
-                  /* listener errors must not affect cleanup */
-                }
-              }
-              finish(new Error('Движок VPN завершился до подтверждения запуска.'));
+              if (!reportedCrash) notifyExit(code);
+              finish(
+                new Error(
+                  spec.macKillSwitch
+                    ? 'Не удалось включить VPN и Kill Switch. Проверьте журнал и состояние сетевого фильтра.'
+                    : 'Движок VPN завершился до подтверждения запуска.',
+                ),
+              );
             } else if (!settled && Date.now() - began > readyTimeout) {
+              if (spec.macKillSwitch) return finish(new Error('Не удалось подтвердить запуск VPN и Kill Switch.'));
               // Alive but silent: count it as started, like the other engines do.
               finish();
             }

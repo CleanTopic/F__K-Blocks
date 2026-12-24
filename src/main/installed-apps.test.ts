@@ -1,9 +1,26 @@
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { installedAppCatalog, parseInstalledApps } from './installed-apps';
+import { scanMacApps, installedAppCatalog, parseInstalledApps } from './installed-apps';
 
 const app = { name: 'Браузер', path: 'C:\\Apps\\Browser.exe', icon: null };
 
 describe('installed programs', () => {
+  it('discovers bundles in subfolders without exposing nested helpers or incomplete apps', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mac-apps-'));
+    try {
+      const path = join(root, 'Tools', 'Demo.app');
+      for (const bundle of [path, join(path, 'Helper.app')]) {
+        await mkdir(join(bundle, 'Contents'), { recursive: true });
+        await writeFile(join(bundle, 'Contents', 'Info.plist'), '');
+      }
+      await mkdir(join(root, 'Empty.app'));
+      expect(await scanMacApps([root])).toEqual([{ path, name: 'Demo', icon: null }]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it('keeps normalized local executables, prefers the first shortcut name and drops supplied icons', () => {
     const rows = [
       { name: app.name, path: 'c:/Apps/Browser.exe', icon: 'https://example.test' },

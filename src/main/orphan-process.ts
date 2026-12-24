@@ -1,9 +1,24 @@
-import { execFile } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { powerShellArgs } from './vpn-killswitch';
 import { powerShellExe, taskkill } from './windows-paths';
 import { setTimeout as sleep } from 'node:timers/promises';
+
+export const exited = (target: ChildProcess) => target.exitCode !== null || target.signalCode !== null;
+export const waitForExit = (target: ChildProcess, ms: number) =>
+  new Promise<boolean>((resolve) => {
+    if (exited(target)) return resolve(true);
+    const done = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    const timer = setTimeout(() => {
+      target.removeListener('exit', done);
+      resolve(exited(target));
+    }, ms);
+    target.once('exit', done);
+  });
 
 /** Command line of a running process, or null when there is no such process. */
 export type CommandOf = (pid: number) => Promise<string | null>;
@@ -76,13 +91,17 @@ export type ImageOf = (pid: number) => Promise<string | null>;
  */
 export const IMAGE_OF_SCRIPT =
   '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); ' +
-  '$p = Get-Process -Id ([int]$env:FKB_ORPHAN_PID) -ErrorAction SilentlyContinue; if ($p) { $p.Path }';
+  '$p = Get-Process -Id ([int]$env:FKB_ORPHAN_PID) -ErrorAction SilentlyContinue; if ($p) { if (!$p.Path) { exit 1 }; $p.Path }; exit 0';
+
+function orphanError(message: string) {
+  return Object.assign(new Error(message), { code: 'FKB_ORPHAN' });
+}
 
 /**
  * The pid goes through the environment, never into the script text, so nothing can be injected into the command.
  */
 export function windowsImageOf(pid: number): Promise<string | null> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     execFile(
       powerShellExe(),
       powerShellArgs(IMAGE_OF_SCRIPT),
@@ -94,7 +113,8 @@ export function windowsImageOf(pid: number): Promise<string | null> {
       },
       (error, stdout) => {
         const text = String(stdout).trim();
-        resolve(error || !text ? null : text);
+        if (error) reject(orphanError('Не удалось проверить предыдущий процесс движка Windows.'));
+        else resolve(text || null);
       },
     );
   });
@@ -124,14 +144,22 @@ export async function reapOrphanImage(
   } catch {
     return false;
   }
-  await forgetPid(pidFile);
-  if (!Number.isInteger(pid) || pid <= 4 || pid === process.pid) return false;
-  const image = await imageOf(pid);
-  if (!image || !sameImage(image, expectedImage)) return false;
-  await kill(pid);
-  for (let i = 0; i < 20; i++) {
-    if (!(await imageOf(pid))) return true;
-    await sleep(100);
+  const image = Number.isInteger(pid) && pid > 4 && pid !== process.pid ? await imageOf(pid) : null;
+  if (!image || !sameImage(image, expectedImage)) {
+    await forgetPid(pidFile);
+    return false;
   }
-  return true;
+  await kill(pid);
+  const deadline = Date.now() + 2000;
+  do {
+    const current = await imageOf(pid);
+    if (!current || !sameImage(current, expectedImage)) {
+      await forgetPid(pidFile);
+      return true;
+    }
+    await sleep(100);
+  } while (Date.now() < deadline);
+  throw orphanError(
+    `Не удалось остановить ${path.win32.basename(expectedImage)} (PID ${pid}). Повторите запуск после завершения процесса.`,
+  );
 }

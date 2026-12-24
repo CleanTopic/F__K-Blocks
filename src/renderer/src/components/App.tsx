@@ -187,7 +187,7 @@ export function App() {
       />
       {(starting || installing) && <UpdateSplash installing={installing} />}
       <div className="workspace" hidden={starting || installing}>
-        <Sidebar view={view} onNavigate={navigate} hidden={macPort ? ['sandbox'] : []} />
+        <Sidebar view={view} onNavigate={navigate} />
         <main className="main" ref={main} tabIndex={-1}>
           <div className="content">
             <PageHeading view={view} />

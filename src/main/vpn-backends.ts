@@ -116,6 +116,7 @@ export function createSingBoxBackend(options: SingBoxBackendOptions): VpnBackend
           {
             executable: SINGBOX_EXECUTABLE,
             args: ['run', '-c', configFile, '--disable-color'],
+            ...(rules.macos && rules.macKillSwitch ? { macKillSwitch: { host, port: vless.port } } : {}),
             readyPattern: SINGBOX_READY,
             keepPattern: SINGBOX_KEEP,
             secrets,

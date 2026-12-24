@@ -23,6 +23,8 @@ import type {
 } from '../shared/contracts';
 import type { ServicePlan } from '../shared/service-plan';
 
+const STUCK_ENGINE = 'Не удалось остановить процесс движка. Завершите winws2.exe в диспетчере задач.';
+
 export const NO_SERVICES_MESSAGE =
   'Нет включённых сервисов для проверки. Включите хотя бы один сервис в разделе «Сервисы и исключения».';
 
@@ -490,6 +492,8 @@ export class ZapretOrchestrator {
             this.preferences = { enabled: true, lastStrategy: strategy.id };
             // Remembering the strategy is best-effort: a write failure must not discard a working strategy.
             await this.savePreferences();
+            if (controller.signal.aborted) throw abortError();
+            if (!this.deps.engine.isRunning()) throw new Error('Движок zapret остановился.');
             this.publish({
               ...this.state,
               phase: 'on',
@@ -505,7 +509,7 @@ export class ZapretOrchestrator {
         } catch (error) {
           if (controller.signal.aborted || (error as Error)?.name === 'AbortError') throw abortError();
           // A strategy that cannot be confirmed is stopped before trying the next one.
-          if ((error as NodeJS.ErrnoException)?.code === 'EADDRINUSE') throw error;
+          if (['EADDRINUSE', 'FKB_ORPHAN'].includes((error as NodeJS.ErrnoException)?.code ?? '')) throw error;
           const reason = error instanceof Error ? error.message : String(error);
           note(false, reason);
           this.log(`Стратегия «${strategy.name}» не запущена: ${reason}`);
@@ -641,7 +645,8 @@ export class ZapretOrchestrator {
       );
     } catch (error) {
       if (active || this.deps.engine.isRunning()) await this.deps.engine.stop().catch(() => undefined);
-      this.retryOnWake = sawOffline;
+      const stuck = this.deps.engine.isRunning();
+      this.retryOnWake = sawOffline && !stuck;
       const timedOut = timedOutAfterMs !== null;
       const cancelled = !timedOut && (controller.signal.aborted || (error as Error)?.name === 'AbortError');
       if (timedOut) this.log(`Подбор стратегии прерван по таймауту (${timedOutAfterMs} мс).`);
@@ -649,18 +654,20 @@ export class ZapretOrchestrator {
         this.log(`Подбор стратегии завершился ошибкой: ${error instanceof Error ? error.message : String(error)}`);
       this.publish({
         ...this.state,
-        phase: cancelled ? 'off' : 'error',
+        phase: cancelled && !stuck ? 'off' : 'error',
         enabled: false,
         progress: null,
-        detail: cancelled
-          ? 'Подбор отменён. Движок остановлен.'
-          : timedOut
-            ? autoTotal
-              ? `Автоподбор не уложился в ${Math.round(Number(timedOutAfterMs) / 60000)} мин (проверено ${autoChecked} из ${autoTotal} вариантов). Движок остановлен. ${AUTO_ADVICE}`
-              : `Не удалось подобрать стратегию за ${Math.round(Number(timedOutAfterMs) / 1000)} с. Движок остановлен.`
-            : error instanceof Error
-              ? error.message
-              : 'Не удалось включить защиту.',
+        detail: stuck
+          ? STUCK_ENGINE
+          : cancelled
+            ? 'Подбор отменён. Движок остановлен.'
+            : timedOut
+              ? autoTotal
+                ? `Автоподбор не уложился в ${Math.round(Number(timedOutAfterMs) / 60000)} мин (проверено ${autoChecked} из ${autoTotal} вариантов). Движок остановлен. ${AUTO_ADVICE}`
+                : `Не удалось подобрать стратегию за ${Math.round(Number(timedOutAfterMs) / 1000)} с. Движок остановлен.`
+              : error instanceof Error
+                ? error.message
+                : 'Не удалось включить защиту.',
         strategy: null,
       });
       return this.getState();
@@ -807,9 +814,7 @@ export class ZapretOrchestrator {
         phase: stuck ? 'error' : 'off',
         enabled: false,
         progress: null,
-        detail: stuck
-          ? 'Не удалось остановить процесс движка. Завершите winws2.exe в диспетчере задач.'
-          : 'Защита выключена.',
+        detail: stuck ? STUCK_ENGINE : 'Защита выключена.',
       });
     }
     return this.getState();

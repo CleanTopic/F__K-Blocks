@@ -172,8 +172,8 @@ export interface VpnProfileInfo {
  */
 export type VpnRoutingMode = 'all' | 'selected';
 
-/** Stored in preferences (v5, extended without a version bump: missing fields read as the defaults). App lists hold absolute Windows paths of .exe files. */
-export type AppRoute = 'cisco' | 'vless' | 'zapret' | 'direct';
+/** Stored in preferences (v5, extended without a version bump: missing fields read as the defaults). Windows rules use .exe paths and macRoutes uses absolute .app bundle paths. */
+export type AppRoute = 'block' | 'cisco' | 'vless' | 'zapret' | 'direct';
 export interface AppRule {
   path: string;
   route: AppRoute;
@@ -210,6 +210,8 @@ export interface CiscoStatus {
 }
 
 export interface VpnSettings {
+  macRoutes?: AppRule[];
+  macKillSwitch?: boolean;
   ciscoApps?: string[];
   zapretApps?: string[];
   /** The experimental mode switch; the VPN cannot be connected while it is off (default). */
@@ -225,8 +227,7 @@ export interface VpnSettings {
   killSwitch: boolean;
   /**
    * With the kill switch: no program may send a DNS query (UDP/TCP 53, DoT 853) except from the tunnel's own address,
-   * so while the tunnel is down the names of the selected programs cannot leak to the DNS servers of the physical
-   * network. The price: until the tunnel is back, no program resolves names. On by default.
+   * including automatic reconnects. Disconnecting or quitting restores system DNS but keeps program blocks.
    */
   strictDns: boolean;
   /** Programs whose traffic goes around the VPN (direct); used in `all` mode. */
@@ -248,8 +249,9 @@ export interface VpnState {
   detail: string;
   /** False outside Windows and macOS. */
   supported: boolean;
-  /** macOS: only VLESS through a TUN started with administrator rights; no Sandbox, kill switch, Cisco or AmneziaWG. */
+  /** macOS: only VLESS through a TUN started with administrator rights; no Cisco or AmneziaWG. */
   macos?: boolean;
+  macRecovery?: boolean;
   /** Whether the engine binary of the active profile is installed (see scripts/fetch-engines). */
   engineInstalled: boolean;
   /** Kill-switch firewall rules are installed right now (they outlive the app until explicitly unblocked). */

@@ -134,6 +134,18 @@ export const CLEAR_SCRIPT = `
 ${READ_RULES}
 Get-SandboxRules | Remove-NetFirewallRule
 `;
+// Keep both per-program blocks, including when a previous run left several generations of rules.
+export const CLEAR_DNS_SCRIPT = String.raw`
+${READ_RULES}
+function Get-SandboxDnsRules {
+  Get-SandboxRules | Where-Object { $_.Name -match '^FKB-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-dns-(UDP|TCP)-v[46]$' }
+}
+$dns = @(Get-SandboxDnsRules)
+if ($dns.Count) {
+  $dns | Remove-NetFirewallRule -ErrorAction Stop
+  if (Get-SandboxDnsRules) { throw 'DNS rules remain' }
+}
+`;
 export const QUERY_SCRIPT = `
 ${READ_RULES}
 if (Get-SandboxRules) { Write-Output 'present' } else { Write-Output 'absent' }
@@ -236,6 +248,12 @@ export class VpnKillSwitch {
   async clear(): Promise<void> {
     if ((await this.run(this.script(CLEAR_SCRIPT))).code !== 0)
       throw new Error('Не удалось снять блокировку брандмауэра.');
+  }
+
+  async clearDns(): Promise<void> {
+    if (this.group !== KILLSWITCH_GROUP) return;
+    if ((await this.run(CLEAR_DNS_SCRIPT)).code !== 0)
+      throw new Error('Не удалось снять блокировку DNS в брандмауэре Windows.');
   }
 
   /** Whether rules of the group exist (they survive a crash of the app, so this is asked at startup). */

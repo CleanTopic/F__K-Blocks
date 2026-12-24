@@ -11,6 +11,7 @@
  * Paths come from `normalizeAppPath` and are matched as whole-path, escaped, case-insensitive regular expressions
  * (`(?i)^...$`): Windows paths are case-insensitive, and an exact `process_path` would miss a different folder casing.
  */
+import { isMacBundle } from '../shared/vpn';
 import type { VlessProfile } from './vless';
 
 export const TUN_INTERFACE_NAME = 'fkb-vpn';
@@ -24,10 +25,7 @@ export interface SingBoxRules {
   selectedApps?: readonly string[];
   ciscoApps?: readonly string[];
   ciscoAdapter?: string;
-  /**
-   * macOS: the tunnel device is named by the system (utunN), strict routing and per-program rules do not exist there,
-   * so the whole machine goes through the tunnel and nothing else is configured.
-   */
+  /** macOS uses the system utun name and matches executables within app bundles. */
   macos?: boolean;
 }
 
@@ -41,8 +39,19 @@ export interface SingBoxProbe {
 type Json = Record<string, unknown>;
 
 // Match the complete Windows path, including any variation in drive or folder casing.
-function processPatterns(paths: readonly string[] = []): string[] {
-  return paths.map((path) => '(?i)^' + path.replace(/[.*+?^{}$()|[\]\\]/g, '\\$&') + '$');
+function processPatterns(paths: readonly string[] = [], macos = false): string[] {
+  return (macos ? paths.filter(isMacBundle) : paths).flatMap((path) => {
+    const escaped = path.replace(/[.*+?^{}$()|[\]\\]/g, '\\$&');
+    if (!macos) return ['(?i)^' + escaped + '$'];
+    const patterns = ['^' + escaped + '/Contents/.*$'];
+    // Safari on Sequoia uses a separate networking service. Never match the shared WKWebView helper.
+    if (path === '/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app') {
+      patterns.push(
+        String.raw`^/System/Volumes/Preboot/Cryptexes/App/System/Library/StagedFrameworks/Safari/WebKit\.framework/Versions/A/XPCServices/com\.apple\.WebKit\.Networking\.xpc/Contents/MacOS/com\.apple\.WebKit\.Networking$`,
+      );
+    }
+    return patterns;
+  });
 }
 
 function tlsSettings(profile: VlessProfile): Json | undefined {
@@ -76,11 +85,11 @@ function transportSettings(profile: VlessProfile): Json | undefined {
 
 export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, probe?: SingBoxProbe): Json {
   const macos = rules.macos === true;
-  const selectedMode = !macos && rules.routingMode === 'selected';
-  const blocked = macos ? [] : processPatterns(rules.blockedApps);
-  // Only the list of the current mode takes part: `bypass` is meaningless when everything else is direct anyway.
-  const bypass = selectedMode || macos ? [] : processPatterns(rules.bypassApps);
-  const selected = selectedMode ? processPatterns(rules.selectedApps) : [];
+  const selected = rules.routingMode === 'selected' ? processPatterns(rules.selectedApps, macos) : [];
+  const selectedMode = rules.routingMode === 'selected';
+  const systemDns = macos && selectedMode;
+  const blocked = processPatterns(rules.blockedApps, macos);
+  const bypass = selectedMode ? [] : processPatterns(rules.bypassApps, macos);
   const cisco = macos ? [] : processPatterns(rules.ciscoApps);
   const adapter = cisco.length ? rules.ciscoAdapter?.trim() : undefined;
   const hasProcessRules = blocked.length > 0 || bypass.length > 0 || selected.length > 0 || cisco.length > 0;
@@ -115,11 +124,13 @@ export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, p
         : { process_path_regex: cisco, action: 'reject' },
     );
   // Standard DNS needs no inspection. Keep DNS detection on other ports without parsing TLS, HTTP or QUIC.
-  routeRules.push(
-    { port: 53, action: 'hijack-dns' },
-    { action: 'sniff', sniffer: ['dns'] },
-    { protocol: 'dns', action: 'hijack-dns' },
-  );
+  // macOS resolves names in a shared service. Split routing must not require a working VPN for unrelated apps.
+  if (!systemDns)
+    routeRules.push(
+      { port: 53, action: 'hijack-dns' },
+      { action: 'sniff', sniffer: ['dns'] },
+      { protocol: 'dns', action: 'hijack-dns' },
+    );
   if (bypass.length) routeRules.push({ process_path_regex: bypass, action: 'route', outbound: 'direct' });
   routeRules.push({ ip_is_private: true, action: 'route', outbound: 'direct' });
   if (selected.length) routeRules.push({ process_path_regex: selected, action: 'route', outbound: 'proxy' });
@@ -132,7 +143,7 @@ export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, p
         { type: 'local', tag: 'dns-direct' },
       ],
       rules: dnsRules,
-      final: 'dns-remote',
+      final: systemDns ? 'dns-direct' : 'dns-remote',
       strategy: 'ipv4_only',
     },
     inbounds: [
@@ -143,8 +154,9 @@ export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, p
         address: [...TUN_ADDRESS],
         mtu: 1400,
         auto_route: true,
+        ...(systemDns ? { dns_mode: 'disabled' } : {}),
         // Windows: also stops the DNS Client from asking the physical adapters' servers in parallel (a name leak).
-        strict_route: selectedMode,
+        strict_route: !macos && selectedMode,
         stack: 'mixed',
       },
       ...(probe

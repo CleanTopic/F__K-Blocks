@@ -196,6 +196,43 @@ describe('createVpnEngineProcess', () => {
     expect(engine.isRunning()).toBe(false);
   });
 
+  it('retains a live tunnel after failed kills and permits another stop, never another start', async () => {
+    const forceKill = vi.fn(async () => {});
+    const { engine, children } = harness(await fixture(), { forceKill, stopTimeoutMs: 10 });
+    const spec = { executable: 'sing-box.exe', args: [] };
+    const signal = new AbortController().signal;
+    const start = engine.start(spec, signal);
+    await spawned(children);
+    const child = children[0];
+    Object.assign(child, { pid: 4242 });
+    child.spawn();
+    await start;
+    child.kill = () => {
+      child.emit('error', new Error('kill EPERM'));
+      return false;
+    };
+    await expect(engine.stop()).rejects.toThrow('Не удалось остановить');
+    expect(forceKill).toHaveBeenCalledWith(4242);
+    expect(engine.isRunning()).toBe(true);
+    await expect(engine.start(spec, signal)).rejects.toThrow('уже запущен');
+    forceKill.mockImplementation(async () => child.exit());
+    await engine.stop();
+    expect(engine.isRunning()).toBe(false);
+  });
+
+  it('does not spawn after a cancellation during orphan cleanup', async () => {
+    const controller = new AbortController();
+    const { engine, spawn } = harness(await fixture(), {
+      pidFile: 'ignored',
+      reapOrphan: async () => {
+        controller.abort();
+        return true;
+      },
+    });
+    await expect(engine.start({ executable: 'sing-box.exe', args: [] }, controller.signal)).rejects.toThrow('отменён');
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
   it('killNow kills the child and its tree at once, without waiting for an orderly stop', async () => {
     const root = await fixture();
     const forceKill = vi.fn(async () => undefined);

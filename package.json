@@ -1,7 +1,7 @@
 {
   "name": "f-k-blocks",
   "productName": "F__K Blocks",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "private": true,
   "license": "GPL-3.0-or-later",
   "author": "CleanTopic",
@@ -31,7 +31,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "package:macos": "bash scripts/package-macos.sh",
-    "prepackage:windows": "vitest run src/main/cisco-isolation.test.ts"
+    "prepackage:windows": "vitest run src/main/cisco-isolation.test.ts",
+    "smoke:sandbox:macos": "FKB_MAC_SANDBOX_SMOKE=1 vitest run src/main/mac-sandbox.test.ts"
   },
   "dependencies": {
     "lucide-react": "^1.94.0",

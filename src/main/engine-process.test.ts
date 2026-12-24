@@ -149,6 +149,22 @@ describe('engine stop', () => {
     expect(h.spawn).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps the Windows engine tracked when both kill signals emit errors', async () => {
+    const forceKill = vi.fn(async () => {});
+    const h = await running({ forceKill });
+    const child = h.children[0];
+    child.kill = () => {
+      child.emit('error', new Error('kill EPERM'));
+      return false;
+    };
+    await expect(h.engine.stop()).rejects.toThrow('Не удалось остановить');
+    expect(forceKill).toHaveBeenCalledWith(child.pid);
+    expect(h.engine.isRunning()).toBe(true);
+    await expect(h.engine.start('mock-a', new AbortController().signal)).rejects.toThrow('уже запущен');
+    child.exit();
+    expect(h.engine.isRunning()).toBe(false);
+  });
+
   it('keeps tracking a process that survives the force-kill and never starts a second one', async () => {
     const forceKill = vi.fn(async () => {});
     const h = await running({ forceKill });

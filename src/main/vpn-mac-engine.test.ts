@@ -15,6 +15,7 @@ import {
 
 const SHA = 'a'.repeat(64);
 const READY = /sing-box started/;
+const guard = { host: '192.0.2.1', port: 443 };
 let base: string;
 let root: string;
 let run: string;
@@ -94,6 +95,35 @@ describe('supervisor command', () => {
     // Foreground: a background job does not outlive `do shell script … with administrator privileges`.
     expect(command).not.toMatch(/&\s*$/);
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'arms the dedicated PF anchor before starting and holds it until explicit release',
+    () => {
+      const args = ['777', '/stop', '/log', '/pid', '/exit', '/bin/sing-box', SHA, '/config'];
+      const command = buildSupervisorCommand(args, guard);
+      expect(buildSupervisorCommand(args)).not.toContain('/sbin/pfctl');
+      // Parse the shell payload without executing any of its commands.
+      const script = command.slice("/bin/sh -c '".length, command.lastIndexOf("' fkb-vpn ")).replaceAll("'\\''", "'");
+      execFileSync('/bin/sh', ['-n', '-c', script]);
+      expect(script).toContain('to 192.0.2.1 port = 443 user root');
+      expect(script).toContain('fkb-supervisor: protected');
+      const order = [
+        '/sbin/pfctl -E',
+        '"$DIR/sing-box" run',
+        'fkb_allow_tun "$CHILD"',
+        'echo "$?" > "$EXITF"',
+        'while /bin/kill -0 "$APPPID"',
+        'finish\nexit 0',
+      ];
+      let cursor = -1;
+      for (const step of order) {
+        const offset = script.indexOf(step, cursor + 1);
+        expect(offset, step).toBeGreaterThan(cursor);
+        cursor = offset;
+      }
+      expect(() => buildSupervisorCommand(args, { host: '192.0.2.1;exit', port: 443 })).toThrow();
+    },
+  );
 
   it('refuses a wrong number of arguments or control characters', () => {
     expect(() => buildSupervisorCommand(['1'])).toThrow();
@@ -185,6 +215,53 @@ describe('macOS TUN engine', () => {
     expect(fake.commands[0]).toContain(`'777'`);
     expect(e.getLog().join('\n')).toContain('sing-box started');
     await e.stop();
+  });
+
+  it('waits for the PF marker even when sing-box already reports ready', async () => {
+    const fake = fakeSupervisor();
+    const e = engine(fake, { readyTimeoutMs: 3000 });
+    const ready = vi.fn();
+    const start = e.start(spec({ macKillSwitch: guard }), new AbortController().signal).then(ready);
+    try {
+      await vi.waitFor(() => expect(e.getLog().join(' ')).toContain('sing-box started'));
+      expect(ready).not.toHaveBeenCalled();
+      await appendFile(path.join(run, 'sing-box.log'), 'fkb-supervisor: protected\n');
+      await start;
+      expect(ready).toHaveBeenCalledTimes(1);
+    } finally {
+      fake.alive.clear();
+      await e.stop();
+    }
+  });
+
+  it('refuses to infer a protected tunnel from a ready timeout alone', async () => {
+    const fake = fakeSupervisor();
+    const e = engine(fake, { readyTimeoutMs: 100, stopTimeoutMs: 100 });
+    await expect(e.start(spec({ macKillSwitch: guard }), new AbortController().signal)).rejects.toThrow('Kill Switch');
+    expect(e.isRunning()).toBe(false);
+  });
+
+  it('reports the child exit once and keeps the PF supervisor until disconnect', async () => {
+    const fake = fakeSupervisor(['fkb-supervisor: protected', 'INFO sing-box started']);
+    const e = engine(fake);
+    const exit = vi.fn();
+    e.onExit(exit);
+    try {
+      await e.start(spec({ macKillSwitch: guard }), new AbortController().signal);
+      await writeFile(path.join(run, 'sing-box.exit'), '9\n');
+      await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(9));
+      expect(e.isRunning()).toBe(true);
+      expect(existsSync(path.join(run, 'sing-box.stop'))).toBe(false);
+      const stop = e.stop();
+      await vi.waitFor(() => expect(existsSync(path.join(run, 'sing-box.stop'))).toBe(true));
+      fake.alive.clear();
+      await stop;
+      expect(exit).toHaveBeenCalledTimes(1);
+      expect(e.isRunning()).toBe(false);
+    } finally {
+      fake.alive.clear();
+      await e.stop();
+    }
   });
 
   it('removes secrets and unwanted lines from the kept log', async () => {

@@ -99,6 +99,17 @@ describe('orphaned winws2', () => {
     expect(await exists(file)).toBe(false);
   });
 
+  it('preserves the pid for a retry if the same Windows engine survives taskkill', async () => {
+    const file = await pidFile('4242');
+    const kill = vi.fn(async () => {});
+    await expect(reapOrphanImage(file, image, async () => image, kill)).rejects.toMatchObject({ code: 'FKB_ORPHAN' });
+    expect(await exists(file)).toBe(true);
+    const lookup = vi.fn(async () => 'C:/Windows/notepad.exe').mockResolvedValueOnce(image);
+    expect(await reapOrphanImage(file, image, lookup, kill)).toBe(true);
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(await exists(file)).toBe(false);
+  });
+
   it('leaves a process with a reused pid and another image alone', async () => {
     const file = await pidFile('4242\n');
     const kill = vi.fn(async () => {});
@@ -121,6 +132,8 @@ describe('orphaned winws2', () => {
 describe('image lookup on Windows', () => {
   it('prints the path as UTF-8, so a Cyrillic install folder still matches', () => {
     expect(IMAGE_OF_SCRIPT).toMatch(/OutputEncoding\s*=\s*\[System\.Text\.UTF8Encoding\]::new\(\$false\)/);
+    expect(IMAGE_OF_SCRIPT).toContain('if (!$p.Path) { exit 1 }');
+    expect(IMAGE_OF_SCRIPT).toMatch(/exit 0$/);
     expect(IMAGE_OF_SCRIPT.indexOf('OutputEncoding')).toBeLessThan(IMAGE_OF_SCRIPT.indexOf('$p.Path'));
   });
 

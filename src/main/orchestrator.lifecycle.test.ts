@@ -358,6 +358,30 @@ describe('ZapretOrchestrator — enabling', () => {
 });
 
 describe('ZapretOrchestrator — selection timeout and cancellation', () => {
+  it('does not claim the engine stopped when timeout cleanup fails', async () => {
+    const h = harness({ timeoutMs: 5000 });
+    h.deps.probe.mockImplementation(hangingProbe);
+    h.engine.stopImpl = async () => {
+      h.engine.running = true;
+      throw new Error('kill EPERM');
+    };
+    const pending = h.orchestrator.initialize();
+    await vi.advanceTimersByTimeAsync(5000);
+    const state = await pending;
+    expect(state.phase).toBe('error');
+    expect(state.detail).toContain('winws2.exe');
+    expect(state.detail).not.toContain('Движок остановлен');
+  });
+
+  it('does not publish on when the process exits while saving the successful selection', async () => {
+    const h = harness();
+    h.deps.writePreferences.mockImplementationOnce(async () => h.engine.emitExit(1));
+    await h.orchestrator.initialize();
+    expect(h.engine.startCalls).toEqual(['a', 'b']);
+    expect(h.engine.isRunning()).toBe(true);
+    expect(h.orchestrator.getState().strategy).toBe('Strategy B');
+  });
+
   it('aborts a hanging selection after timeoutMs and stops the engine', async () => {
     const h = harness({ timeoutMs: 5_000 });
     h.deps.probe.mockImplementation(hangingProbe);

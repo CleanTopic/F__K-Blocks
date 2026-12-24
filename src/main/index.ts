@@ -52,7 +52,8 @@ import { fetchGitHub, prepareUpdate } from './windows-update';
 import { UpdateChecker } from './updates';
 import { isProcessElevated } from './elevation';
 import { createAwgBackend, createSingBoxBackend, runCommand, SINGBOX_EXECUTABLE } from './vpn-backends';
-import { createMacTunEngine } from './vpn-mac-engine';
+import { macKillSwitchEmergencyRelease, macKillSwitchLock } from './mac-kill-switch';
+import { createMacTunEngine, osascriptElevated } from './vpn-mac-engine';
 import { installedAppCatalog, scanInstalledApps } from './installed-apps';
 import { VpnFirewall } from './vpn-firewall';
 import { powerShellExe, system32 } from './windows-paths';
@@ -422,6 +423,19 @@ function createVpnManager(): VpnManager {
     ciscoGuard: windows ? new VpnKillSwitch(runFirewall, 'FKB-Cisco-Only') : undefined,
     supported: windows || mac,
     macos: mac,
+    macFilter: mac
+      ? {
+          lock: macKillSwitchLock,
+          release: async () =>
+            (
+              await osascriptElevated(
+                macKillSwitchEmergencyRelease,
+                'F__K Blocks снимет оставшийся после сбоя фильтр Kill Switch.',
+              ).done
+            ).code === 0,
+        }
+      : undefined,
+    browserProxyActive: () => !!browsers && ['starting', 'on', 'stopping'].includes(browsers.state.phase),
     cisco: windows
       ? {
           installed: async () => !!(await findCiscoClient()),
@@ -543,7 +557,7 @@ function registerVpnIpc(): void {
   handle(VpnChannel.applyRoutes, (_e, rules) =>
     guard(async () => {
       const result = await vpn!.applyRoutes(rules, catalog.accepts);
-      if (result.ok && orchestrator?.getState().phase === 'on') {
+      if (process.platform !== 'darwin' && result.ok && orchestrator?.getState().phase === 'on') {
         await browsers?.stop();
         const state = await orchestrator.restart();
         if (state.phase !== 'on') return { ok: false, message: 'Маршруты сохранены. Проверьте запуск zapret.' };
@@ -642,6 +656,7 @@ function registerIpc(): void {
       const state = orchestrator?.getState();
       if (shutdown || stoppingBrowsers || state?.phase !== 'on' || !engine?.isRunning())
         throw new Error('Сначала включите локальный прокси.');
+      if (vpn?.macSandboxActive) throw new Error('Сначала отключите VPN с маршрутами Sandbox.');
       void browsers.connect(activeExclusions, mode === 'manual', activePacDomains);
     } else await browsers.stop();
     return withBrowserState(orchestrator!.getState());

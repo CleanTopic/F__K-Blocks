@@ -50,7 +50,8 @@ export function VpnPanel({ sandbox = false, onRoutesSaved }: { sandbox?: boolean
 
   const active = state.profiles.find((profile) => profile.id === state.settings.activeProfileId) ?? null;
   const switching = state.phase === 'starting' || state.phase === 'stopping';
-  const connected = state.phase === 'on' || state.phase === 'starting' || state.phase === 'reconnecting';
+  const held = !!state.macos && state.phase === 'blocked';
+  const connected = held || state.phase === 'on' || state.phase === 'starting' || state.phase === 'reconnecting';
   const blocked = state.phase === 'blocked';
   const selectedMode = state.settings.routingMode === 'selected';
   const blockReason = !state.supported
@@ -93,7 +94,68 @@ export function VpnPanel({ sandbox = false, onRoutesSaved }: { sandbox?: boolean
           <div className="notice notice-warning" role="status">
             <p>{t.macSandbox}</p>
           </div>
+          <p role="status">
+            {t.phase[state.phase]}.{' '}
+            {connected
+              ? 'Чтобы изменить правила, отключите VPN.'
+              : (blockReason ?? 'Сохраните изменения перед подключением.')}
+            {active?.kind === 'vless' && <strong> Профиль VLESS · {active.name}</strong>}
+          </p>
+          <Switch
+            label="Kill Switch для всего Mac"
+            ariaLabel="Kill Switch для всего Mac"
+            checked={!!state.settings.macKillSwitch}
+            disabled={
+              busy ||
+              connected ||
+              switching ||
+              (!state.settings.macKillSwitch &&
+                (state.settings.selectedApps.length > 0 || state.settings.bypassApps.length > 0))
+            }
+            onChange={(enabled) => void exec((api) => api.setKillSwitch(enabled))}
+          />
+          <p className="section-hint">
+            Только полный VPN без назначений VLESS и «Напрямую». Ограничивает новые прямые соединения на всём Mac,
+            включая локальную сеть. При обрыве фильтр остаётся до отключения VPN или выхода из приложения. Ранее
+            открытые соединения могут сохраниться.
+          </p>
+          {state.macRecovery && (
+            <button
+              className="btn"
+              type="button"
+              disabled={busy}
+              onClick={() => void exec((api) => api.disconnect(true))}
+            >
+              Снять оставшийся фильтр Kill Switch
+            </button>
+          )}
+          {held && <p role="alert">{state.detail}</p>}
+          {connected && (
+            <button
+              className="btn"
+              type="button"
+              disabled={busy || switching}
+              onClick={() => void exec((api) => api.disconnect())}
+            >
+              {held ? 'Снять блокировку' : 'Отключить VPN'}
+            </button>
+          )}
+          {(message || state.phase === 'error') && (
+            <p role="alert" className="form-errors">
+              {message || state.detail}
+            </p>
+          )}
         </section>
+        <AppRoutes
+          macos
+          fullMac={!!state.settings.macKillSwitch}
+          canConnect={!state.macRecovery && !connected && !blockReason}
+          saved={state.appRoutes ?? []}
+          busy={busy || switching || connected}
+          live={connected}
+          vless={active?.kind === 'vless'}
+          exec={exec}
+        />
       </div>
     );
   }
@@ -298,13 +360,15 @@ export function VpnPanel({ sandbox = false, onRoutesSaved }: { sandbox?: boolean
                 ? t.connecting
                 : state.phase === 'stopping'
                   ? t.disconnecting
-                  : connected
-                    ? t.disconnect
-                    : blocked
-                      ? t.reconnect
-                      : t.connect}
+                  : held
+                    ? 'Снять блокировку'
+                    : connected
+                      ? t.disconnect
+                      : blocked
+                        ? t.reconnect
+                        : t.connect}
             </button>
-            {blocked && (
+            {blocked && !state.macos && (
               <button
                 type="button"
                 className="btn"
@@ -327,7 +391,9 @@ export function VpnPanel({ sandbox = false, onRoutesSaved }: { sandbox?: boolean
           )}
           {state.detail || (!connected && !blocked ? blockReason : null)}
         </p>
-        {state.killSwitchActive && state.phase !== 'blocked' && <p className="section-hint">{t.killSwitchOn}</p>}
+        {!state.macos && state.killSwitchActive && state.phase !== 'blocked' && (
+          <p className="section-hint">{t.killSwitchOn}</p>
+        )}
         <details className="vpn-log">
           <summary>{t.logSummary}</summary>
           {state.log.length ? <pre>{state.log.join('\n')}</pre> : <p className="empty-note">{t.logEmpty}</p>}

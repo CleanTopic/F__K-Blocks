@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   APPLY_SCRIPT,
   buildKillSwitchPlan,
+  CLEAR_DNS_SCRIPT,
   CLEAR_SCRIPT,
   CLOSE_SCRIPT,
   KILLSWITCH_GROUP,
@@ -101,7 +102,7 @@ describe('kill switch commands', () => {
   });
 
   it('runs PowerShell with fixed arguments: the script is only ever one encoded constant', () => {
-    for (const script of [APPLY_SCRIPT, CLEAR_SCRIPT, QUERY_SCRIPT, CLOSE_SCRIPT]) {
+    for (const script of [APPLY_SCRIPT, CLEAR_SCRIPT, CLEAR_DNS_SCRIPT, QUERY_SCRIPT, CLOSE_SCRIPT]) {
       const args = powerShellArgs(script);
       expect(args.slice(0, 5)).toEqual([
         '-NoProfile',
@@ -200,6 +201,33 @@ describe('strict DNS rules', () => {
     // the check that every rule is active counts the DNS rules too, so a half-made set is rolled back
     expect(APPLY_SCRIPT).toContain('$expected += 2');
     expect(APPLY_SCRIPT).toContain('$active.Count -ne $expected');
+  });
+
+  it('clears only generated DNS rules in the VPN group and verifies removal', async () => {
+    const run = runner();
+    await new VpnKillSwitch(run, 'FKB-Cisco-Only').clearDns();
+    expect(run).not.toHaveBeenCalled();
+    await new VpnKillSwitch(run).clearDns();
+    expect(run).toHaveBeenCalledWith(CLEAR_DNS_SCRIPT);
+    expect(CLEAR_DNS_SCRIPT).toContain(`Get-NetFirewallRule -Group '${KILLSWITCH_GROUP}' -ErrorAction Stop`);
+    expect(CLEAR_DNS_SCRIPT).toContain('$dns | Remove-NetFirewallRule -ErrorAction Stop');
+    expect(CLEAR_DNS_SCRIPT).toContain('if (Get-SandboxDnsRules) { throw');
+    expect(CLEAR_DNS_SCRIPT).not.toContain('Get-SandboxRules | Remove-NetFirewallRule');
+    const name = new RegExp(CLEAR_DNS_SCRIPT.match(/Name -match '([^']+)'/)![1], 'i');
+    const prefix = 'FKB-d40867b7-08e0-47ac-afb4-f904867ba2d1';
+    for (const family of [4, 6]) {
+      for (const proto of ['UDP', 'TCP']) expect(name.test(`${prefix}-dns-${proto}-v${family}`)).toBe(true);
+      expect(name.test(`${prefix}-1-v${family}`)).toBe(false);
+    }
+    expect(name.test('FKB-other-dns-UDP-v4')).toBe(false);
+    expect(name.test(`${prefix}-dns-TCP-v6-other`)).toBe(false);
+  });
+
+  it('reports DNS cleanup failures without falling back to a full clear', async () => {
+    const run = runner().mockResolvedValue({ code: 1, output: '' });
+    await expect(new VpnKillSwitch(run).clearDns()).rejects.toThrow('DNS');
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith(CLEAR_DNS_SCRIPT);
   });
 
   it('is removed together with the rest: one group, one clear', () => {

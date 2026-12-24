@@ -20,6 +20,7 @@ import {
   MAX_VPN_APPS,
   MAX_VPN_IMPORT_BYTES,
   normalizeAppPath,
+  macAppRules,
   appFileName,
   appKey,
   isRoutingMode,
@@ -39,7 +40,7 @@ export interface VpnRules {
   selectedApps: readonly string[];
   /** Strict DNS is on: the engine must not need a DNS query to reach the server (see `resolveServer`). */
   strictDns?: boolean;
-  /** macOS: the whole machine goes through the tunnel; no per-program rules, no kill switch. */
+  macKillSwitch?: boolean;
   macos?: boolean;
 }
 
@@ -77,6 +78,7 @@ export interface VpnKillSwitchLike {
     options?: { strictDns?: boolean },
   ): Promise<void>;
   clear(): Promise<void>;
+  clearDns(): Promise<void>;
   /** Whether rules are installed (they outlive the app, so this is asked at startup). */
   isActive(): Promise<boolean>;
 }
@@ -111,8 +113,10 @@ export interface VpnProfiles {
 export interface VpnManagerDeps {
   /** False outside Windows and macOS. */
   supported: boolean;
-  /** macOS: TUN through the elevated engine only (no AmneziaWG, Sandbox, kill switch or Cisco). */
+  /** macOS: TUN through the elevated engine only (no AmneziaWG or Cisco). */
   macos?: boolean;
+  browserProxyActive?(): boolean;
+  macFilter?: { lock: string; release(): Promise<boolean> };
   cisco?: { installed(): Promise<boolean>; open(): Promise<boolean> };
   readSettings(): Promise<VpnSettings>;
   writeSettings(settings: VpnSettings): Promise<void>;
@@ -187,7 +191,14 @@ const tunnelAddresses = (profile: StoredProfile): readonly string[] =>
 /** AmneziaWG has no per-program routing; the program lists only matter to the kill switch there. */
 const rulesFor = (profile: StoredProfile, settings: VpnSettings, macos = false): VpnRules =>
   macos
-    ? { bypassApps: [], blockedApps: [], routingMode: 'all', selectedApps: [], macos: true }
+    ? {
+        bypassApps: settings.bypassApps,
+        blockedApps: settings.blockedApps,
+        routingMode: settings.routingMode,
+        selectedApps: settings.selectedApps,
+        macos: true,
+        ...(settings.macKillSwitch ? { macKillSwitch: true } : {}),
+      }
     : profile.kind === 'vless'
       ? {
           bypassApps: sandboxPrograms([...settings.bypassApps, ...(settings.zapretApps ?? [])]),
@@ -275,10 +286,30 @@ export class VpnManager {
         return fail('Дождитесь завершения подключения VPN.');
       if (!Array.isArray(raw) || raw.length > MAX_VPN_APPS) return fail('Можно выбрать до 100 программ.');
       const current = await this.deps.readSettings();
+      if (this.deps.macos) {
+        if (!CAN_CHANGE.includes(this.phase) || this.session) return fail('Отключите VPN перед изменением маршрутов.');
+        const rules = macAppRules(raw);
+        if (
+          !rules ||
+          rules.some(
+            (r) => !accepts(r.path) && !current.macRoutes?.some((old) => old.path === r.path && old.route === r.route),
+          )
+        )
+          return fail('Обновите список приложений и проверьте маршруты.');
+        if (current.macKillSwitch && rules.some((r) => r.route !== 'block'))
+          return fail('Сначала выключите Kill Switch. Он требует полного VPN без прямых маршрутов.');
+        await this.deps.writeSettings({ ...current, macRoutes: rules });
+        return this.result();
+      }
       const saved = appRules(current);
       const known = new Set(saved.map((r) => appKey(r.path)));
       const keys = new Set<string>();
-      const groups: Record<AppRule['route'], string[]> = { direct: [], cisco: [], vless: [], zapret: [] };
+      const groups: Record<Exclude<AppRule['route'], 'block'>, string[]> = {
+        direct: [],
+        cisco: [],
+        vless: [],
+        zapret: [],
+      };
       for (const rule of raw) {
         const checked = normalizeAppPath(rule?.path);
         if (!checked.ok || typeof rule.route !== 'string' || !Object.hasOwn(groups, rule.route))
@@ -289,7 +320,7 @@ export class VpnManager {
         if (current.blockedApps.some((p) => appKey(p) === key))
           return fail('Сначала снимите блокировку программы в VPN.');
         keys.add(key);
-        groups[rule.route as AppRule['route']].push(checked.path);
+        groups[rule.route as keyof typeof groups].push(checked.path);
       }
       const profile = current.activeProfileId ? await this.deps.profiles.get(current.activeProfileId) : null;
       const owners = new Set<string>();
@@ -363,22 +394,36 @@ export class VpnManager {
   private readonly deps: VpnManagerDeps;
 
   constructor(deps: VpnManagerDeps) {
-    // macOS has no Sandbox, kill switch or Cisco support: whatever a copied settings file says, the whole machine goes
-    // through the tunnel and no program list or firewall rule is ever applied.
+    // Never import Windows executable lists or firewall settings into a Mac tunnel.
     this.deps = deps.macos
       ? {
           ...deps,
-          readSettings: async () => ({
-            ...(await deps.readSettings()),
-            routingMode: 'all',
-            bypassApps: [],
-            blockedApps: [],
-            selectedApps: [],
-            ciscoApps: [],
-            blockWithFirewall: false,
-            killSwitch: false,
-            zapretApps: [],
-          }),
+          writeSettings: async ({ macRoutes, macKillSwitch, experimental, activeProfileId }) =>
+            deps.writeSettings({
+              ...(await deps.readSettings()),
+              macRoutes,
+              macKillSwitch,
+              experimental,
+              activeProfileId,
+            }),
+          readSettings: async () => {
+            const saved = await deps.readSettings();
+            const routes = macAppRules(saved.macRoutes) ?? [];
+            const paths = (route: AppRule['route']) => routes.filter((r) => r.route === route).map((r) => r.path);
+            const selectedApps = paths('vless');
+            return {
+              ...saved,
+              macRoutes: routes,
+              routingMode: routes.length && !saved.macKillSwitch ? 'selected' : 'all',
+              bypassApps: paths('direct'),
+              blockedApps: paths('block'),
+              selectedApps,
+              ciscoApps: [],
+              blockWithFirewall: false,
+              killSwitch: false,
+              zapretApps: [],
+            };
+          },
         }
       : deps;
     this.timing = deps.timing ?? DEFAULT_VPN_TIMING;
@@ -409,7 +454,7 @@ export class VpnManager {
     let applied = false;
     if (programs.length && killSwitch) {
       try {
-        await killSwitch.apply(programs, [], { strictDns: strictDnsOf(settings) });
+        await killSwitch.apply(programs, [], { strictDns: false });
         applied = true;
         this.note(`Запуск: правила kill switch созданы заново для ${programs.length} программ.`);
       } catch (error) {
@@ -417,6 +462,7 @@ export class VpnManager {
         this.note(`Запуск: не удалось создать правила kill switch: ${failure}`);
       }
     }
+    if (!applied && killSwitch && (await killSwitch.isActive().catch(() => true))) await this.restoreSystemDns();
     if (applied || (await killSwitch?.isActive().catch(() => false))) {
       this.killSwitchHeld = true;
       await this.emit('blocked', BLOCKED_DETAIL);
@@ -485,12 +531,22 @@ export class VpnManager {
   private appliedNote(programs: readonly string[], strictDns = false): string {
     const base = `Правила kill switch применены: ${programs.length} программ (${names(programs)}).`;
     return strictDns
-      ? `${base} Строгая защита DNS: запросы имён (порты 53 и 853) разрешены только через туннель, без VPN имена не разрешаются ни у одной программы.`
+      ? `${base} Строгая защита DNS действует до отключения VPN, включая автоматическое переподключение.`
       : base;
   }
 
   private note(message: string): void {
     this.deps.log?.(message);
+  }
+
+  private needsMacRecovery() {
+    return !!(
+      this.deps.macos &&
+      this.deps.macFilter &&
+      !this.session &&
+      (this.phase === 'off' || this.phase === 'error') &&
+      existsSync(this.deps.macFilter.lock)
+    );
   }
 
   async getState(): Promise<VpnState> {
@@ -500,14 +556,15 @@ export class VpnManager {
     const backend = active ? this.deps.backends[active.kind] : this.deps.backends.vless;
     const kind = this.activeKind ?? active?.kind ?? 'vless';
     return {
-      appRoutes: appRules(settings),
+      appRoutes: this.deps.macos ? settings.macRoutes : appRules(settings),
       phase: this.phase,
       detail: this.detail,
       supported: this.deps.supported,
       ...(this.deps.macos ? { macos: true } : {}),
+      ...(this.needsMacRecovery() ? { macRecovery: true } : {}),
       ciscoInstalled: this.deps.supported && !!(await this.deps.cisco?.installed()),
       engineInstalled: this.deps.supported ? await (this.deps.backends[kind] ?? backend).isInstalled() : false,
-      killSwitchActive: this.killSwitchHeld,
+      killSwitchActive: this.killSwitchHeld || !!(this.deps.macos && this.session?.settings.macKillSwitch),
       settings: { ...settings, activeProfileId: active ? active.id : null },
       profiles,
       log: this.activeKind ? this.deps.backends[this.activeKind].getLog().slice(-50) : this.lastLog(),
@@ -713,11 +770,11 @@ export class VpnManager {
     const firewall = this.deps.killSwitch;
     if (!this.deps.supported || !firewall) return fail('Для sandbox нужен брандмауэр Windows.');
     try {
-      if (after.length) await firewall.apply(after, [], { strictDns: strictDnsOf(next) });
+      if (after.length) await firewall.apply(after, [], { strictDns: !!live && strictDnsOf(next) });
       else await firewall.clear();
       this.note(
         after.length
-          ? this.appliedNote(after, strictDnsOf(next))
+          ? this.appliedNote(after, !!live && strictDnsOf(next))
           : 'Правила kill switch сняты (список защищённых программ пуст).',
       );
       await this.deps.writeSettings(next);
@@ -725,7 +782,9 @@ export class VpnManager {
       // Restore the last saved selection if Windows or the preferences write failed.
       try {
         if (before.length)
-          await firewall.apply(before, live ? tunnelAddresses(live.profile) : [], { strictDns: strictDnsOf(current) });
+          await firewall.apply(before, live ? tunnelAddresses(live.profile) : [], {
+            strictDns: !!live && strictDnsOf(current),
+          });
         else if (!this.killSwitchHeld) await firewall.clear();
       } catch {
         this.killSwitchHeld = await firewall.isActive().catch(() => this.killSwitchHeld);
@@ -743,7 +802,7 @@ export class VpnManager {
       this.stopTimers();
       const stopped = await this.stopConnection(false);
       // An empty selection means the tunnel stays off until the user picks an app or explicitly selects all.
-      if (next.routingMode === 'selected' && !next.selectedApps.length) return stopped;
+      if (!stopped.ok || (next.routingMode === 'selected' && !next.selectedApps.length)) return stopped;
       if (this.closed || signal?.aborted) return this.result();
       return this.startConnection();
     }
@@ -771,6 +830,14 @@ export class VpnManager {
   setKillSwitch(enabled: boolean): Promise<VpnResult> {
     return this.serial(async () => {
       if (typeof enabled !== 'boolean') return fail('Некорректное значение.');
+      if (this.deps.macos) {
+        if (this.session || !['off', 'error'].includes(this.phase)) return fail('Сначала отключите VPN.');
+        const settings = await this.deps.readSettings();
+        if (enabled && (settings.selectedApps.length || settings.bypassApps.length))
+          return fail('Уберите назначения VLESS и «Напрямую» для полного VPN.');
+        await this.deps.writeSettings({ ...settings, macKillSwitch: enabled });
+        return this.result();
+      }
       if (!enabled && this.killSwitchHeld) return fail('Сначала уберите защищённые программы из sandbox.');
       return this.editApps((s) => ({ ...s, killSwitch: enabled }));
     });
@@ -792,12 +859,23 @@ export class VpnManager {
     }
   }
 
+  get macSandboxActive(): boolean {
+    return (
+      !!this.deps.macos &&
+      (this.phase === 'starting' ||
+        !!this.session?.settings.macKillSwitch ||
+        !!this.session?.settings.macRoutes?.length)
+    );
+  }
+
   connect(): Promise<VpnResult> {
     this.wantConnected = true;
     return this.serial(() => this.startConnection());
   }
 
   private async startConnection(): Promise<VpnResult> {
+    if (this.needsMacRecovery()) return fail('Сначала снимите оставшийся фильтр в Sandbox.');
+    if (this.deps.macos && this.session) return fail('Сначала отключите VPN и снимите блокировку.');
     if (this.phase !== 'off' && this.phase !== 'error' && this.phase !== 'blocked')
       return fail('VPN уже подключён или меняет состояние.');
     if (!this.deps.supported) return fail('VPN доступен только в Windows.');
@@ -806,14 +884,22 @@ export class VpnManager {
     if (!settings.experimental) return fail('Включите экспериментальный режим.');
     const profile = settings.activeProfileId ? await this.deps.profiles.get(settings.activeProfileId) : null;
     if (!profile) return fail('Выберите профиль.');
-    if (settings.routingMode === 'selected' && !settings.selectedApps.length)
+    if (!this.deps.macos && settings.routingMode === 'selected' && !settings.selectedApps.length)
       return fail('Добавьте программы, которые должны работать через VPN.');
+    if (this.deps.macos && settings.macKillSwitch && (settings.selectedApps.length || settings.bypassApps.length))
+      return fail('Kill Switch требует полного VPN.');
+    if (this.deps.macos && settings.macRoutes?.some((r) => !(this.deps.fileExists ?? existsSync)(r.path)))
+      return fail('Приложение перемещено или удалено. Обновите маршруты Sandbox.');
     const backend = this.deps.backends[profile.kind];
     if (this.deps.macos && profile.kind === 'awg')
       return fail('AmneziaWG на macOS не поддерживается. Выберите профиль VLESS.');
     if (profile.kind === 'awg' && settings.ciscoApps?.length)
       return this.refuse('AmneziaWG не работает вместе с назначениями Cisco: сначала снимите их в Sandbox.');
     if (!(await backend.isInstalled())) return fail('Движок VPN не установлен.');
+    if (this.deps.macos && (settings.macRoutes?.length || settings.macKillSwitch) && this.deps.browserProxyActive?.())
+      return fail(
+        'Сначала отключите браузеры в разделе zapret. Локальный прокси мешает определять приложения в Sandbox.',
+      );
 
     // Rules of an earlier run stay in force while we try again: a failed retry leaves the programs blocked.
 
@@ -845,7 +931,9 @@ export class VpnManager {
       this.lastLogLines = backend.getLog().slice(-50);
       this.offExit?.();
       this.offExit = null;
+      const dnsError = strictDnsOf(settings) ? await this.restoreSystemDns() : '';
       await backend.stop().catch(() => undefined);
+      if (backend.isRunning()) return this.stopFailed();
       await this.removeTunAllowance().catch(() => undefined);
       await this.deps.firewall?.clear().catch(() => undefined);
       this.activeKind = null;
@@ -853,12 +941,18 @@ export class VpnManager {
       this.session = null;
       if (!this.killSwitchHeld && protectedPrograms(settings).length)
         this.killSwitchHeld = (await this.deps.killSwitch?.isActive().catch(() => false)) ?? false;
-      await (this.killSwitchHeld ? this.emit('blocked', `${message} ${BLOCKED_DETAIL}`) : this.emit('error', message));
+      const failure = [message, dnsError].filter(Boolean).join(' ');
+      await (this.killSwitchHeld ? this.emit('blocked', `${failure} ${BLOCKED_DETAIL}`) : this.emit('error', failure));
     }
     return this.result();
   }
 
   private connectedDetail(profile: StoredProfile, settings: VpnSettings): string {
+    if (this.deps.macos && settings.macKillSwitch) return 'Подключено. Kill Switch для всего Mac включён.';
+    if (this.deps.macos && settings.routingMode === 'selected' && !settings.selectedApps.length)
+      return 'Sandbox включён. Разрешённые приложения выходят напрямую.';
+    if (this.deps.macos && settings.routingMode === 'selected')
+      return 'Подключено. Через VLESS идут только выбранные приложения.';
     if (profile.kind === 'awg' && settings.routingMode === 'selected')
       return 'Подключено. С AmneziaWG весь трафик идёт через туннель; список программ нужен только kill switch.';
     if (profile.kind === 'awg' && (settings.bypassApps.length || settings.blockedApps.length))
@@ -969,6 +1063,16 @@ export class VpnManager {
    */
   private async giveUpMac(reason: string): Promise<void> {
     this.wantConnected = false;
+    if (this.session?.settings.macKillSwitch && this.deps.backends.vless.isRunning()) {
+      this.note(reason);
+      await this.emit(
+        'blocked',
+        'VPN не отвечает. Kill Switch остаётся включён. Для возврата к обычной сети нажмите «Снять блокировку».',
+      );
+      return;
+    }
+    const hadFilter = this.session?.settings.macKillSwitch;
+    const sandboxActive = this.macSandboxActive;
     const kind = this.activeKind;
     if (kind) {
       this.lastLogLines = this.deps.backends[kind].getLog().slice(-50);
@@ -980,7 +1084,12 @@ export class VpnManager {
     this.note(reason);
     await this.emit(
       'error',
-      'VPN остановился или перестал отвечать. Подключите его заново: macOS снова спросит пароль администратора.',
+      (hadFilter
+        ? 'Проверьте состояние Kill Switch в Sandbox. '
+        : sandboxActive
+          ? 'Правила Sandbox и запреты отключены. Возможен прямой доступ к сети. '
+          : '') +
+        'VPN остановился или перестал отвечать. Подключите его заново. macOS снова спросит пароль администратора.',
     );
   }
 
@@ -1057,10 +1166,27 @@ export class VpnManager {
     if (!programs.length || !killSwitch || (await killSwitch.isActive().catch(() => false))) return;
     this.note(`Правила kill switch пропали (после «${reason}»), создаём заново.`);
     await killSwitch.apply(programs, this.session ? tunnelAddresses(this.session.profile) : [], {
-      strictDns: strictDnsOf(settings),
+      strictDns: !!this.session && strictDnsOf(settings),
     });
     this.killSwitchHeld = true;
     if (!this.session && this.phase === 'error') await this.emit('blocked', BLOCKED_DETAIL);
+  }
+
+  // The DNS Client is shared by every Windows application. Only per-program blocks survive an intentional stop.
+  private async restoreSystemDns(): Promise<string> {
+    try {
+      await this.deps.killSwitch?.clearDns();
+      return '';
+    } catch {
+      const detail = 'Не удалось снять блокировку DNS Windows. Перезапустите приложение с правами администратора.';
+      this.note(detail);
+      return detail;
+    }
+  }
+
+  private async stopFailed(): Promise<VpnResult> {
+    await this.emit('on', 'Служба VPN ещё работает. Повторите отключение.');
+    return fail(this.detail);
   }
 
   disconnect(unblock = false): Promise<VpnResult> {
@@ -1072,6 +1198,12 @@ export class VpnManager {
   }
 
   private async stopConnection(unblock: boolean): Promise<VpnResult> {
+    if (unblock && this.needsMacRecovery()) {
+      if (!(await this.deps.macFilter?.release()) || this.needsMacRecovery())
+        return fail('Фильтр не снят. Проверьте, завершилась ли служба VPN, и повторите.');
+      await this.emit('off', '');
+      return this.result();
+    }
     if (this.phase === 'off') return this.result();
     this.stopTimers();
     if (unblock && this.phase === 'blocked' && this.killSwitchHeld) {
@@ -1084,12 +1216,14 @@ export class VpnManager {
     }
     const kind = this.activeKind;
     await this.emit('stopping', 'Отключаем…');
+    const dnsError = this.killSwitchHeld ? await this.restoreSystemDns() : '';
     this.offExit?.();
     this.offExit = null;
     await this.removeTunAllowance().catch(() => undefined);
     if (kind) {
       this.lastLogLines = this.deps.backends[kind].getLog().slice(-50);
       await this.deps.backends[kind].stop().catch(() => undefined);
+      if (this.deps.backends[kind].isRunning()) return this.stopFailed();
     }
     await this.deps.firewall?.clear().catch(() => undefined);
     this.activeKind = null;
@@ -1097,7 +1231,8 @@ export class VpnManager {
     this.session = null;
     // Disconnect keeps protection. Only the separate unblock command removes the selection.
     if (this.killSwitchHeld) {
-      await this.emit('blocked', BLOCKED_DETAIL);
+      await this.emit('blocked', dnsError || BLOCKED_DETAIL);
+      if (dnsError) return fail(dnsError);
       return this.result();
     }
     await this.emit('off', '');
@@ -1118,6 +1253,7 @@ export class VpnManager {
     await this.serial(async () => {
       this.offExit?.();
       this.isolation.stop();
+      if (this.killSwitchHeld) await this.restoreSystemDns();
       await this.removeTunAllowance().catch(() => undefined);
       for (const backend of Object.values(this.deps.backends)) {
         await backend.stop().catch(() => undefined);

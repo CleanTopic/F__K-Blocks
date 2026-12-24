@@ -19,6 +19,56 @@ const route = (config: Record<string, unknown>) => (config.route as { rules: Rul
 describe('buildSingBoxConfig on macOS', () => {
   const mac = { bypassApps: ['C:\\x.exe'], blockedApps: ['C:\\y.exe'], routingMode: 'selected', macos: true } as const;
 
+  it('limits Safari WebKit matching to the dedicated networking helper in all three modes', () => {
+    const root = '/System/Volumes/Preboot/Cryptexes/App/System/';
+    const safari = root + 'Applications/Safari.app';
+    const suffix =
+      'WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.Networking.xpc/Contents/MacOS/com.apple.WebKit.Networking';
+    for (const field of ['bypassApps', 'blockedApps', 'selectedApps']) {
+      const config = buildSingBoxConfig(reality, {
+        macos: true,
+        bypassApps: [],
+        blockedApps: [],
+        routingMode: field === 'selectedApps' ? 'selected' : 'all',
+        [field]: [safari],
+      });
+      const re = (route(config).find((r) => r.process_path_regex)!.process_path_regex as string[]).map(
+        (s) => new RegExp(s),
+      );
+      expect(re.some((r) => r.test(root + 'Library/StagedFrameworks/Safari/' + suffix))).toBe(true);
+      expect(re.some((r) => r.test('/System/Library/Frameworks/' + suffix))).toBe(false);
+    }
+  });
+  it('matches only executables within the selected bundle, including helpers', () => {
+    const path = '/Applications/Browser+ (Dev).app';
+    const config = buildSingBoxConfig(reality, {
+      ...mac,
+      selectedApps: [path],
+      blockedApps: ['/Applications/Blocked.app'],
+    });
+    expect(config.route).toMatchObject({ final: 'direct', find_process: true });
+    expect(config.dns).toMatchObject({ final: 'dns-direct', rules: [{ action: 'reject' }, { action: 'route' }] });
+    expect(route(config)[0].action).toBe('reject');
+    const rule = route(config).find((r) => r.outbound === 'proxy')!;
+    const re = new RegExp((rule.process_path_regex as string[])[0]);
+    expect(re.test(path + '/Contents/MacOS/Browser')).toBe(true);
+    expect(re.test(path + '/Contents/Frameworks/Helper.app/Contents/MacOS/Helper')).toBe(true);
+    expect(re.test(path + '.app/Contents/MacOS/Browser')).toBe(false);
+    expect(re.test('/Applications/Browser+ (Dev)Xapp/Contents/MacOS/Browser')).toBe(false);
+    expect(config.inbounds).toMatchObject([{ strict_route: false, dns_mode: 'disabled' }]);
+    expect(route(config).some((r) => r.action === 'hijack-dns')).toBe(false);
+  });
+  it('routes explicit exceptions directly in full tunnel mode', () => {
+    const config = buildSingBoxConfig(reality, {
+      ...mac,
+      routingMode: 'all',
+      bypassApps: ['/Users/me/Applications/Test.app'],
+    });
+    expect(config.route).toMatchObject({ final: 'proxy', find_process: true });
+    expect(route(config)).toContainEqual(
+      expect.objectContaining({ process_path_regex: expect.any(Array), outbound: 'direct' }),
+    );
+  });
   it('lets the system name the tunnel device and does not use strict routing', () => {
     const tun = (buildSingBoxConfig(reality, mac).inbounds as Rule[])[0];
     expect(tun).toMatchObject({ type: 'tun', auto_route: true, strict_route: false });
@@ -28,11 +78,22 @@ describe('buildSingBoxConfig on macOS', () => {
     ]);
   });
 
-  it('sends everything to the VLESS server: no per-program rules even if some were passed', () => {
+  it('keeps unlisted Mac apps direct when only a block remains', () => {
+    const c = buildSingBoxConfig(reality, {
+      macos: true,
+      routingMode: 'selected',
+      bypassApps: [],
+      blockedApps: ['/Applications/Test.app'],
+    });
+    expect(c.route).toMatchObject({ final: 'direct' });
+    expect(route(c)[0]).toMatchObject({ action: 'reject' });
+    expect(c.inbounds).toMatchObject([{ dns_mode: 'disabled' }]);
+  });
+  it('ignores imported Windows executable paths', () => {
     const config = buildSingBoxConfig(reality, mac);
-    expect(config.route).toMatchObject({ final: 'proxy', find_process: false });
+    expect(config.route).toMatchObject({ final: 'direct', find_process: false });
     expect(JSON.stringify(config)).not.toContain('process_path');
-    expect(route(config).map((rule) => rule.action)).toEqual(['hijack-dns', 'sniff', 'hijack-dns', 'route']);
+    expect(route(config).map((rule) => rule.action)).toEqual(['route']);
   });
 });
 

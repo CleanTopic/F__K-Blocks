@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VpnProfileInfo, VpnProfileKind, VpnSettings, VpnState } from '../shared/contracts';
-import { defaultVpnSettings } from '../shared/vpn';
+import { parseVpnSettings, defaultVpnSettings } from '../shared/vpn';
 import { parseAwgConfig } from '../vpn/awg';
 import { parseVlessLink } from '../vpn/vless';
 import { VpnManager, sandboxPrograms, type VpnBackend, type VpnRules } from './vpn-manager';
@@ -94,6 +94,7 @@ function harness(
     settings?: Partial<VpnSettings>;
     supported?: boolean;
     macos?: boolean;
+    browserProxyActive?: () => boolean;
     installed?: boolean;
     picks?: Array<string | null>;
     /** Kill-switch rules left behind by an earlier run of the app. */
@@ -115,6 +116,7 @@ function harness(
   const firewall = { apply: vi.fn(async () => undefined), clear: vi.fn(async () => undefined) };
   const rulesInstalled = { value: overrides.killSwitchActive ?? false };
   const killSwitch = {
+    clearDns: vi.fn(async () => {}),
     requestClose: vi.fn(async (_programs: readonly string[]) => undefined),
     apply: vi.fn(async (_programs: readonly string[], _addresses: readonly string[]) => {
       rulesInstalled.value = true;
@@ -158,6 +160,7 @@ function harness(
     cisco,
     supported: overrides.supported ?? true,
     macos: overrides.macos,
+    browserProxyActive: overrides.browserProxyActive,
     readSettings: async () => structuredClone(settings),
     writeSettings: async (next) => {
       settings = structuredClone(next);
@@ -199,6 +202,89 @@ describe('VpnManager on macOS', () => {
     bypassApps: ['/bin/ls'],
   };
 
+  it('persists Mac assignments separately and freezes them until disconnect', async () => {
+    const h = harness({ macos: true });
+    const path = '/Applications/Browser.app';
+    const routes = [
+      { path, route: 'vless' },
+      { path: '/System/Applications/Notes.app', route: 'block' },
+    ];
+    expect((await h.manager.applyRoutes(routes, () => false)).ok).toBe(false);
+    for (const invalid of [
+      { path, route: 'cisco' },
+      { path: '/Applications/../Bad.app', route: 'block' },
+      { path: '/tmp/Test.app', route: 'vless' },
+    ])
+      expect((await h.manager.applyRoutes([invalid], () => true)).ok).toBe(false);
+    expect((await h.manager.applyRoutes(routes, () => true)).ok).toBe(true);
+    expect(parseVpnSettings(h.settings()).macRoutes).toEqual(routes);
+    expect((await h.manager.connect()).ok).toBe(true);
+    expect(h.vless.calls[0].rules).toMatchObject({
+      routingMode: 'selected',
+      selectedApps: [path],
+      blockedApps: [routes[1].path],
+      macos: true,
+    });
+    expect((await h.manager.applyRoutes([], () => true)).ok).toBe(false);
+    await h.manager.disconnect();
+    expect((await h.manager.applyRoutes([], () => true)).ok).toBe(true);
+    expect((await h.manager.getState()).settings.routingMode).toBe('all');
+    await h.manager.close();
+  });
+  it('keeps the Mac filter after a failed probe until explicit disconnect', async () => {
+    const h = harness({ macos: true });
+    expect((await h.manager.setKillSwitch(true)).ok).toBe(true);
+    expect(parseVpnSettings(h.settings()).macKillSwitch).toBe(true);
+    const rules = [{ path: '/Applications/Foo.app', route: 'direct' }];
+    expect((await h.manager.applyRoutes(rules, () => true)).ok).toBe(false);
+    expect((await h.manager.connect()).ok).toBe(true);
+    expect(h.vless.calls[0].rules.macKillSwitch).toBe(true);
+    h.vless.probeResult = false;
+    await h.manager.recheck('test');
+    expect(await h.manager.getState()).toMatchObject({ phase: 'blocked', killSwitchActive: true });
+    expect(h.vless.isRunning()).toBe(true);
+    expect((await h.manager.setKillSwitch(false)).ok).toBe(false);
+    expect((await h.manager.connect()).ok).toBe(false);
+    await h.manager.disconnect();
+    expect(h.vless.isRunning()).toBe(false);
+    expect((await h.manager.setKillSwitch(false)).ok).toBe(true);
+    expect((await h.manager.applyRoutes(rules, () => true)).ok).toBe(true);
+    expect((await h.manager.setKillSwitch(true)).ok).toBe(false);
+    await h.manager.close();
+  });
+  it('prevents a browser proxy from hiding the origin of Mac sandbox traffic', async () => {
+    let proxy = true;
+    const h = harness({
+      macos: true,
+      browserProxyActive: () => proxy,
+      settings: { macRoutes: [{ path: '/Applications/Firefox.app', route: 'block' }] },
+    });
+    expect(await h.manager.connect()).toMatchObject({ ok: false, message: expect.stringContaining('zapret') });
+    expect(h.vless.calls).toHaveLength(0);
+    proxy = false;
+    expect((await h.manager.connect()).ok).toBe(true);
+    expect(h.manager.macSandboxActive).toBe(true);
+    expect(h.vless.calls[0].rules).toMatchObject({
+      routingMode: 'selected',
+      selectedApps: [],
+      blockedApps: ['/Applications/Firefox.app'],
+    });
+    await h.manager.disconnect();
+    expect(h.manager.macSandboxActive).toBe(false);
+    await h.manager.applyRoutes([], () => true);
+    proxy = true;
+    expect((await h.manager.connect()).ok).toBe(true);
+    expect(h.manager.macSandboxActive).toBe(false);
+    await h.manager.close();
+  });
+
+  it('requires review of missing Mac bundles before starting', async () => {
+    const path = '/Applications/Missing.app';
+    const h = harness({ macos: true, missing: [path], settings: { macRoutes: [{ path, route: 'vless' }] } });
+    expect((await h.manager.connect()).ok).toBe(false);
+    expect(h.vless.calls).toHaveLength(0);
+    await h.manager.close();
+  });
   it('reports macOS in the state and sends the engine whole-machine rules without per-program lists', async () => {
     const h = harness({ macos: true, settings });
     const result = await h.manager.connect();
@@ -225,11 +311,13 @@ describe('VpnManager on macOS', () => {
   });
 
   it('stops the engine and waits for the user when the engine exits by itself, instead of asking for a password again', async () => {
-    const h = harness({ macos: true });
+    const h = harness({ macos: true, settings: { macRoutes: [{ path: '/Applications/Test.app', route: 'block' }] } });
     await h.manager.connect();
     h.vless.crash();
     await vi.waitFor(async () => expect((await h.manager.getState()).phase).toBe('error'));
     expect((await h.manager.getState()).detail).toContain('Подключите его заново');
+    expect((await h.manager.getState()).detail).toContain('запреты отключены');
+    expect(h.manager.macSandboxActive).toBe(false);
     expect(h.vless.stopped).toBeGreaterThan(0);
     expect(h.vless.calls).toHaveLength(1);
     // A later network change must not start it again either.
@@ -726,6 +814,7 @@ describe('VpnManager kill switch and watchdog', () => {
       expect(h.rulesInstalled.value).toBe(true);
       expect(h.killSwitch.clear).not.toHaveBeenCalled();
       expect(h.killSwitch.apply).toHaveBeenCalledTimes(1);
+      expect(h.killSwitch.clearDns).not.toHaveBeenCalled();
       h.vless.startError = null;
       await tick(400);
       expect(phase(h)).toBe('on');
@@ -733,13 +822,37 @@ describe('VpnManager kill switch and watchdog', () => {
       await h.manager.disconnect();
     });
 
-    it('is made again at the start after the app died, with no tunnel address allowed', async () => {
+    it.each(['disconnect', 'close', 'failed start'])(
+      'releases global DNS on %s and retains the program blocks',
+      async (action) => {
+        const h = harness({ settings: selected });
+        if (action === 'failed start') h.vless.startError = new Error('offline');
+        await h.manager.connect();
+        if (action === 'disconnect') await h.manager.disconnect();
+        if (action === 'close') await h.manager.close();
+        expect(h.killSwitch.clearDns).toHaveBeenCalledOnce();
+        expect(h.rulesInstalled.value).toBe(true);
+        expect(h.killSwitch.clear).not.toHaveBeenCalled();
+      },
+    );
+
+    it('reports DNS cleanup failures without deleting per-program rules', async () => {
+      const h = harness({ settings: selected });
+      await h.manager.connect();
+      h.killSwitch.clearDns.mockRejectedValueOnce(new Error('denied'));
+      expect(await h.manager.disconnect()).toMatchObject({ ok: false, message: expect.stringContaining('DNS') });
+      expect(h.rulesInstalled.value).toBe(true);
+      await h.manager.close();
+      expect(h.killSwitch.clearDns).toHaveBeenCalledTimes(2);
+    });
+
+    it('restores only program blocks after the app died', async () => {
       const first = harness({ settings: selected });
       await first.manager.connect();
       await first.manager.close();
       const next = harness({ settings: selected, killSwitchActive: false });
       await next.manager.initialize();
-      expect(next.killSwitch.apply).toHaveBeenCalledWith(selected.selectedApps, [], { strictDns: true });
+      expect(next.killSwitch.apply).toHaveBeenCalledWith(selected.selectedApps, [], { strictDns: false });
       expect(await next.manager.getState()).toMatchObject({ phase: 'blocked', killSwitchActive: true });
     });
 
@@ -775,7 +888,10 @@ describe('VpnManager kill switch and watchdog', () => {
       expect(strictOf(h.killSwitch.apply.mock.calls.at(-1))).toBe(false);
       expect(h.rulesInstalled.value).toBe(true);
       expect((await h.manager.setStrictDns(true)).ok).toBe(true);
+      expect(strictOf(h.killSwitch.apply.mock.calls.at(-1))).toBe(false);
+      await h.manager.connect();
       expect(strictOf(h.killSwitch.apply.mock.calls.at(-1))).toBe(true);
+      await h.manager.disconnect();
     });
   });
 
@@ -806,7 +922,7 @@ describe('VpnManager kill switch and watchdog', () => {
   it('restores missing kill-switch rules at start instead of leaving the selected programs online', async () => {
     const h = harness({ settings: selected, killSwitchActive: false });
     await h.manager.initialize();
-    expect(h.killSwitch.apply).toHaveBeenCalledWith(selected.selectedApps, [], { strictDns: true });
+    expect(h.killSwitch.apply).toHaveBeenCalledWith(selected.selectedApps, [], { strictDns: false });
     expect(h.rulesInstalled.value).toBe(true);
     expect(await h.manager.getState()).toMatchObject({ phase: 'blocked', killSwitchActive: true });
   });
@@ -815,7 +931,7 @@ describe('VpnManager kill switch and watchdog', () => {
     const h = harness({ settings: selected, killSwitchActive: true });
     h.killSwitch.isActive.mockRejectedValue(new Error('powershell timeout'));
     await h.manager.initialize();
-    expect(h.killSwitch.apply).toHaveBeenCalledWith(selected.selectedApps, [], { strictDns: true });
+    expect(h.killSwitch.apply).toHaveBeenCalledWith(selected.selectedApps, [], { strictDns: false });
     expect(await h.manager.getState()).toMatchObject({ phase: 'blocked', killSwitchActive: true });
   });
 
@@ -1033,7 +1149,7 @@ describe('VpnManager kill switch and watchdog', () => {
     await h.manager.initialize();
     expect(h.settings().selectedApps).toEqual([store('2.0.0.0')]);
     expect(h.settings().bypassApps).toEqual([store('2.0.0.0').replace('Chat', 'Tool')]);
-    expect(h.killSwitch.apply).toHaveBeenCalledWith([store('2.0.0.0')], [], { strictDns: true });
+    expect(h.killSwitch.apply).toHaveBeenCalledWith([store('2.0.0.0')], [], { strictDns: false });
   });
 
   it('follows a Store update that happened while the app was running before it connects', async () => {
@@ -1116,7 +1232,7 @@ describe('VpnManager kill switch and watchdog', () => {
     const file = 'C:\\Apps\\Chat.exe';
     const result = await h.manager.addApp('selected', file);
     expect(result.ok && result.state).toMatchObject({ phase: 'blocked', killSwitchActive: true });
-    expect(h.killSwitch.apply).toHaveBeenCalledWith([file], [], { strictDns: true });
+    expect(h.killSwitch.apply).toHaveBeenCalledWith([file], [], { strictDns: false });
     expect(h.settings()).toMatchObject({ routingMode: 'selected', killSwitch: true, selectedApps: [file] });
     await h.manager.removeApp('selected', file);
     expect(h.rulesInstalled.value).toBe(false);

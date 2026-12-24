@@ -33,7 +33,7 @@ describe('VpnPanel on macOS', () => {
   it('explains the password request and what is missing, and shows no Cisco or per-program sections', () => {
     const html = render(false, false, false, { macos: true, profiles: [{ ...vless, id: 'a' }] });
     expect(html).toContain('спросит пароль администратора');
-    expect(html).toContain('Sandbox по программам, kill switch, Cisco и AmneziaWG на macOS недоступны');
+    expect(html).toContain('Kill Switch доступен только для полного VPN. Cisco и AmneziaWG на macOS недоступны.');
     expect(html).not.toContain(t.ciscoTitle);
   });
 
@@ -46,8 +46,67 @@ describe('VpnPanel on macOS', () => {
     expect(html).toContain(t.macAwg);
   });
 
-  it('shows an honest note instead of the Sandbox screen', () => {
-    const html = render(true, false, false, { macos: true });
+  it('connects from Sandbox with the current VLESS profile and offers disconnect during a session', () => {
+    const patch = {
+      macos: true,
+      settings: { ...defaultVpnSettings(), experimental: true, activeProfileId: 'a' },
+      profiles: [{ ...vless, id: 'a' }],
+    };
+    const off = render(true, false, false, patch);
+    expect(off).toContain('Профиль VLESS · Test');
+    expect(off).toContain('Подключить VPN');
+    expect(off).toMatch(/<button[^>]+disabled[^>]*>Подключить VPN/);
+    const assigned = render(true, true, false, {
+      ...patch,
+      appRoutes: [{ path: '/Applications/Test.app', route: 'block' }],
+    });
+    expect(assigned).toContain('выйдут напрямую');
+    expect(assigned).toContain('DNS остаётся системным');
+    const on = render(true, false, true, patch);
+    expect(on).toContain('Отключить VPN');
+    expect(on).not.toContain('Подключить VPN');
+  });
+
+  it('offers Mac filter recovery and keeps the selected-app mode separate', () => {
+    const recovery = render(true, false, false, { macos: true, macRecovery: true });
+    expect(recovery).toContain('Снять оставшийся фильтр Kill Switch');
+    const selected = render(true, true, false, {
+      macos: true,
+      settings: { ...defaultVpnSettings(), routingMode: 'selected', selectedApps: ['/Applications/Firefox.app'] },
+    });
+    expect(selected.match(/<button[^>]+aria-label="Kill Switch для всего Mac"[^>]*>/)?.[0]).toContain('disabled');
+    const held = render(true, false, false, { macos: true, phase: 'blocked', killSwitchActive: true });
+    expect(held).toContain('Снять блокировку');
+    expect(held).not.toContain('Подключить VPN');
+  });
+
+  it('explains the dedicated WebKit process for Cryptex Safari', () => {
+    const html = render(true, false, false, {
+      macos: true,
+      appRoutes: [{ path: '/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app', route: 'vless' }],
+    });
+    expect(html).toContain('отдельный сетевой процесс WebKit');
+    expect(html).toContain('только приложения с меткой VLESS');
+  });
+
+  it('does not imply a dedicated helper for other Safari installs', () => {
+    const html = render(true, false, false, {
+      macos: true,
+      appRoutes: [{ path: '/Applications/Safari.app', route: 'block' }],
+    });
+    expect(html).toContain('общий процесс WebKit');
+    expect(html).toContain('не гарантированы');
+  });
+
+  it('offers Mac routes without Windows controls', () => {
+    const html = render(true, false, false, {
+      macos: true,
+      appRoutes: [{ path: '/Applications/Example.app', route: 'block' }],
+    });
+    expect(html).toContain('Маршрут для Example.app');
+    expect(html).toContain('Запретить');
+    expect(html).not.toContain('.exe');
+    expect(html).not.toContain('Cisco');
     expect(html).toContain(t.macSandbox);
     expect(html).not.toContain(t.blockedTitle);
   });

@@ -1,7 +1,10 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { InstalledApp } from '../shared/contracts';
-import { appKey, normalizeAppPath } from '../shared/vpn';
+import { readdir, access } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { appKey, isMacBundle, normalizeAppPath } from '../shared/vpn';
 import { powerShellArgs } from './vpn-killswitch';
 import { powerShellExe } from './windows-paths';
 
@@ -121,7 +124,42 @@ export function parseInstalledApps(output: string): InstalledApp[] {
   return [...apps.values()].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
 }
 
+export async function scanMacApps(roots: string[]): Promise<InstalledApp[]> {
+  const apps: InstalledApp[] = [];
+  async function visit(root: string, depth: number) {
+    const entries = await readdir(root, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+      if (depth || error.code === 'ENOENT') return [];
+      throw error;
+    });
+    for (const entry of entries) {
+      if (apps.length >= MAX_APPS) return;
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      const path = join(root, entry.name);
+      if (entry.name.endsWith('.app')) {
+        if (
+          await access(join(path, 'Contents', 'Info.plist')).then(
+            () => true,
+            () => false,
+          )
+        )
+          apps.push({ path, name: entry.name.slice(0, -4), icon: null });
+      } else if (depth < 2) await visit(path, depth + 1);
+    }
+  }
+  for (const root of roots) await visit(root, 0);
+  return apps.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+}
+
 export async function scanInstalledApps(): Promise<InstalledApp[]> {
+  if (process.platform === 'darwin') {
+    const apps = await scanMacApps([
+      '/Applications',
+      '/System/Applications',
+      '/System/Volumes/Preboot/Cryptexes/App/System/Applications',
+      join(homedir(), 'Applications'),
+    ]);
+    return apps.filter((app) => isMacBundle(app.path));
+  }
   if (process.platform !== 'win32' || !process.env.SystemRoot) return [];
   const { stdout } = await execute(powerShellExe(), powerShellArgs(discover), {
     windowsHide: true,

@@ -9,7 +9,7 @@ export type View = 'status' | 'services' | 'vpn' | 'sandbox' | 'settings';
 interface SidebarProps {
   view: View;
   onNavigate: (view: View) => void;
-  /** Screens that do not exist on this system (Sandbox on macOS). */
+  /** Screens that do not exist on this system. */
   hidden?: readonly View[];
 }
 

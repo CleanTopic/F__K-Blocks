@@ -26,7 +26,7 @@ export function programTiles(apps: readonly string[], installed: readonly Instal
   const terms = query.toLowerCase().replace(/"/g, '').replace(/\//g, '\\').trim().split(/\s+/);
   return [...selected, ...Array.from(available.values(), (item) => ({ ...item, selected: false }))].filter(
     ({ name, path }) => {
-      const text = name.toLowerCase() + ' ' + appKey(path);
+      const text = name.toLowerCase() + ' ' + appKey(path).replace(/\//g, '\\');
       return terms.every((term) => text.includes(term));
     },
   );
@@ -100,6 +100,7 @@ export function InstalledTiles({ apps: saved, busy, exec, live = false, awg = fa
 }
 
 interface ProgramPickerProps {
+  macos?: boolean;
   apps: readonly string[];
   busy: boolean;
   titleId: string;
@@ -108,7 +109,7 @@ interface ProgramPickerProps {
   children: (loading: boolean) => React.ReactNode;
 }
 
-export function ProgramPicker({ apps, busy, titleId, onToggle, routeControl, children }: ProgramPickerProps) {
+export function ProgramPicker({ macos, apps, busy, titleId, onToggle, routeControl, children }: ProgramPickerProps) {
   const grid = useRef<HTMLDivElement>(null);
   const [installed, setInstalled] = useState<InstalledApp[]>([]);
   const [query, setQuery] = useState('');
@@ -138,7 +139,7 @@ export function ProgramPicker({ apps, busy, titleId, onToggle, routeControl, chi
     };
   }, [refresh]);
 
-  // Ask Windows only for icons near the viewport. A slow file never delays the list.
+  // Ask the OS only for icons near the viewport. A slow file never delays the list.
   useEffect(() => {
     if (!grid.current || !window.zapret?.vpn.installedAppIcon) return;
     let current = true;
@@ -190,7 +191,7 @@ export function ProgramPicker({ apps, busy, titleId, onToggle, routeControl, chi
           <input
             type="search"
             aria-label="Поиск программ по названию или пути"
-            placeholder="Название или путь к .exe"
+            placeholder={macos ? 'Название или путь к .app' : 'Название или путь к .exe'}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />

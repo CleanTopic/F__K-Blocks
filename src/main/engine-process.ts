@@ -13,7 +13,7 @@ import { buildGeneratedStrategy, buildStrategies } from '../engine/strategies';
 import { isProcessElevated } from './elevation';
 import { LogBuffer } from './log-buffer';
 import { MAC_PROXY_PORT, macStrategies } from '../engine/macos';
-import { forgetPid, reapOrphan, reapOrphanImage, recordPid } from './orphan-process';
+import { exited, waitForExit, forgetPid, reapOrphan, reapOrphanImage, recordPid } from './orphan-process';
 import { verifyPinnedFiles } from './integrity';
 import { ZAPRET2_HASHES } from './integrity.generated';
 import { TUN_ADDRESS } from '../vpn/singbox-config';
@@ -144,21 +144,6 @@ export function createEngineProcessWith(
   const forceTimeoutMs = options.forceTimeoutMs ?? 3000;
   const stopped = (): Error => new Error('Запуск движка отменён.');
 
-  const exited = (target: ChildProcess) => target.exitCode !== null || target.signalCode !== null;
-  const waitForExit = (target: ChildProcess, ms: number) =>
-    new Promise<boolean>((resolve) => {
-      if (exited(target)) return resolve(true);
-      const done = () => {
-        clearTimeout(timer);
-        resolve(true);
-      };
-      const timer = setTimeout(() => {
-        target.removeListener('exit', done);
-        resolve(exited(target));
-      }, ms);
-      target.once('exit', done);
-    });
-
   /**
    * Ends the child. The child stays tracked until it has really exited: after a polite kill that is ignored the
    * process is force-killed, and only a process that still lives after that makes stop() fail (a later start()
@@ -258,10 +243,8 @@ export function createEngineProcessWith(
         if (options.ensureElevated && !(await options.ensureElevated())) throw new Error(NOT_ELEVATED_MESSAGE);
         if (options.integrity) await verifyPinnedFiles(canonicalRoot, options.integrity, [executableName]);
         if (options.pidFile) {
-          const reap = options.macos
-            ? reapOrphan(options.pidFile, macPort)
-            : (options.reapOrphan ?? reapOrphanImage)(options.pidFile, canonicalExe);
-          await reap.catch(() => false);
+          if (options.macos) await reapOrphan(options.pidFile, macPort).catch(() => false);
+          else await (options.reapOrphan ?? reapOrphanImage)(options.pidFile, canonicalExe);
         }
         if (options.macos) await assertPortFree(macPort);
         if (scope) owner = await (options.flowOwner ?? createFlowOwner)(scope.files, signal);
@@ -366,13 +349,17 @@ export function createEngineProcessWith(
             });
             child = process;
             if (options.pidFile) void recordPid(options.pidFile, process.pid).catch(() => undefined);
-            process.once('error', () => {
+            let spawned = false;
+            process.on('error', () => {
+              // A failed kill also emits error. Keep tracking the child until exit.
+              if (spawned) return log.note('Ошибка управления процессом движка.');
               if (child === process) {
                 child = null;
               }
               finish(new Error(`Не удалось запустить встроенный движок ${options.macos ? 'macOS' : 'Windows'}.`));
             });
             process.once('spawn', () => {
+              spawned = true;
               if (current !== generation || signal.aborted) {
                 void stop()
                   .catch(() => undefined)

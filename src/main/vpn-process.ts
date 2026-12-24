@@ -3,11 +3,12 @@ import { access, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { redactSecrets } from '../vpn/redact';
 import { LogBuffer } from './log-buffer';
-import { forgetPid, reapOrphanImage, recordPid } from './orphan-process';
+import { exited, waitForExit, forgetPid, reapOrphanImage, recordPid } from './orphan-process';
 import { taskkill } from './windows-paths';
 
 /** What to run: the file name inside the engine directory, its arguments and how to see that it is up. */
 export interface VpnEngineSpec {
+  macKillSwitch?: { host: string; port: number };
   /** File name only (no directory part), e.g. "sing-box.exe". */
   executable: string;
   args: string[];
@@ -123,21 +124,15 @@ export function createVpnEngineProcess(
     const current = child;
     if (!current) return Promise.resolve();
     stopping = (async () => {
-      if (current.exitCode === null && current.signalCode === null) {
+      if (!exited(current)) {
         current.kill();
-        await new Promise<void>((resolve) => {
-          if (current.exitCode !== null || current.signalCode !== null) return resolve();
-          const done = () => {
-            clearTimeout(timer);
-            resolve();
-          };
-          const timer = setTimeout(() => {
-            if (current.exitCode === null && current.signalCode === null) current.kill('SIGKILL');
-            current.removeListener('exit', done);
-            resolve();
-          }, stopTimeout);
-          current.once('exit', done);
-        });
+        if (!(await waitForExit(current, stopTimeout))) {
+          current.kill('SIGKILL');
+          const force = options.forceKill ?? (process.platform === 'win32' ? forceKillTree : undefined);
+          if (!exited(current) && current.pid && force) await force(current.pid).catch(() => undefined);
+          if (!(await waitForExit(current, Math.min(3000, stopTimeout))))
+            throw new Error('Не удалось остановить движок VPN. Повторите отключение.');
+        }
       }
       if (child === current) child = null;
     })().finally(() => {
@@ -162,6 +157,7 @@ export function createVpnEngineProcess(
         if (options.ensureElevated && !(await options.ensureElevated())) throw new Error(VPN_NOT_ELEVATED_MESSAGE);
         if (signal.aborted || disposed) throw stopped();
         if (options.pidFile) await (options.reapOrphan ?? reapOrphanImage)(options.pidFile, exe);
+        if (signal.aborted || disposed) throw stopped();
         await new Promise<void>((resolve, reject) => {
           let settled = false;
           let timer: NodeJS.Timeout | undefined;
@@ -173,7 +169,7 @@ export function createVpnEngineProcess(
             if (error) reject(error);
             else resolve();
           };
-          const abort = () => void stop().finally(() => finish(stopped()));
+          const abort = () => void stop().then(() => finish(stopped()), finish);
           signal.addEventListener('abort', abort, { once: true });
           try {
             const proc = spawnProcess(exe, spec.args, {
@@ -197,16 +193,19 @@ export function createVpnEngineProcess(
             proc.stdout?.on('data', onData('stdout'));
             proc.stderr?.on('data', onData('stderr'));
             log.note('--- запуск VPN ---');
-            proc.once('error', () => {
+            let spawned = false;
+            proc.on('error', () => {
+              if (spawned) return log.note('Ошибка управления процессом VPN.');
               if (child === proc) child = null;
               finish(new Error('Не удалось запустить движок VPN.'));
             });
             proc.once('spawn', () => {
-              if (signal.aborted) return void stop().finally(() => finish(stopped()));
+              spawned = true;
+              if (signal.aborted) return abort();
               if (spec.readyPattern) {
                 timer = setTimeout(() => {
                   if (child === proc && proc.exitCode === null && proc.signalCode === null) finish();
-                  else void stop().finally(() => finish(new Error('Движок VPN не подтвердил запуск вовремя.')));
+                  else finish(new Error('Движок VPN не подтвердил запуск вовремя.'));
                 }, readyTimeout);
               } else finish();
             });
