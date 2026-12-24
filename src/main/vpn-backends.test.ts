@@ -84,6 +84,38 @@ function fakeEngine(checkCode = 0) {
 const noRules = { bypassApps: [], blockedApps: [], routingMode: 'all', selectedApps: [] } as const;
 
 describe('sing-box backend probe', () => {
+  it.each([
+    ['utun4', 'utun4', true],
+    ['en0', 'utun4', false],
+    ['en0', 'en0', false],
+  ] as const)('checks Mac split routing via %s and %s before starting', async (first, second, conflict) => {
+    const { files, written } = fakeFiles();
+    const { engine } = fakeEngine();
+    const backend = createSingBoxBackend({
+      engineRoot: '/test',
+      runDirectory: '/run',
+      engine,
+      files,
+      pickPort: async () => 40123,
+      routeCommand: async (_, args) => ({
+        code: 0,
+        output: '  interface: ' + (args[2] === '1.1.1.1' ? first : second),
+      }),
+    });
+    const starting = backend.start(
+      vlessProfile,
+      { ...noRules, macos: true, routingMode: 'selected', selectedApps: ['/Applications/Firefox.app'] },
+      new AbortController().signal,
+    );
+    if (conflict) {
+      await expect(starting).rejects.toThrow('Другой VPN');
+      expect(written.size).toBe(0);
+      expect(engine.start).not.toHaveBeenCalled();
+    } else {
+      await starting;
+      expect(engine.start).toHaveBeenCalledOnce();
+    }
+  });
   it('starts a local probe proxy with fresh credentials, keeps them out of the log, and probes through it', async () => {
     const { files, written } = fakeFiles();
     const { engine } = fakeEngine();

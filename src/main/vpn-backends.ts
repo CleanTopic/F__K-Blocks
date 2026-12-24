@@ -52,6 +52,7 @@ export interface SingBoxBackendOptions {
   runDirectory: string;
   engine: VpnEngineProcess;
   files?: VpnFiles;
+  routeCommand?: CommandRunner;
   /** A free local TCP port for the probe inbound. */
   pickPort?: () => Promise<number>;
   probe?: (proxy: ProbeProxy) => Promise<boolean>;
@@ -80,6 +81,20 @@ export function createSingBoxBackend(options: SingBoxBackendOptions): VpnBackend
     async start(profile: StoredProfile, rules: VpnRules, signal) {
       if (profile.kind !== 'vless') throw new Error('Этот профиль запускается другим движком.');
       // Resolve before installing TUN routes. Only pin the dial address for this run, preserving TLS SNI.
+      if (rules.macos && rules.routingMode === 'selected') {
+        // Sample both IPv4 halves. An idle utun or a private corporate route alone is harmless.
+        const interfaces = await Promise.all(
+          ['1.1.1.1', '208.67.222.222'].map(async (address) => {
+            const result = await (options.routeCommand ?? runCommand)('/sbin/route', ['-n', 'get', address], 2000);
+            return result.code === 0 && result.output.match(/interface:\s*(utun\d+)\b/)?.[1];
+          }),
+        );
+        signal.throwIfAborted();
+        if (interfaces[0] && interfaces[0] === interfaces[1])
+          throw new Error(
+            'Другой VPN уже направляет интернет через туннель. Отключите его перед запуском Sandbox, чтобы сохранить доступ к сети.',
+          );
+      }
       const vless = profile.vless;
       // Strict DNS closes the system resolver, so the name goes over HTTPS to a fixed address instead.
       const host = isIP(vless.host)
