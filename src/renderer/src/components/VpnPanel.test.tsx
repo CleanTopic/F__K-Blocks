@@ -33,7 +33,7 @@ describe('VpnPanel on macOS', () => {
   it('explains the password request and what is missing, and shows no Cisco or per-program sections', () => {
     const html = render(false, false, false, { macos: true, profiles: [{ ...vless, id: 'a' }] });
     expect(html).toContain('спросит пароль администратора');
-    expect(html).toContain('Kill Switch доступен только для полного VPN. Cisco и AmneziaWG на macOS недоступны.');
+    expect(html).toContain('Kill Switch доступен только для полного VPN. AmneziaWG на macOS недоступен.');
     expect(html).not.toContain(t.ciscoTitle);
   });
 
@@ -98,6 +98,33 @@ describe('VpnPanel on macOS', () => {
     expect(html).toContain('не гарантированы');
   });
 
+  it('offers status and opening the native Cisco client, but not Windows isolation or credentials', () => {
+    const html = render(true, false, false, {
+      macos: true,
+      ciscoInstalled: true,
+      appRoutes: [{ path: '/Applications/Example.app', route: 'cisco' }],
+    });
+    expect(html).toContain('Проверить Cisco');
+    expect(html).toContain(t.ciscoOpen);
+    expect(html).toContain('Split Tunnel');
+    expect(html).toContain('разрешённые Cisco');
+    expect(html).toContain('с меткой Cisco');
+    expect(html).not.toContain('Сервер Cisco');
+    expect(html).not.toContain('Подключить Cisco');
+    expect(html).not.toContain('Разрешать Cisco только выбранным программам');
+    expect(html.match(/<button[^>]+aria-label="Kill Switch для всего Mac"[^>]*>/)?.[0]).toContain('disabled');
+  });
+
+  it('disables the Cisco route while the whole Mac kill switch is on', () => {
+    const html = render(true, false, false, {
+      macos: true,
+      ciscoInstalled: true,
+      settings: { ...defaultVpnSettings(), macKillSwitch: true },
+      appRoutes: [{ path: '/Applications/Example.app', route: 'block' }],
+    });
+    expect(html.match(/<option[^>]+value="cisco"[^>]*>/)?.[0]).toContain('disabled');
+  });
+
   it('offers Mac routes without Windows controls', () => {
     const html = render(true, false, false, {
       macos: true,
@@ -106,7 +133,9 @@ describe('VpnPanel on macOS', () => {
     expect(html).toContain('Маршрут для Example.app');
     expect(html).toContain('Запретить');
     expect(html).not.toContain('.exe');
-    expect(html).not.toContain('Cisco');
+    expect(html).toContain('value="cisco"');
+    expect(html).not.toContain(t.ciscoOpen);
+    expect(html).not.toContain('value="zapret"');
     expect(html).toContain(t.macSandbox);
     expect(html).not.toContain(t.blockedTitle);
   });

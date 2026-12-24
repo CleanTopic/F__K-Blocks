@@ -121,7 +121,7 @@ export function macAppRules(raw: unknown): AppRule[] | null {
   for (const item of raw) {
     if (!isRecord(item) || !isMacBundle(item.path) || seen.has(appKey(item.path))) return null;
     const route = item.route;
-    if (route !== 'direct' && route !== 'block' && route !== 'vless') return null;
+    if (route !== 'direct' && route !== 'block' && route !== 'vless' && route !== 'cisco') return null;
     seen.add(appKey(item.path));
     rules.push({ path: item.path, route });
   }

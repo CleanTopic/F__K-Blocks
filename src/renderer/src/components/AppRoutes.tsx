@@ -71,9 +71,11 @@ export function AppRoutes({ macos, fullMac, canConnect, saved, busy, exec, onSav
             ? 'Включён Kill Switch для всего Mac. Весь разрешённый трафик пойдёт через VPN.'
             : !rules.length
               ? 'Выберите приложения. Для полного VPN без правил откройте вкладку VPN.'
-              : rules.some((r) => r.route === 'vless')
-                ? 'Через VPN пойдут только приложения с меткой VLESS. Остальные выйдут напрямую, кроме запрещённых.'
-                : 'Все приложения, кроме запрещённых, выйдут напрямую.'}{' '}
+              : rules.some((r) => r.route === 'cisco')
+                ? 'Приложения с меткой Cisco используют туннель Cisco, с меткой VLESS — выбранный профиль. Остальные следуют маршрутам macOS, кроме запрещённых.'
+                : rules.some((r) => r.route === 'vless')
+                  ? 'Через VPN пойдут только приложения с меткой VLESS. Остальные выйдут напрямую, кроме запрещённых.'
+                  : 'Все приложения, кроме запрещённых, выйдут напрямую.'}{' '}
           «По умолчанию» снимает назначение.{' '}
           {!fullMac &&
             'DNS остаётся системным, включая запросы выбранных приложений. Имена сайтов могут быть видны DNS-серверу сети.'}{' '}
@@ -118,7 +120,7 @@ export function AppRoutes({ macos, fullMac, canConnect, saved, busy, exec, onSav
               >
                 <option value="">По умолчанию</option>
                 {Object.entries(labels)
-                  .filter(([id]) => (macos ? id !== 'cisco' && id !== 'zapret' : id !== 'block'))
+                  .filter(([id]) => (macos ? id !== 'zapret' : id !== 'block'))
                   .map(([route, label]) => (
                     <option
                       key={route}

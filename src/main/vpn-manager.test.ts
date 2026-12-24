@@ -154,7 +154,8 @@ function harness(
     ciscoStatus: async () => ({
       installed: true,
       connected: !!overrides.cisco,
-      adapter: overrides.cisco ? 'Cisco 1' : undefined,
+      adapter: overrides.cisco ? (overrides.macos ? 'utun4' : 'Cisco 1') : undefined,
+      ipv4Mode: 'Split Include',
       addresses: overrides.cisco ? ['10.1.2.3'] : [],
     }),
     cisco,
@@ -211,7 +212,7 @@ describe('VpnManager on macOS', () => {
     ];
     expect((await h.manager.applyRoutes(routes, () => false)).ok).toBe(false);
     for (const invalid of [
-      { path, route: 'cisco' },
+      { path, route: 'zapret' },
       { path: '/Applications/../Bad.app', route: 'block' },
       { path: '/tmp/Test.app', route: 'vless' },
     ])
@@ -229,6 +230,31 @@ describe('VpnManager on macOS', () => {
     await h.manager.disconnect();
     expect((await h.manager.applyRoutes([], () => true)).ok).toBe(true);
     expect((await h.manager.getState()).settings.routingMode).toBe('all');
+    await h.manager.close();
+  });
+  it('routes Mac bundles to the verified Cisco tunnel without Windows firewall rules', async () => {
+    const path = '/Applications/Work.app';
+    const routes = [{ path, route: 'cisco' }];
+    const h = harness({ macos: true, cisco: true });
+    expect((await h.manager.applyRoutes(routes, () => true)).ok).toBe(true);
+    expect(parseVpnSettings(h.settings()).macRoutes).toEqual(routes);
+    expect((await h.manager.setKillSwitch(true)).ok).toBe(false);
+    expect((await h.manager.connect()).ok).toBe(true);
+    expect(h.vless.calls[0].rules).toMatchObject({
+      macos: true,
+      routingMode: 'selected',
+      ciscoApps: [path],
+      ciscoAdapter: 'utun4',
+      ciscoAddress: '10.1.2.3',
+    });
+    expect(h.ciscoGuard.apply).not.toHaveBeenCalled();
+    await h.manager.close();
+  });
+  it('refuses to start Mac Cisco routes without a verified adapter', async () => {
+    const h = harness({ macos: true, settings: { macRoutes: [{ path: '/Applications/Work.app', route: 'cisco' }] } });
+    await h.manager.connect();
+    expect(await h.manager.getState()).toMatchObject({ phase: 'error', detail: expect.stringContaining('Cisco') });
+    expect(h.vless.calls).toHaveLength(0);
     await h.manager.close();
   });
   it('keeps the Mac filter after a failed probe until explicit disconnect', async () => {
@@ -583,6 +609,22 @@ describe('VpnManager kill switch and watchdog', () => {
 
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
+
+  it('stops Mac Sandbox when Cisco disappears even while VLESS responds', async () => {
+    const h = harness({
+      macos: true,
+      cisco: true,
+      settings: { macRoutes: [{ path: '/Applications/Work.app', route: 'cisco' }] },
+    });
+    await h.manager.connect();
+    expect(phase(h)).toBe('on');
+    h.overrides.cisco = false;
+    await tick(1000);
+    expect(phase(h)).toBe('error');
+    expect(h.vless.isRunning()).toBe(false);
+    expect(h.ciscoGuard.apply).not.toHaveBeenCalled();
+    await h.manager.close();
+  });
 
   it('protects the ChatGPT helper from the same package and leaves unrelated executables alone', () => {
     const chat = 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_1.2.3.4_x64__example\\app\\ChatGPT.exe';

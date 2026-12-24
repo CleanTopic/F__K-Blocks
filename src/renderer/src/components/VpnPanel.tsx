@@ -66,8 +66,9 @@ export function VpnPanel({ sandbox = false, onRoutesSaved }: { sandbox?: boolean
             ? t.macAwg
             : null;
   const awg = active?.kind === 'awg';
-  const cisco = state.supported && !state.macos && (
+  const cisco = state.supported && (!state.macos || sandbox) && (
     <CiscoPanel
+      macos={state.macos}
       installed={!!state.ciscoInstalled}
       assignments={
         state.appRoutes
@@ -110,13 +111,15 @@ export function VpnPanel({ sandbox = false, onRoutesSaved }: { sandbox?: boolean
               connected ||
               switching ||
               (!state.settings.macKillSwitch &&
-                (state.settings.selectedApps.length > 0 || state.settings.bypassApps.length > 0))
+                (state.settings.selectedApps.length > 0 ||
+                  state.settings.bypassApps.length > 0 ||
+                  !!state.appRoutes?.some((r) => r.route === 'cisco')))
             }
             onChange={(enabled) => void exec((api) => api.setKillSwitch(enabled))}
           />
           <p className="section-hint">
-            Только полный VPN без назначений VLESS и «Напрямую». Ограничивает новые прямые соединения на всём Mac,
-            включая локальную сеть. При обрыве фильтр остаётся до отключения VPN или выхода из приложения. Ранее
+            Только полный VPN без назначений Cisco, VLESS и «Напрямую». Ограничивает новые прямые соединения на всём
+            Mac, включая локальную сеть. При обрыве фильтр остаётся до отключения VPN или выхода из приложения. Ранее
             открытые соединения могут сохраниться.
           </p>
           {state.macRecovery && (
@@ -146,6 +149,7 @@ export function VpnPanel({ sandbox = false, onRoutesSaved }: { sandbox?: boolean
             </p>
           )}
         </section>
+        {cisco}
         <AppRoutes
           macos
           fullMac={!!state.settings.macKillSwitch}

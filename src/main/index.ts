@@ -1,3 +1,4 @@
+import { macCiscoStatus, macCiscoClient } from './mac-cisco';
 import { routeCheck } from './route-check';
 import { ciscoStatus, ciscoAction, findCiscoClient } from './cisco';
 import { isChatGptPackage, MAX_VPN_IMPORT_BYTES } from '../shared/vpn';
@@ -419,7 +420,7 @@ function createVpnManager(): VpnManager {
     );
   return new VpnManager({
     timing: e2eVpnTiming(),
-    ciscoStatus,
+    ciscoStatus: mac ? macCiscoStatus : ciscoStatus,
     ciscoGuard: windows ? new VpnKillSwitch(runFirewall, 'FKB-Cisco-Only') : undefined,
     supported: windows || mac,
     macos: mac,
@@ -455,7 +456,9 @@ function createVpnManager(): VpnManager {
             return signature.code === 0 && (await shell.openPath(file)) === '';
           },
         }
-      : undefined,
+      : mac
+        ? macCiscoClient
+        : undefined,
     killSwitch: windows ? new VpnKillSwitch(runFirewall) : undefined,
     log: (message) => appLog?.write(`[vpn] ${message}`),
     installedPaths: async () => (await catalog.list().catch(() => catalog.cached())).map((item) => item.path),
@@ -544,11 +547,13 @@ function registerVpnIpc(): void {
     );
   });
   handle(VpnChannel.ciscoStatus, async () => {
+    if (process.platform === 'darwin') return macCiscoStatus();
     const status = await ciscoStatus(true);
     await vpn!.refreshCisco(status);
     return status;
   });
   handle(VpnChannel.ciscoAction, async (_e, action, host) => {
+    if (process.platform === 'darwin') throw new Error('Подключайте Cisco через Cisco Secure Client.');
     if (action !== 'connect' && action !== 'disconnect') throw new Error('Неизвестная команда Cisco.');
     const status = await ciscoAction(action, host === undefined ? undefined : text(host));
     if (action === 'disconnect') await vpn!.refreshCisco(status);

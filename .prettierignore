@@ -15,3 +15,4 @@ package-lock.json
 *.md
 docs
 src/main/integrity.generated.ts
+/graphify-out/

@@ -1,6 +1,7 @@
 import { CiscoIsolation } from './cisco-isolation';
 import type { CiscoIsolationState } from '../shared/contracts';
 import { existsSync } from 'node:fs';
+import { isIPv4 } from 'node:net';
 import { win32 } from 'node:path';
 import type {
   AppRule,
@@ -34,6 +35,7 @@ import type { StoredProfile, ImportResult } from './vpn-store';
 export interface VpnRules {
   ciscoApps?: readonly string[];
   ciscoAdapter?: string;
+  ciscoAddress?: string;
   bypassApps: readonly string[];
   blockedApps: readonly string[];
   routingMode: VpnRoutingMode;
@@ -113,7 +115,7 @@ export interface VpnProfiles {
 export interface VpnManagerDeps {
   /** False outside Windows and macOS. */
   supported: boolean;
-  /** macOS: TUN through the elevated engine only (no AmneziaWG or Cisco). */
+  /** macOS: TUN through the elevated engine only (no AmneziaWG or Windows firewall). */
   macos?: boolean;
   browserProxyActive?(): boolean;
   macFilter?: { lock: string; release(): Promise<boolean> };
@@ -229,7 +231,7 @@ export class VpnManager {
   private isolation = new CiscoIsolation();
   ciscoIsolation(enabled?: boolean): Promise<CiscoIsolationState> {
     return this.serial(async () => {
-      if (enabled === undefined) return this.isolation.state();
+      if (enabled === undefined || this.deps.macos) return this.isolation.state();
       if (enabled === false) return this.isolation.stop();
       const unavailable = (message: string) => ({ ...this.isolation.state(), message });
       if (!this.deps.supported || this.closed || !CAN_CHANGE.includes(this.phase))
@@ -244,6 +246,7 @@ export class VpnManager {
   }
   private ciscoKey = '';
   private boundAdapter?: string;
+  private boundCiscoAddress?: string;
   private tunnelGuard?: { paths: string[]; status: CiscoStatus };
   private async removeTunAllowance() {
     const saved = this.tunnelGuard;
@@ -269,7 +272,7 @@ export class VpnManager {
 
   refreshCisco(status: CiscoStatus): Promise<void> {
     return this.serial(async () => {
-      if (this.closed) return;
+      if (this.closed || this.deps.macos) return;
       const paths = (await this.deps.readSettings()).ciscoApps;
       if (!paths?.length) return;
       if (this.isolation.state().enabled) await this.isolation.apply(status, sandboxPrograms(paths));
@@ -418,7 +421,7 @@ export class VpnManager {
               bypassApps: paths('direct'),
               blockedApps: paths('block'),
               selectedApps,
-              ciscoApps: [],
+              ciscoApps: paths('cisco'),
               blockWithFirewall: false,
               killSwitch: false,
               zapretApps: [],
@@ -833,8 +836,8 @@ export class VpnManager {
       if (this.deps.macos) {
         if (this.session || !['off', 'error'].includes(this.phase)) return fail('Сначала отключите VPN.');
         const settings = await this.deps.readSettings();
-        if (enabled && (settings.selectedApps.length || settings.bypassApps.length))
-          return fail('Уберите назначения VLESS и «Напрямую» для полного VPN.');
+        if (enabled && (settings.selectedApps.length || settings.bypassApps.length || settings.ciscoApps?.length))
+          return fail('Уберите назначения VLESS, Cisco и «Напрямую» для полного VPN.');
         await this.deps.writeSettings({ ...settings, macKillSwitch: enabled });
         return this.result();
       }
@@ -886,7 +889,11 @@ export class VpnManager {
     if (!profile) return fail('Выберите профиль.');
     if (!this.deps.macos && settings.routingMode === 'selected' && !settings.selectedApps.length)
       return fail('Добавьте программы, которые должны работать через VPN.');
-    if (this.deps.macos && settings.macKillSwitch && (settings.selectedApps.length || settings.bypassApps.length))
+    if (
+      this.deps.macos &&
+      settings.macKillSwitch &&
+      (settings.selectedApps.length || settings.bypassApps.length || settings.ciscoApps?.length)
+    )
       return fail('Kill Switch требует полного VPN.');
     if (this.deps.macos && settings.macRoutes?.some((r) => !(this.deps.fileExists ?? existsSync)(r.path)))
       return fail('Приложение перемещено или удалено. Обновите маршруты Sandbox.');
@@ -949,6 +956,8 @@ export class VpnManager {
 
   private connectedDetail(profile: StoredProfile, settings: VpnSettings): string {
     if (this.deps.macos && settings.macKillSwitch) return 'Подключено. Kill Switch для всего Mac включён.';
+    if (this.deps.macos && settings.ciscoApps?.length)
+      return 'Sandbox включён. Для приложений Cisco действуют маршруты корпоративного VPN.';
     if (this.deps.macos && settings.routingMode === 'selected' && !settings.selectedApps.length)
       return 'Sandbox включён. Разрешённые приложения выходят напрямую.';
     if (this.deps.macos && settings.routingMode === 'selected')
@@ -968,12 +977,21 @@ export class VpnManager {
   ): Promise<void> {
     const rules = rulesFor(profile, settings, this.deps.macos === true);
     this.boundAdapter = undefined;
+    this.boundCiscoAddress = undefined;
     if (profile.kind === 'vless' && settings.ciscoApps?.length) {
       const status = await this.deps.ciscoStatus?.();
       if (!status) throw new Error('Не удалось проверить Cisco.');
-      rules.ciscoApps = sandboxPrograms(settings.ciscoApps);
+      if (this.deps.macos && (!status.connected || !status.adapter || !/^utun[0-9]+$/.test(status.adapter)))
+        throw new Error(status.message || 'Подключите Cisco Secure Client и проверьте интерфейс туннеля.');
+      if (this.deps.macos) {
+        const address = status.addresses.find(isIPv4);
+        if (!address || !/^split /i.test(status.ipv4Mode ?? ''))
+          throw new Error('Для Sandbox нужен IPv4 Split Tunnel в Cisco. Проверьте режим у администратора.');
+        this.boundCiscoAddress = rules.ciscoAddress = address;
+      }
+      rules.ciscoApps = this.deps.macos ? settings.ciscoApps : sandboxPrograms(settings.ciscoApps);
       this.boundAdapter = rules.ciscoAdapter = status.connected ? status.adapter : undefined;
-      await this.guardCisco(settings.ciscoApps, status, true);
+      if (!this.deps.macos) await this.guardCisco(settings.ciscoApps, status, true);
     }
     await backend.start(profile, rules, signal);
     if (signal.aborted) throw new Error('Подключение отменено.');
@@ -1023,10 +1041,29 @@ export class VpnManager {
     this.watchTimer.unref();
   }
 
+  private async checkMacCisco(session: NonNullable<VpnManager['session']>): Promise<boolean> {
+    const status = await this.deps.ciscoStatus?.().catch(() => undefined);
+    if (session !== this.session || this.phase !== 'on') return false;
+    if (
+      status?.connected &&
+      status.adapter === this.boundAdapter &&
+      this.boundCiscoAddress &&
+      status.addresses.includes(this.boundCiscoAddress) &&
+      /^split /i.test(status.ipv4Mode ?? '')
+    )
+      return true;
+    this.beginReconnect('Соединение с Cisco потеряно или изменились параметры туннеля.');
+    return false;
+  }
+
   private async tick(): Promise<void> {
     const session = this.session;
     if (this.phase !== 'on' || this.probing || !session) return;
     this.probing = true;
+    if (this.deps.macos && session.settings.ciscoApps?.length && !(await this.checkMacCisco(session))) {
+      this.probing = false;
+      return;
+    }
     const ok = await this.deps.backends[session.profile.kind].probe().catch(() => false);
     this.probing = false;
     if (this.phase !== 'on' || session !== this.session) return;
@@ -1140,6 +1177,7 @@ export class VpnManager {
       if (this.phase === 'on' && session && moved) {
         this.beginReconnect('Путь программы Microsoft Store изменился, перезапускаем движок с новым путём…');
       } else if (this.phase === 'on' && session) {
+        if (this.deps.macos && session.settings.ciscoApps?.length && !(await this.checkMacCisco(session))) return;
         const backend = this.deps.backends[session.profile.kind];
         const alive = backend.isRunning() && (await backend.probe().catch(() => false));
         if (this.phase !== 'on' || session !== this.session) return;

@@ -22,12 +22,14 @@ export function ciscoMode(mode?: string) {
 }
 
 export function CiscoPanel({
+  macos,
   installed,
   assignments,
   busy,
   blocked,
   open,
 }: {
+  macos?: boolean;
   installed: boolean;
   assignments: string;
   busy: boolean;
@@ -119,18 +121,27 @@ export function CiscoPanel({
           {error}
         </p>
       )}
-      <CiscoIsolation
-        key={assignments}
-        assigned={!!assignments}
-        connected={connected}
-        blocked={blocked}
-        busy={busy || pending}
-      />
+      {macos && (
+        <p className="section-hint">
+          Для правил Cisco подключите раздельный туннель (Split Tunnel) в клиенте и нажмите «Проверить Cisco». Доступны
+          только маршруты, разрешённые Cisco. Изоляция остальных программ доступна только в Windows.
+          {assignments && !connected && !pending && ' Без подключения Cisco Sandbox с этими правилами не запустится.'}
+        </p>
+      )}
+      {!macos && (
+        <CiscoIsolation
+          key={assignments}
+          assigned={!!assignments}
+          connected={connected}
+          blocked={blocked}
+          busy={busy || pending}
+        />
+      )}
       {(available || connected) && (
         <>
-          <p className="section-hint">{t.ciscoHint}</p>
+          {!macos && <p className="section-hint">{t.ciscoHint}</p>}
           <div className="installed-search">
-            {!connected && (
+            {!macos && !connected && (
               <div className="field">
                 <input
                   aria-label="Сервер Cisco"
@@ -142,19 +153,21 @@ export function CiscoPanel({
                 />
               </div>
             )}
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={pending || busy || (!connected && (blocked || !host.trim()))}
-              onClick={() => void action()}
-            >
-              {connected ? 'Отключить Cisco' : 'Подключить Cisco'}
-            </button>
+            {!macos && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={pending || busy || (!connected && (blocked || !host.trim()))}
+                onClick={() => void action()}
+              >
+                {connected ? 'Отключить Cisco' : 'Подключить Cisco'}
+              </button>
+            )}
             <button type="button" className="btn" disabled={pending || busy || blocked || !available} onClick={open}>
               {t.ciscoOpen}
             </button>
           </div>
-          {blocked && !connected && <p className="section-hint">{t.ciscoBusy}</p>}
+          {!macos && blocked && !connected && <p className="section-hint">{t.ciscoBusy}</p>}
         </>
       )}
     </section>

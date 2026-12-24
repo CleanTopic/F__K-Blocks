@@ -19,12 +19,12 @@ const route = (config: Record<string, unknown>) => (config.route as { rules: Rul
 describe('buildSingBoxConfig on macOS', () => {
   const mac = { bypassApps: ['C:\\x.exe'], blockedApps: ['C:\\y.exe'], routingMode: 'selected', macos: true } as const;
 
-  it('limits Safari WebKit matching to the dedicated networking helper in all three modes', () => {
+  it('limits Safari WebKit matching to the dedicated networking helper in every mode', () => {
     const root = '/System/Volumes/Preboot/Cryptexes/App/System/';
     const safari = root + 'Applications/Safari.app';
     const suffix =
       'WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.Networking.xpc/Contents/MacOS/com.apple.WebKit.Networking';
-    for (const field of ['bypassApps', 'blockedApps', 'selectedApps']) {
+    for (const field of ['bypassApps', 'blockedApps', 'selectedApps', 'ciscoApps']) {
       const config = buildSingBoxConfig(reality, {
         macos: true,
         bypassApps: [],
@@ -35,9 +35,51 @@ describe('buildSingBoxConfig on macOS', () => {
       const re = (route(config).find((r) => r.process_path_regex)!.process_path_regex as string[]).map(
         (s) => new RegExp(s),
       );
-      expect(re.some((r) => r.test(root + 'Library/StagedFrameworks/Safari/' + suffix))).toBe(true);
+      for (const prefix of [root, '/System/Cryptexes/App/System/']) {
+        expect(re.some((r) => r.test(prefix + 'Library/StagedFrameworks/Safari/' + suffix))).toBe(true);
+        expect(re.some((r) => r.test(prefix + 'Applications/Safari.app/Contents/MacOS/Safari'))).toBe(true);
+      }
       expect(re.some((r) => r.test('/System/Library/Frameworks/' + suffix))).toBe(false);
     }
+  });
+  it('binds Mac Cisco apps ahead of private destinations while keeping unrelated traffic direct', () => {
+    const config = buildSingBoxConfig(reality, {
+      ...mac,
+      blockedApps: ['/Applications/Blocked.app'],
+      ciscoApps: ['/Applications/Work.app'],
+      ciscoAdapter: 'utun12',
+      ciscoAddress: '10.10.0.12',
+    });
+    expect(config.route).toMatchObject({ final: 'direct', find_process: true });
+    expect(config.outbounds).toContainEqual({
+      type: 'direct',
+      tag: 'cisco',
+      bind_interface: 'utun12',
+      inet4_bind_address: '10.10.0.12',
+    });
+    expect(route(config)).toMatchObject([
+      { action: 'reject' },
+      { action: 'route', outbound: 'cisco', ip_version: 4, process_path_regex: [expect.any(String)] },
+      { action: 'reject', process_path_regex: route(config)[1].process_path_regex },
+      { ip_is_private: true, outbound: 'direct' },
+    ]);
+  });
+  it.each([
+    [undefined, '10.0.0.1'],
+    ['en0', '10.0.0.1'],
+    ['utun2 ', '10.0.0.1'],
+    ['utun2', undefined],
+    ['utun2', '0.0.0.0'],
+    ['utun2', '::1'],
+  ])('rejects Mac Cisco traffic for binding %s %s', (ciscoAdapter, ciscoAddress) => {
+    const config = buildSingBoxConfig(reality, {
+      ...mac,
+      ciscoApps: ['/Applications/Work.app'],
+      ciscoAdapter,
+      ciscoAddress,
+    });
+    expect(route(config)[0]).toMatchObject({ action: 'reject', process_path_regex: [expect.any(String)] });
+    expect(config.outbounds).toHaveLength(2);
   });
   it('matches only executables within the selected bundle, including helpers', () => {
     const path = '/Applications/Browser+ (Dev).app';

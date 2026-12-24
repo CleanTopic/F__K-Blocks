@@ -4,13 +4,14 @@
  * - `blockedApps`  -> `action: reject` by `process_path_regex` (first rule: a blocked program gets nothing, not even DNS);
  * - `bypassApps`   -> `outbound: direct` by `process_path_regex`, and its DNS goes through the system resolver;
  * - mode `all`: everything else goes to the VLESS outbound; private networks stay direct;
- * - mode `selected`: only `selectedApps` go to the VLESS outbound, the rest (and private networks) is direct. All DNS
+ * - mode `selected`: only `selectedApps` go to the VLESS outbound. macOS keeps system DNS. On Windows all DNS
  *   goes through the tunnel: Windows resolves names in the DNS Client service (svchost.exe), not in the program, so
  *   DNS cannot be split by program without leaking the names of the selected ones.
  *
  * Paths come from `normalizeAppPath` and are matched as whole-path, escaped, case-insensitive regular expressions
  * (`(?i)^...$`): Windows paths are case-insensitive, and an exact `process_path` would miss a different folder casing.
  */
+import { isIPv4 } from 'node:net';
 import { isMacBundle } from '../shared/vpn';
 import type { VlessProfile } from './vless';
 
@@ -25,6 +26,7 @@ export interface SingBoxRules {
   selectedApps?: readonly string[];
   ciscoApps?: readonly string[];
   ciscoAdapter?: string;
+  ciscoAddress?: string;
   /** macOS uses the system utun name and matches executables within app bundles. */
   macos?: boolean;
 }
@@ -43,14 +45,17 @@ function processPatterns(paths: readonly string[] = [], macos = false): string[]
   return (macos ? paths.filter(isMacBundle) : paths).flatMap((path) => {
     const escaped = path.replace(/[.*+?^{}$()|[\]\\]/g, '\\$&');
     if (!macos) return ['(?i)^' + escaped + '$'];
-    const patterns = ['^' + escaped + '/Contents/.*$'];
     // Safari on Sequoia uses a separate networking service. Never match the shared WKWebView helper.
     if (path === '/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app') {
-      patterns.push(
-        String.raw`^/System/Volumes/Preboot/Cryptexes/App/System/Library/StagedFrameworks/Safari/WebKit\.framework/Versions/A/XPCServices/com\.apple\.WebKit\.Networking\.xpc/Contents/MacOS/com\.apple\.WebKit\.Networking$`,
-      );
+      // The same executable can be reported under the system symlink or its Preboot target.
+      const root = '^/System/(Volumes/Preboot/)?Cryptexes/App/System/';
+      return [
+        root + 'Applications/Safari\\.app/Contents/.*$',
+        root +
+          'Library/StagedFrameworks/Safari/WebKit\\.framework/Versions/A/XPCServices/com\\.apple\\.WebKit\\.Networking\\.xpc/Contents/MacOS/com\\.apple\\.WebKit\\.Networking$',
+      ];
     }
-    return patterns;
+    return ['^' + escaped + '/Contents/.*$'];
   });
 }
 
@@ -90,8 +95,12 @@ export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, p
   const systemDns = macos && selectedMode;
   const blocked = processPatterns(rules.blockedApps, macos);
   const bypass = selectedMode ? [] : processPatterns(rules.bypassApps, macos);
-  const cisco = macos ? [] : processPatterns(rules.ciscoApps);
-  const adapter = cisco.length ? rules.ciscoAdapter?.trim() : undefined;
+  const cisco = processPatterns(rules.ciscoApps, macos);
+  const macCisco =
+    /^utun[0-9]+$/.test(rules.ciscoAdapter ?? '') &&
+    isIPv4(rules.ciscoAddress ?? '') &&
+    rules.ciscoAddress !== '0.0.0.0';
+  const adapter = cisco.length && (!macos || macCisco) ? rules.ciscoAdapter?.trim() : undefined;
   const hasProcessRules = blocked.length > 0 || bypass.length > 0 || selected.length > 0 || cisco.length > 0;
 
   const outbound: Json = {
@@ -117,12 +126,15 @@ export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, p
   if (blocked.length) routeRules.push({ process_path_regex: blocked, action: 'reject' });
   if (probe) routeRules.push({ inbound: ['probe-in'], action: 'route', outbound: 'proxy' });
   // Corporate destinations are often private. Never fall through to direct/VLESS without a live adapter.
-  if (cisco.length)
-    routeRules.push(
-      adapter
-        ? { process_path_regex: cisco, action: 'route', outbound: 'cisco' }
-        : { process_path_regex: cisco, action: 'reject' },
-    );
+  if (adapter)
+    routeRules.push({
+      process_path_regex: cisco,
+      ...(macos ? { ip_version: 4 } : {}),
+      action: 'route',
+      outbound: 'cisco',
+    });
+  // A Mac utun number can be recycled. Only use the family pinned to Cisco's current source address.
+  if (cisco.length && (!adapter || macos)) routeRules.push({ process_path_regex: cisco, action: 'reject' });
   // Standard DNS needs no inspection. Keep DNS detection on other ports without parsing TLS, HTTP or QUIC.
   // macOS resolves names in a shared service. Split routing must not require a working VPN for unrelated apps.
   if (!systemDns)
@@ -174,7 +186,16 @@ export function buildSingBoxConfig(profile: VlessProfile, rules: SingBoxRules, p
     outbounds: [
       outbound,
       { type: 'direct', tag: 'direct' },
-      ...(adapter ? [{ type: 'direct', tag: 'cisco', bind_interface: adapter }] : []),
+      ...(adapter
+        ? [
+            {
+              type: 'direct',
+              tag: 'cisco',
+              bind_interface: adapter,
+              ...(macos ? { inet4_bind_address: rules.ciscoAddress } : {}),
+            },
+          ]
+        : []),
     ],
     route: {
       rules: routeRules,

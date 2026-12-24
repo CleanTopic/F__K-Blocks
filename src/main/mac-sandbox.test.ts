@@ -16,7 +16,7 @@ const enabled = process.platform === 'darwin' && process.env.FKB_MAC_SANDBOX_SMO
 const host = '127.0.0.1';
 const bundle = '/Applications/Firefox.app';
 
-it.runIf(enabled).each(['vless', 'direct', 'block'])(
+it.runIf(enabled).each(['vless', 'direct', 'block', 'cisco-offline', 'cisco-gone'])(
   'routes real Firefox through the Mac %s rule',
   async (mode) => {
     const dir = await mkdtemp(join(tmpdir(), 'fkb-sandbox-'));
@@ -42,12 +42,14 @@ it.runIf(enabled).each(['vless', 'direct', 'block'])(
       if (!profile.ok) throw Error(profile.message);
       const config = buildSingBoxConfig(profile.value, {
         macos: true,
-        routingMode: mode === 'vless' ? 'selected' : 'all',
-        selectedApps: [bundle],
+        routingMode: mode === 'direct' ? 'all' : 'selected',
+        selectedApps: mode === 'vless' ? [bundle] : [],
         bypassApps: mode === 'direct' ? [bundle] : [],
         blockedApps: mode === 'block' ? [bundle] : [],
+        ciscoApps: mode.startsWith('cisco-') ? [bundle] : [],
+        ...(mode === 'cisco-gone' ? { ciscoAdapter: 'utun999999', ciscoAddress: '192.0.2.1' } : {}),
       });
-      const route = config.route as { rules: Record<string, unknown>[]; final: string };
+      const route = config.route as { rules: Record<string, unknown>[]; final: string; find_process: boolean };
       // Replace the privileged TUN with a private test proxy. The VLESS receiver forwards
       // to a distinct HTTP listener so the result measures actual delivery, not just logs.
       const file = join(dir, 'config.json');
@@ -61,7 +63,7 @@ it.runIf(enabled).each(['vless', 'direct', 'block'])(
           ],
           outbounds: config.outbounds,
           route: {
-            find_process: true,
+            find_process: route.find_process,
             final: route.final,
             rules: [
               { invert: true, ip_cidr: ['127.0.0.1/32'], port: target, action: 'reject' },
@@ -105,7 +107,12 @@ it.runIf(enabled).each(['vless', 'direct', 'block'])(
       await vi.waitFor(
         () => {
           expect(logs).toContain(bundle + '/Contents/');
-          if (mode === 'block') expect(logs).toMatch(/process_path_regex=.*Firefox.*=> reject/);
+          if (mode === 'block' || mode === 'cisco-offline')
+            expect(logs).toMatch(/process_path_regex=.*Firefox.*=> reject/);
+          else if (mode === 'cisco-gone')
+            expect(logs).toMatch(
+              /outbound\/direct\[cisco\].*(?:can't assign requested address|no such network interface)/i,
+            );
           else expect(hits).toContain(mode);
         },
         { timeout: 12000 },
